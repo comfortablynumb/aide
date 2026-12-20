@@ -1,0 +1,85 @@
+//! Commands of the Project tree's context menu. Each acts on the selected
+//! row, so they also work from the keyboard and from Find Action.
+
+use crate::ide::{Focus, Ide};
+use crate::popup::PopupMode;
+use crate::services::Pick;
+use aide_tools::{Level, NoArgs, Registry, ToolError, ToolSpec};
+use aide_ui::{DockSide, Point};
+
+type Action = fn(&mut Ide) -> Result<(), String>;
+
+const COMMANDS: [(&str, &str, Action); 10] = [
+    ("project.new_file", "Project: New File...", |ide| ide.prompt_tree(PopupMode::NewFile)),
+    ("project.new_folder", "Project: New Folder...", |ide| ide.prompt_tree(PopupMode::NewFolder)),
+    ("project.rename", "Project: Rename...", |ide| ide.prompt_tree(PopupMode::RenamePath)),
+    ("project.delete", "Project: Delete...", |ide| ide.prompt_tree(PopupMode::DeletePath)),
+    ("project.find_in_folder", "Project: Find in Folder...", find_in_folder),
+    ("project.copy", "Project: Copy", |ide| ide.copy_in_tree().map(|path| ide.set_status(format!("Copied {path}")))),
+    ("project.paste", "Project: Paste", |ide| ide.paste_in_tree().map(|path| ide.set_status(format!("Pasted as {path}")))),
+    ("project.copy_path", "Project: Copy Path", |ide| ide.copy_tree_path(false).map(|path| ide.set_status(format!("Copied {path}")))),
+    ("project.copy_relative_path", "Project: Copy Relative Path", |ide| ide.copy_tree_path(true).map(|path| ide.set_status(format!("Copied {path}")))),
+    ("project.open_in_terminal", "Project: Open in Terminal", open_in_terminal),
+];
+
+pub fn register(registry: &mut Registry<Ide>) {
+    for (name, title, action) in COMMANDS {
+        let description = format!("{title} for the row selected in the Project tree (the project folder when none is).");
+        registry.add(ToolSpec::new(name, Level::Edit, description).command(title), move |ide: &mut Ide, _: NoArgs| {
+            action(ide).map_err(ToolError::failed)?;
+            ide.request_redraw();
+            Ok(())
+        });
+    }
+
+    register_open(registry);
+    let menu = ToolSpec::new("project.context_menu", Level::Edit, "Opens the context menu of the row selected in the Project tree.")
+        .command("Project: Show Context Menu");
+    registry.add(menu, |ide: &mut Ide, _: NoArgs| {
+        let panel = ide.geometry.dock.panel(DockSide::Left).unwrap_or_default();
+        let selected = ide.tree.selected.clone();
+        ide.open_tree_menu(Point::new(panel.x + 60.0, panel.y + 60.0), selected);
+        Ok(())
+    });
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct OpenArgs {
+    /// Folder to open as a project.
+    path: String,
+}
+
+/// Opening projects: by path, from a popup, and listing recent ones.
+fn register_open(registry: &mut Registry<Ide>) {
+    let open = "Opens a folder as a project: in this window when it has no project yet, otherwise in a new AIDE window of its own.";
+    registry.add(ToolSpec::new("project.open", Level::Execute, open), |ide: &mut Ide, args: OpenArgs| ide.open_project(&args.path).map_err(ToolError::failed));
+    let dialog = "Shows the operating system's folder dialog; the chosen folder opens as a project (see project.open). Returns at once.";
+    registry.add(ToolSpec::new("project.open_dialog", Level::Execute, dialog).command("Open Project..."), |ide: &mut Ide, _: NoArgs| {
+        ide.choose(Pick::Folder).map_err(ToolError::failed)
+    });
+    let file = "Shows the operating system's file dialog; the chosen file, from any folder, opens in an editor tab of this window. Returns at once.";
+    registry.add(ToolSpec::new("file.open_dialog", Level::Execute, file).command("Open File..."), |ide: &mut Ide, _: NoArgs| {
+        ide.choose(Pick::File).map_err(ToolError::failed)
+    });
+    let choose = "Shows recent projects and folders matching a typed path; Tab completes a folder, Enter opens it in a window of its own.";
+    registry.add(ToolSpec::new("project.open_recent", Level::Read, choose).command("Open Recent Project..."), |ide: &mut Ide, _: NoArgs| {
+        crate::commands::open_popup(ide, PopupMode::OpenProject);
+        Ok(())
+    });
+    let recent = "Lists the folders opened as projects lately, the latest first.";
+    registry.add(ToolSpec::new("project.recent", Level::Read, recent), |ide: &mut Ide, _: NoArgs| Ok(ide.recent_projects()));
+}
+
+fn find_in_folder(ide: &mut Ide) -> Result<(), String> {
+    let folder = ide.tree_folder()?;
+    ide.open_find_in_files(Some(folder));
+    Ok(())
+}
+
+/// Shows the terminal with its shell moved to the selected folder.
+fn open_in_terminal(ide: &mut Ide) -> Result<(), String> {
+    let folder = ide.tree_folder()?;
+    ide.dock.show("terminal");
+    ide.focus = Focus::Panel("terminal".to_string());
+    ide.terminal_run(&format!("cd \"{folder}\""))
+}

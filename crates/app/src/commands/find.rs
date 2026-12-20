@@ -1,0 +1,145 @@
+use crate::find::{Query, DEFAULT_LIMIT};
+use crate::ide::Ide;
+use crate::popup::{Popup, PopupMode};
+use aide_tools::{JsonSchema, Level, NoArgs, Outcome, Registry, ToolError, ToolSpec};
+use serde::Deserialize;
+use serde_json::json;
+
+const SEARCH_TIMEOUT_MS: u64 = 60_000;
+
+#[derive(Deserialize, JsonSchema)]
+struct FindArgs {
+    #[serde(flatten)]
+    query: Query,
+    /// Search backwards (default false).
+    #[serde(default)]
+    backward: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct FilesArgs {
+    #[serde(flatten)]
+    query: Query,
+    /// Only files whose project-relative path matches a list such as `*.rs, toml, !docs/*`: a bare word is an extension, `!` excludes.
+    glob: Option<String>,
+    /// Only files below this folder (absolute, or relative to the project).
+    folder: Option<String>,
+    /// Maximum number of matches (default 500).
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct KeymapArgs {
+    /// `default`, `vscode` or `emacs`.
+    name: String,
+}
+
+/// Opens a one-line prompt, pre-filled with the selected text.
+fn prompt(ide: &mut Ide, mode: PopupMode) {
+    let mut popup = Popup::new(mode);
+    let pair = ide.editors.active_document().zip(ide.editors.active_view());
+    let selected = pair.map(|(document, view)| document.rope().slice(view.selections.primary().start()..view.selections.primary().end()).to_string());
+    popup.query = selected.filter(|text| !text.contains('\n') && mode != PopupMode::GoToLine).unwrap_or_default();
+    ide.popup = Some(popup);
+    ide.focus = crate::ide::Focus::Popup;
+    ide.request_redraw();
+}
+
+fn register_commands(registry: &mut Registry<Ide>) {
+    for (name, title, mode) in [("search.find", "Find...", PopupMode::Find), ("nav.go_to_line", "Go to Line...", PopupMode::GoToLine)] {
+        let spec = ToolSpec::new(name, Level::Edit, format!("Opens the {title} prompt (interactive).")).command(title);
+        registry.add(spec, move |ide: &mut Ide, _: NoArgs| {
+            prompt(ide, mode);
+            Ok(())
+        });
+    }
+
+    let in_path =
+        ToolSpec::new("search.find_in_path", Level::Edit, "Opens the Find in Files prompt for the whole project (interactive).").command("Find in Files...");
+    registry.add(in_path, |ide: &mut Ide, _: NoArgs| {
+        prompt(ide, PopupMode::FindInFiles);
+        ide.search.scope = None;
+        Ok(())
+    });
+
+    for (name, title, forward) in [("search.find_next", "Find Next", true), ("search.find_previous", "Find Previous", false)] {
+        let spec = ToolSpec::new(name, Level::Edit, format!("{title}: repeats the last find in the active editor.")).command(title);
+        registry.add(spec, move |ide: &mut Ide, _: NoArgs| ide.find_again(forward).map_err(ToolError::failed));
+    }
+
+    for name in crate::keymaps::PRESETS.iter().copied() {
+        let spec = ToolSpec::new(format!("settings.keymap_{name}"), Level::Edit, format!("Switches to the {name} keymap and saves the choice."))
+            .command(format!("Keymap: {name}"));
+        registry.add(spec, move |ide: &mut Ide, _: NoArgs| ide.set_keymap(name).map_err(ToolError::failed));
+    }
+}
+
+pub fn register(registry: &mut Registry<Ide>) {
+    registry.toolset("settings", "Keymap presets and the settings files in effect.");
+    register_commands(registry);
+    let find = ToolSpec::new(
+        "search.find_in_file",
+        Level::Edit,
+        "Selects the next match of a text or regular expression in the active editor, wrapping around. Returns whether a match was found.",
+    );
+    registry.add(find, |ide: &mut Ide, args: FindArgs| ide.find_in_file(&args.query, !args.backward).map_err(ToolError::failed));
+    let files = ToolSpec::new(
+        "search.find_in_files",
+        Level::Read,
+        "Searches the text of every project file (unsaved editor text included) and returns the matches with path, line, column and line text.",
+    );
+    registry.add_outcome(files, |ide: &mut Ide, args: FilesArgs| {
+        let finished = ide.find.finished;
+        let scope = args.folder.as_deref().map(|folder| super::workspace::resolve_path(ide, folder));
+        let search = crate::find::FileSearch { query: args.query, mask: args.glob, scope, limit: args.limit.unwrap_or(DEFAULT_LIMIT) };
+        ide.search_project(&search).map_err(ToolError::failed)?;
+        let deadline = ide.services.clock.now_ms() + SEARCH_TIMEOUT_MS;
+        Ok(Outcome::Wait(Box::new(move |ide: &mut Ide| {
+            let expired = ide.services.clock.now_ms() > deadline;
+            (ide.find.finished != finished || expired).then(|| {
+                let found = &ide.find.results;
+                let matches: Vec<_> = found
+                    .matches
+                    .iter()
+                    .map(|usage| json!({ "path": usage.location.path, "line": usage.location.line, "column": usage.location.column, "text": usage.text }))
+                    .collect();
+                Ok(json!({ "matches": matches, "files": found.files, "truncated": found.truncated, "timed_out": expired }))
+            })
+        })))
+    });
+    let keymap = ToolSpec::new("settings.set_keymap", Level::Edit, "Switches the keymap preset and saves the choice in the user settings.");
+    registry.add(keymap, |ide: &mut Ide, args: KeymapArgs| ide.set_keymap(&args.name).map_err(ToolError::failed));
+    register_shortcuts(registry);
+    let show = ToolSpec::new("settings.get", Level::Read, "The user and project settings files as loaded, and the active keymap.");
+    registry.add(show, |ide: &mut Ide, _: NoArgs| Ok(json!({ "user": ide.settings.user, "project": ide.settings.project })));
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ShortcutArgs {
+    /// Command id, e.g. `run.build`.
+    command: String,
+    /// The new shortcut, e.g. `ctrl+alt+b` or `ctrl+k ctrl+b`; empty for none. Omit to restore the preset's.
+    keys: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ShortcutsArgs {
+    /// Keeps the commands whose title, shortcut or id contains this text.
+    filter: Option<String>,
+}
+
+/// The user's own shortcuts, saved in `keymap.toml` of the user folder.
+fn register_shortcuts(registry: &mut Registry<Ide>) {
+    let set = "Changes the shortcut of a command and saves it in the user's keymap.toml; it applies on top of every preset. Without `keys` the preset's shortcut returns.";
+    registry.add(ToolSpec::new("settings.set_shortcut", Level::Edit, set), |ide: &mut Ide, args: ShortcutArgs| {
+        let done = match &args.keys {
+            Some(keys) => ide.set_shortcut(&args.command, keys),
+            None => ide.reset_shortcut(&args.command),
+        };
+        done.map_err(ToolError::failed)
+    });
+    let list = "Lists the commands with their shortcuts and whether the user changed them.";
+    registry.add(ToolSpec::new("settings.shortcuts", Level::Read, list), |ide: &mut Ide, args: ShortcutsArgs| {
+        Ok(ide.shortcut_rows(args.filter.as_deref().unwrap_or_default()))
+    });
+}

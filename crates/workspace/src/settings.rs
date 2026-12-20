@@ -1,0 +1,290 @@
+use crate::editorconfig::EditorConfig;
+use crate::error::WorkspaceError;
+use crate::language::{IndentStyle, LanguageConfig};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Fully resolved editor settings for one file.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct EditorSettings {
+    pub indent_style: IndentStyle,
+    pub indent_width: usize,
+    pub rulers: Vec<usize>,
+    pub trim_trailing_whitespace: bool,
+    pub insert_final_newline: bool,
+    pub format_on_save: bool,
+    pub comment_line: Option<String>,
+    pub auto_pairs: Vec<String>,
+    pub font_size: f32,
+    pub line_numbers: bool,
+    /// Parameter names and types from the language server, between the text.
+    pub inlay_hints: bool,
+    /// Colour names by what the language server says they are.
+    pub semantic_highlighting: bool,
+    /// Usage counts after function declarations.
+    pub code_vision: bool,
+}
+
+impl Default for EditorSettings {
+    fn default() -> Self {
+        Self {
+            indent_style: IndentStyle::Spaces,
+            indent_width: 4,
+            rulers: Vec::new(),
+            trim_trailing_whitespace: false,
+            insert_final_newline: true,
+            format_on_save: false,
+            comment_line: None,
+            auto_pairs: ["()", "[]", "{}", "\"\""].iter().map(|pair| pair.to_string()).collect(),
+            font_size: 14.0,
+            line_numbers: true,
+            inlay_hints: true,
+            semantic_highlighting: true,
+            code_vision: true,
+        }
+    }
+}
+
+impl EditorSettings {
+    /// One indentation step as text.
+    pub fn indent_unit(&self) -> String {
+        match self.indent_style {
+            IndentStyle::Tabs => "\t".to_string(),
+            IndentStyle::Spaces => " ".repeat(self.indent_width),
+        }
+    }
+}
+
+/// A partial override; `None` leaves the lower layer's value in place.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct SettingsPatch {
+    pub indent_style: Option<IndentStyle>,
+    pub indent_width: Option<usize>,
+    pub rulers: Option<Vec<usize>>,
+    pub trim_trailing_whitespace: Option<bool>,
+    pub insert_final_newline: Option<bool>,
+    pub format_on_save: Option<bool>,
+    pub comment_line: Option<String>,
+    pub auto_pairs: Option<Vec<String>>,
+    pub font_size: Option<f32>,
+    pub line_numbers: Option<bool>,
+    pub inlay_hints: Option<bool>,
+    pub semantic_highlighting: Option<bool>,
+    pub code_vision: Option<bool>,
+}
+
+macro_rules! overlay {
+    ($target:expr, $patch:expr, [$($field:ident),*]) => {
+        $(if let Some(value) = &$patch.$field { $target.$field = Some(value.clone()); })*
+    };
+}
+
+macro_rules! assign {
+    ($target:expr, $patch:expr, [$($field:ident),*]) => {
+        $(if let Some(value) = &$patch.$field { $target.$field = value.clone(); })*
+    };
+}
+
+impl SettingsPatch {
+    /// Overlays `other` on top of this patch.
+    pub fn merge(&mut self, other: &SettingsPatch) {
+        overlay!(
+            self,
+            other,
+            [
+                indent_style,
+                indent_width,
+                rulers,
+                trim_trailing_whitespace,
+                insert_final_newline,
+                format_on_save,
+                comment_line,
+                auto_pairs,
+                font_size,
+                line_numbers,
+                inlay_hints,
+                semantic_highlighting,
+                code_vision
+            ]
+        );
+    }
+
+    pub fn apply_to(&self, settings: &mut EditorSettings) {
+        assign!(
+            settings,
+            self,
+            [
+                indent_style,
+                indent_width,
+                rulers,
+                trim_trailing_whitespace,
+                insert_final_newline,
+                format_on_save,
+                auto_pairs,
+                font_size,
+                line_numbers,
+                inlay_hints,
+                semantic_highlighting,
+                code_vision
+            ]
+        );
+
+        if self.comment_line.is_some() {
+            settings.comment_line = self.comment_line.clone();
+        }
+    }
+
+    fn from_language(config: &LanguageConfig) -> Self {
+        Self {
+            indent_style: Some(config.indent.style),
+            indent_width: Some(config.indent.width),
+            rulers: Some(config.editor.rulers.clone()),
+            trim_trailing_whitespace: Some(config.editor.trim_trailing_whitespace),
+            format_on_save: Some(config.format.on_save),
+            comment_line: config.editor.comment_line.clone(),
+            auto_pairs: Some(config.editor.auto_pairs.clone()).filter(|pairs| !pairs.is_empty()),
+            ..Self::default()
+        }
+    }
+}
+
+/// The `[debug]` section of a settings file.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct DebugSettings {
+    /// Debug adapter command and arguments, replacing auto-detection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter: Option<Vec<String>>,
+}
+
+/// The `[agent]` section of a settings file.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct AgentSettings {
+    /// Command and arguments of an Agent Client Protocol agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<Vec<String>>,
+    /// Show the agent's file changes as diffs to accept or reject
+    /// (default true); false writes them at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_edits: Option<bool>,
+}
+
+/// The `[terminal]` section of a settings file.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TerminalSettings {
+    /// Command and arguments of the shell; it must read commands from stdin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<Vec<String>>,
+}
+
+/// A `settings.toml`, used for both the user file and `.aide/settings.toml`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct SettingsFile {
+    #[serde(default)]
+    pub editor: SettingsPatch,
+    /// Per-language overrides: `[language.go]`.
+    #[serde(default)]
+    pub language: BTreeMap<String, SettingsPatch>,
+    /// Keymap preset: `default`, `vscode` or `emacs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keymap: Option<String>,
+    #[serde(default)]
+    pub debug: DebugSettings,
+    #[serde(default)]
+    pub agent: AgentSettings,
+    #[serde(default)]
+    pub terminal: TerminalSettings,
+}
+
+impl SettingsFile {
+    pub fn parse(source: &str, origin: &str) -> Result<Self, WorkspaceError> {
+        toml::from_str(source).map_err(|error| WorkspaceError::config(origin, error))
+    }
+
+    pub fn to_toml(&self) -> String {
+        toml::to_string_pretty(self).unwrap_or_default()
+    }
+}
+
+/// The settings sources, lowest priority first.
+#[derive(Debug, Clone, Default)]
+pub struct SettingsLayers {
+    pub user: SettingsFile,
+    pub editorconfig: Option<EditorConfig>,
+    pub project: SettingsFile,
+}
+
+impl SettingsLayers {
+    /// Resolves in plan order: built-in default (with the language bundle),
+    /// user global, user per-language, `.editorconfig`, project settings.
+    pub fn resolve(&self, path: &str, language: Option<&LanguageConfig>) -> EditorSettings {
+        let mut settings = EditorSettings::default();
+        let name = language.map(LanguageConfig::name).unwrap_or("");
+
+        if let Some(config) = language {
+            SettingsPatch::from_language(config).apply_to(&mut settings);
+        }
+
+        self.user.editor.apply_to(&mut settings);
+        apply_language_patch(&self.user, name, &mut settings);
+
+        if let Some(editorconfig) = &self.editorconfig {
+            editorconfig.patch_for(path).apply_to(&mut settings);
+        }
+
+        self.project.editor.apply_to(&mut settings);
+        apply_language_patch(&self.project, name, &mut settings);
+        settings
+    }
+}
+
+fn apply_language_patch(file: &SettingsFile, language: &str, settings: &mut EditorSettings) {
+    if let Some(patch) = file.language.get(language) {
+        patch.apply_to(settings);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::editorconfig::parse_editorconfig;
+
+    fn go() -> LanguageConfig {
+        LanguageConfig::parse(
+            "[language]\nname = \"go\"\nextensions = [\"go\"]\n[indent]\nstyle = \"tabs\"\nwidth = 4\n[editor]\ncomment_line = \"//\"\n",
+            "go",
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn language_bundle_overrides_builtin_defaults() {
+        let settings = SettingsLayers::default().resolve("/w/main.go", Some(&go()));
+        assert_eq!(settings.indent_style, IndentStyle::Tabs);
+        assert_eq!(settings.comment_line.as_deref(), Some("//"));
+        assert_eq!(settings.indent_unit(), "\t");
+        assert_eq!(settings.auto_pairs.len(), 4);
+    }
+
+    #[test]
+    fn resolves_layers_in_documented_order() {
+        let layers = SettingsLayers {
+            user: SettingsFile::parse("[editor]\nindent_width = 8\nfont_size = 16.0\n[language.go]\nindent_width = 3\n", "user").unwrap(),
+            editorconfig: Some(parse_editorconfig("[*.go]\nindent_size = 2\n")),
+            project: SettingsFile::parse("[editor]\nrulers = [120]\n", "project").unwrap(),
+        };
+        let go_settings = layers.resolve("/w/main.go", Some(&go()));
+        assert_eq!(go_settings.indent_width, 2);
+        assert_eq!(go_settings.font_size, 16.0);
+        assert_eq!(go_settings.rulers, vec![120]);
+        let plain = layers.resolve("/w/notes.txt", None);
+        assert_eq!(plain.indent_width, 8);
+    }
+
+    #[test]
+    fn settings_file_round_trips() {
+        let mut file = SettingsFile::default();
+        file.editor.indent_width = Some(2);
+        let parsed = SettingsFile::parse(&file.to_toml(), "memory").unwrap();
+        assert_eq!(parsed, file);
+    }
+}

@@ -1,0 +1,654 @@
+# AIDE
+
+A native IDE for **Rust, Go and C**, written in Rust. One process, GPU-rendered, keyboard-first, and built to be driven by AI agents: every action a person can take is a tool an agent can call.
+
+```
+aide my-project
+```
+
+- [Features](#features)
+- [Build and run](#build-and-run)
+- [Using the IDE](#using-the-ide)
+- [Agents: the MCP server](#agents-the-mcp-server)
+- [Problems and coverage](#problems-and-coverage)
+- [Version control](#version-control)
+- [Terminal](#terminal)
+- [The Agent tool window](#the-agent-tool-window)
+- [Plugins](#plugins)
+- [Settings](#settings)
+- [Architecture](#architecture)
+- [Tool windows](#tool-windows)
+- [Toolchain](#toolchain)
+- [Project state](#project-state)
+- [What is not included](#what-is-not-included)
+
+## Features
+
+| Area | What you get |
+|---|---|
+| Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line comments, move/duplicate lines, incremental tree-sitter highlighting, split panes |
+| Navigation | Search Everywhere (Shift Shift), Go to File, Find Action, Go to Symbol (project-wide, through the language server), File Structure, Go to Line, Find in file / in files (text or regex) |
+| Code insight | Completion, quick documentation, parameter info, inlay hints (parameter names and inferred types), semantic highlighting (parameters, macros, type names, enum members), usage counts after function declarations, quick fixes (Alt+Enter), go to definition, find usages, rename, reformat — through the language server (clangd, rust-analyzer, gopls) |
+| Validation | Three layers in one Problems window: tree-sitter syntax errors as you type, language server diagnostics, compiler output of the last build |
+| Build and run | Zero configuration: run configurations are detected from `Cargo.toml`, `go.mod`, `CMakeLists.txt`, or a single `.c`/`.rs`/`.go` file. Gutter ▶ next to `main` and tests. Your own configurations go in `.aide/run.toml` |
+| Tests | Run all tests or the one under the caret; per-test results parsed for cargo, `go test` and ctest |
+| Coverage | Run Go tests with coverage, or load an lcov report; covered and missed lines are marked in the gutter |
+| Version control | Git: changed files, gutter change marks, branch in the status bar, diff, history, annotate, stage, commit, rollback, branches |
+| Terminal | A shell in a tool window: command line with history, streamed output, state kept between commands |
+| Debugger | Debug Adapter Protocol client (lldb-dap, gdb, Delve for Go): gutter breakpoints that follow edits, conditional and log breakpoints, stepping, run to cursor, threads and frames, a variables tree with changed values marked, watches, expression evaluation, set value, values shown in the code, program console |
+| Agents | Built-in MCP server exposing ~300 tools in 27 toolsets behind 5 meta-tools; an Agent tool window that hosts any Agent Client Protocol agent and shows its file changes as diffs to accept or reject |
+| Plugins | Sandboxed WebAssembly plugins with a capability manifest |
+| Keymaps | A default preset, plus VS Code and Emacs presets; every shortcut can be changed in Preferences |
+
+## Build and run
+
+Requires a Rust toolchain (stable) and a GPU with Vulkan, DirectX 12 or Metal.
+
+```
+cargo build --release
+target/release/aide path/to/project
+```
+
+Run the tests with `cargo test --workspace`.
+
+Optional external tools, found on `PATH` when present:
+
+| Tool | Used for |
+|---|---|
+| `clangd`, `rust-analyzer`, `gopls` | Code insight for C, Rust, Go |
+| `lldb-dap` (LLVM) or `gdb` 14+; `dlv` for Go | Debugging |
+| `git` | Version control |
+| `cargo`, `go`, `cmake`, `clang` | Building and running your projects |
+
+Without a language server AIDE still highlights, reports syntax errors, builds, runs and tests.
+
+Developed and tested on Windows 11 with clangd 21, rust-analyzer 1.99, gopls 0.25, lldb-dap of LLVM 21 with Python 3.10 (Rust and C), gdb 17 (on a gcc-built program), Delve 1.27 and git; macOS and Linux builds are untested. Notes per server: rust-analyzer reports syntax errors as you type and type errors after a save (it runs `cargo check`); gopls sends no inlay hints unless configured to; clangd needs a `compile_commands.json` to know files that are not open.
+
+### Command line
+
+```
+aide [PATH]... [OPTIONS]
+
+PATH                  A folder opens as the project; a file opens in an editor
+                      tab, wherever it is (relative to the current folder)
+--open <FILE>         Open a file in an editor tab (repeatable); a relative
+                      FILE is looked up in the project folder
+--screenshot <PNG>    Render one frame without a window, save it and exit
+--size <W>x<H>        Window size in logical pixels (default 1280x800)
+--headless            Run without a window; serve agents until `window.quit`
+--no-mcp              Do not start the MCP server
+--mcp-port <PORT>     Port for the MCP server on 127.0.0.1 (default: any free)
+--mcp-level <LEVEL>   Highest tool level agents may use: read, edit, execute (default), system
+--dev                 Developer mode, for working on AIDE itself: timers and the `dev.*` tools
+
+aide mcp              Bridge MCP over stdin/stdout to the running instance
+```
+
+Examples:
+
+```
+aide samples --open rust-demo/src/main.rs
+aide notes.txt                      # one file, no project
+aide samples ../todo.md C:/logs/app.log   # a project plus files from elsewhere
+aide samples --screenshot shot.png --size 1600x1000
+aide samples --headless --mcp-port 47110
+aide samples --dev --mcp-port 47110        # measure AIDE itself, see Developer mode
+```
+
+The `samples/` folder holds a small Rust, Go and C project, a sample plugin and a scripted agent to try everything on.
+
+## Using the IDE
+
+Shortcuts below are the default preset. Every command is also in Find Action (Ctrl+Shift+A), which shows its shortcut.
+
+| Task | Shortcut |
+|---|---|
+| Search Everywhere / Go to File / Find Action | Shift Shift / Ctrl+Shift+N / Ctrl+Shift+A |
+| Find / Find Next / Find in Files / Go to Line | Ctrl+F / F3 / Ctrl+Shift+F / Ctrl+G |
+| Completion / Quick Documentation | Ctrl+Space / Ctrl+Q |
+| Quick fixes (Show Context Actions) / Parameter Info | Alt+Enter / Ctrl+P |
+| Go to Symbol | Ctrl+Alt+Shift+N |
+| Go to Definition / Find Usages / File Structure | Ctrl+B or Ctrl+Click / Alt+F7 / Ctrl+F12 |
+| Rename / Reformat | Shift+F6 / Ctrl+Alt+L |
+| Run / Run Current File / Choose Configuration / Build / Stop | Shift+F10 / Ctrl+Shift+F10 / Alt+Shift+F10 / Ctrl+F9 / Ctrl+F2 |
+| Debug / Resume / Step Over / Into / Out / Toggle Breakpoint | Shift+F9 / F9 / F8 / F7 / Shift+F8 / Ctrl+F8 or click the line number |
+| Duplicate line / Delete line / Comment / Move line | Ctrl+D / Ctrl+Y / Ctrl+/ / Alt+Shift+Up, Down |
+| Next occurrence / All occurrences / Caret above, below | Alt+J / Ctrl+Alt+Shift+J / Ctrl+Alt+Up, Down |
+| Split Right / Unsplit / Go to Other Split | Ctrl+\\ / Ctrl+Shift+\\ / F6 |
+| Commit | Ctrl+K |
+| Project tree: New File / Rename / Delete / Copy / Paste / Copy Path / Find in Folder / Context menu | Ctrl+N / F2 / Delete / Ctrl+C / Ctrl+V / Ctrl+Shift+C / Ctrl+Shift+F / Shift+F10 or right-click |
+| Editor tab: context menu (Close, Close Other Tabs, Close All Tabs, ...) | right-click the tab |
+| Preferences | Ctrl+Alt+S, or the gear button at the right of the top bar |
+| Open Project (system folder dialog) / Open Recent Project / Open File (system file dialog) | Ctrl+Alt+O / Ctrl+Alt+Shift+O / Ctrl+O |
+| Tool windows: Project, Usages, Run, Debug, Problems, Agent, Git, Terminal | Alt+1, Alt+3, Alt+4, Alt+5, Alt+6, Alt+9, Alt+0, Alt+F12 |
+
+### Searching
+
+Find (Ctrl+F) and Find in Files (Ctrl+Shift+F) share three options, shown as buttons under the text and kept between searches:
+
+| Option | Button | Key | Effect |
+|---|---|---|---|
+| Match case | `Aa` | Alt+C | Off: case is ignored unless the text has an upper-case letter |
+| Whole words | `W` | Alt+W | `tot` no longer matches `total` |
+| Regular expression | `.*` | Alt+X | The text is a regex, e.g. `fn \w+_of` |
+
+Find in Files adds a **file mask** (press Tab, or click the field) and a scope. The mask is a comma- or space-separated list matched against the path inside the project:
+
+| Mask | Searches |
+|---|---|
+| `rs` or `*.rs` | Rust files |
+| `rs, toml` | Rust and TOML files |
+| `src/*` | everything below `src` |
+| `*.go !*_test.go` | Go files except tests |
+| `!target/*` | everything outside `target` |
+
+The scope is the whole project, or one folder when the search was opened from the Project tree (**Find in Folder...** in its context menu, or Ctrl+Shift+F while the tree has the keyboard); the prompt shows it on the right. Matches are listed in the Usages tool window.
+
+Agents use the same search: `search.find_in_files {"text": "fn \\w+_of", "regex": true, "whole_word": false, "glob": "rs !target/*", "folder": "rust-demo"}`.
+
+### Project tree
+
+Right-click a file or folder (or press Shift+F10) for its menu: New File, New Folder, Find in Folder, Copy, Paste, Copy Path, Copy Relative Path, Rename, Delete, Open in Terminal and Reload from Disk. Arrow keys and Enter work in the menu; Escape or a click elsewhere closes it.
+
+- New File takes a name that may include folders (`util/text.rs`) and opens the file.
+- Paste copies the copied file or folder into the selected folder; when the name is taken the copy is named `notes copy.md`, `notes copy 2.md`, ...
+- Rename moves open editors along with the file. Delete asks first (Enter deletes, Escape keeps), removes the file or folder from disk for good and closes its tabs.
+- The same actions are tools for agents: `project.new_file`, `project.new_folder`, `project.rename`, `project.delete`, `project.copy`, `project.paste`, `project.copy_path`, `project.copy_relative_path`, `project.find_in_folder`, `project.open_in_terminal`, `project.context_menu`.
+
+Buttons, tabs, tree rows and menu rows are highlighted while the mouse is over them.
+
+### Editor tabs
+
+Right-click a tab for its menu: Close, Close Other Tabs, Close All Tabs, Close Tabs to the Left, Close Tabs to the Right, Close Unmodified Tabs, Copy Path, Save, Split Right and Select in Project Tree. The commands that close several tabs never close one with unsaved changes; the status bar says how many were kept, e.g. `Closed 3 tabs; kept 1 tab with unsaved changes`. They are also in Find Action and available to agents as `file.close_others`, `file.close_all`, `file.close_left`, `file.close_right`, `file.close_unmodified` and `file.copy_path`.
+
+### Preferences
+
+The gear button in the top bar (or Ctrl+Alt+S, or **Preferences...** in Find Action) opens a dialog with two columns: a tree of categories on the left, and the settings of the chosen category on the right. Choosing a parent (Editor, Tools) shows the sections of all its children. A change applies to the open editors at once and is saved to the user `settings.toml`; a project's `.aide/settings.toml` and `.editorconfig` still take precedence.
+
+| Category | Settings | Values |
+|---|---|---|
+| Keymap | Keymap | default, vscode, emacs |
+| Editor ▸ General | Font size; Line numbers | 8 to 40; On / Off |
+| Editor ▸ Code Insight | Inlay hints, Semantic highlighting, Usage counts | On / Off |
+| Editor ▸ Saving | Format on save, Trim trailing spaces; End files with a newline | Language default / On / Off; On / Off |
+| Tools ▸ Agent | Review agent edits | On / Off |
+
+**Shortcuts.** The Keymap category lists every command with its shortcut. Type to filter by name or shortcut, choose a row with Up/Down and press Enter (or click the row), then press the new shortcut:
+
+- It needs Ctrl, Alt or a function key (so that typing stays possible). Escape cancels, Backspace leaves the command without a shortcut, Delete restores the preset's.
+- If another command used those keys in the same place, it loses them; the status bar says which (`Build Project: Ctrl+D (taken from Duplicate Line or Selection)`).
+- Changed shortcuts are shown in the accent colour, are saved to `keymap.toml` beside the user `settings.toml`, and apply on top of whichever preset is chosen:
+
+```toml
+[shortcuts]
+"run.build" = "ctrl+alt+b"
+"editor.duplicate_line" = "ctrl+k ctrl+d"   # two strokes: edit the file or use the tool
+"file.close" = ""                            # no shortcut
+```
+
+Agents use `settings.set_shortcut {"command": "run.build", "keys": "ctrl+alt+b"}` (without `keys`: back to the preset) and `settings.shortcuts {"filter": "build"}`.
+
+Click a category, then a setting or its arrows to change it. With the keyboard: Up/Down move in the column that has the keyboard, Tab switches column (Right or Enter also enters the settings), Left/Right or Space change the setting, Escape closes. Everything else stays in the settings files (see Settings).
+
+### Run configurations of your own
+
+The chooser in the top bar (Alt+Shift+F10) lists the detected configurations; yours come first. They live in `.aide/run.toml` of the project:
+
+```toml
+[[configuration]]
+name = "Serve"                      # shown in the chooser
+command = "cargo run -- --port 8080" # program and arguments; quote arguments with spaces
+kind = "run"                        # run (default), build or test
+cwd = "services/api"                # relative to the project (default: the project folder)
+env = { RUST_LOG = "debug" }        # extra environment variables
+build = "cargo build"               # runs first; the command starts only if it succeeds
+program = "target/debug/api"        # the executable Debug starts, with the command's arguments
+```
+
+- **Add Run Configuration...** (Find Action, or the last rows of the chooser) asks for a command line, saves it under that name and selects it.
+- **Edit Run Configurations...** opens the file, creating it with the explanation above; saving it reloads the chooser. A mistake in the file is reported in the status bar and the detected configurations stay.
+- Only `name` and `command` are required. Debug needs `program`; `kind = "build"` configurations show their compiler problems, `test` ones their results, like the detected ones.
+- Agents use `run.add_configuration {"name": "Lint", "command": "cargo clippy", "kind": "build"}`, then `run.start {"config": "Lint"}`.
+
+### Mouse feedback, tooltips and moving dialogs
+
+- A control lightens under the mouse and darkens while the button is held on it.
+- Resting the mouse on a control for half a second shows a tooltip: toolbar buttons show the command's name, shortcut and description (e.g. `Close Tab (Ctrl+F4)` and what it does), tabs and tree rows their full path, tool window buttons, search options (`Match case (Alt+C)`) and Preferences rows what they are for. A click or a key press hides it.
+- The Preferences dialog and every popup (Search Everywhere, Find in Files, Go to Line, ...) open in a window of their own with the system's title bar: move it anywhere, also outside the AIDE window or onto another screen. It belongs to the AIDE window (no taskbar button, stays above it), Escape or its close button closes it, and a click in the main window closes it too. Without a window on screen (`--headless`, `--screenshot`) and in `ui.screenshot`, they are drawn inside the IDE window, where the UI tools click and drag them (`ui.drag` on the title row moves them).
+- The right end of the status bar shows the memory AIDE uses right now (e.g. `184 MB`), refreshed every two seconds. It is the working set on Windows and the resident set on Linux; other systems show nothing.
+
+### Several projects
+
+Every project has its own AIDE window, and every window is its own process:
+
+- **Open Project...** (Ctrl+Alt+O, or Find Action) shows the operating system's own folder dialog: Explorer's on Windows, Finder's on macOS, and the desktop's on Linux (through `zenity` or `kdialog`; without either, the popup below opens instead).
+- **Open Recent Project...** (Ctrl+Alt+Shift+O) lists recent projects in a popup; type a path to list the folders that match it (`D:/work/a` offers `D:/work/api`, `D:/work/app`). Tab continues inside the selected folder, Enter opens it.
+- A window that has no project yet opens the folder itself; otherwise a new window starts for it. Running `aide <folder>` again does the same from a shell.
+- The window title is `<folder> – AIDE`. On Windows all AIDE windows share one taskbar button (one application id), so the taskbar lists every open project to pick from; Linux desktops group them by program. On macOS each window is a separate process and gets its own Dock icon — AIDE does not yet run as one multi-window application there.
+- **Open File...** (Ctrl+O) shows the system's file dialog and opens the chosen file, from any folder, in a tab of the current window; the project stays as it is. Files outside the project can also be given on the command line (see Command line).
+- Agents use `project.open {"path": "D:/work/api"}`, `project.recent` and `editor.open` with an absolute path; `project.open_dialog` and `file.open_dialog` show the system dialogs to the person at the screen. Recent projects are kept in `recent.json` in the user folder.
+
+### Large projects and large files
+
+- The Project tree keeps each folder's children sorted in the file index and reuses its rows between frames, so expanding a folder costs the size of that folder, not of the project. Creating, renaming, deleting or pasting reads only what changed from disk.
+- A file is read into a rope without intermediate copies; a 150 MB log opens in about 0.2 s and uses about 1.2 times its size in memory.
+- Only the lines in view are laid out, and of a very long line (over 10,000 characters, such as minified JSON) only the columns in view; such lines are drawn without colours.
+- Files over 4 MB are not parsed for syntax highlighting (a syntax tree costs about 30 times the file's size in memory, freed when the tab closes). Files over 2 MB keep completion, navigation and diagnostics but skip the language-server features that process the whole file after every edit: inlay hints, semantic highlighting and usage counts.
+- Files over 512 KB are parsed on a background thread: the file shows at once and is coloured when the parse arrives, and while you type the existing colours move with the text and the tree is brought up to date 120 ms after the last key. Agents' tools always see an exact tree.
+- Find in Files reads and matches on up to 8 threads, in batches that grow, so a search with few wanted results ends early; results keep the order of the files. Files over 2 MB and binary files are skipped.
+
+Measured on a checkout of the Rust compiler (65,500 files) on a desktop PC with Windows 11:
+
+| Action | Time |
+| --- | --- |
+| Open the folder until the first frame is on screen | 0.7 s, 160 MB (the folder scan itself: 0.2 s on 6 threads) |
+| Go to File, per query | 10-30 ms |
+| Find in Files, whole project, no match | 0.6-0.8 s |
+| Find in Files, first 50 matches of a common text | 60 ms |
+| Open a 3 MB Rust file (60,000 lines) | 15 ms; coloured about 0.3 s later; +100 MB while open |
+| Type a character in that file | under 0.1 ms |
+| Open a 150 KB source file | 15 ms, about +4 MB |
+| Type a character in a 140 KB Rust file, rust-analyzer running | edit 0.35 ms, frame built in 0.75 ms; on screen at the next display refresh (16.4 ms mean, 18.8 ms at the 99th percentile at 60 Hz) |
+| Scroll or move the mouse | frame built in 0.8 ms |
+| Work between frames (workers, language servers) | 0.02 ms typical, 0.16 ms at the 99th percentile |
+
+What keeps typing even, whatever the file size: the run markers are looked up only for the lines in view, with queries compiled once; the language server is asked for semantic colours 250 ms after the last key and for usage counts once it has been quiet for 1.5 s (the colours and counts already shown move with the text meanwhile). One case is slower: text that does not parse, typed at the very top of a file, makes the syntax tree recover over the whole file (about 15 ms per key in a 140 KB file).
+
+Without a window (`--headless`) AIDE takes 17 MB on the sample projects; the GPU is only started when an agent asks for a screenshot. With a window it takes about 150 MB there, most of it the graphics driver. On Windows AIDE uses Vulkan when there is a driver (it starts faster and takes about 45 MB less than Direct3D 12) and falls back to the others; `WGPU_BACKEND=dx12` (or `vulkan`, `gl`) in the environment chooses one.
+
+The language servers are separate programs with their own memory: rust-analyzer takes several gigabytes on that checkout.
+
+Build and run need no setup: open a folder and press Shift+F10. For a CMake project AIDE configures into `build/aide`; Go programs are built into `.aide/bin`.
+
+Debugging: click a line number to set a breakpoint (a red disc the size of the green run marker, hollow until the debugger has placed it; the line is tinted), press Shift+F9. Go is debugged with Delve only, found on `PATH` or in Go's own `bin` folder (`GOPATH/bin`). When debugging needs something that is not installed, AIDE offers to install it (see below) instead of trying another debugger. A debug adapter that exits before answering (for example LLVM's `lldb-dap` on Windows without the Python runtime it was built against) is reported as such, with the adapter's name, rather than as an ended session. In a folder without a project file, Run and Debug build the file in the editor on its own (C with `clang`, else `gcc` or `cc`). On Windows, gdb needs a program built by MinGW gcc; programs built by clang or MSVC are debugged with lldb-dap. The Debug tool window is described below. Breakpoints move with their line when you edit above them and are remembered per project in `.aide/breakpoints.json`. Go programs are debugged with Delve when `dlv` is installed (it builds the package itself, without optimizations), otherwise with lldb-dap or gdb.
+
+### The Debug tool window
+
+```
+ Threads & Variables | Console   ↻ ■ │ ▶ ‖ │ ↷ ↓ ↑ ⇥ │ ☰ ⊘ ✕        Paused in mean: breakpoint
+ Thread 1 ▾              │ Evaluate expression (Enter) or add a watch (Ctrl+Enter)
+ mean    stats.c:11      │   total / count = {double} 3.1875
+ main    main.c:9        │ ▾ values = {const double *} 0x000000229a0ff838
+ invoke_main  exe_c...   │     *values = {const double} 3.5
+                         │   count = {unsigned long long} 4
+                         │   total = {double} 12.75
+```
+
+- **Toolbar**, left to right: Rerun, Stop, Resume, Pause, Step Over, Step Into, Step Out, Run to Cursor, View Breakpoints, Mute Breakpoints, Remove All Breakpoints. Buttons that do not apply (stepping while the program runs) are dimmed; each has a tooltip with its shortcut.
+- **Frames** on the left, under the thread chooser (click it to see another thread's frames). Click a frame to see its line and variables; frames without source are dimmed. Drag the line between the columns to resize them.
+- **Variables** on the right as a tree: click the arrow, double-click or press Right to open a structure, Left to close it or go to its parent. A value that changed since the previous stop is drawn in the accent colour, and structures you opened stay open from stop to stop.
+- **Watches** stand above the variables. Type an expression in the field: Enter evaluates it, Ctrl+Enter keeps it as a watch that is evaluated again at every stop. Delete removes the selected watch. A watch that cannot be evaluated shows the debugger's reason in red.
+- **Right-click** a variable: Set Value... (changes it in the paused program), Copy Value, Copy Name, Add to Watches, Evaluate Expression. Right-click a frame: Copy Stack.
+- **In the editor**, while paused: the values of the variables a line mentions are shown after it, resting the mouse on a name shows its value and type, and **Run to Cursor** resumes until the caret's line.
+- **Breakpoints**: click a line number to set or remove one; right-click it to give it a condition (the disc turns orange). **View Breakpoints** lists them all, Enter goes to one. **Mute Breakpoints** keeps them but stops the program at none (the discs turn grey).
+- **Step Into** a function that is reached through code without source (a linker's jump table) goes on into the function itself.
+- **Console** view: the program's output and the debugger's messages.
+
+| Action | Default | VS Code preset |
+|---|---|---|
+| Debug / Rerun | Shift+F9 / Ctrl+F5 | F5 / Ctrl+Shift+F5 |
+| Resume | F9 | Ctrl+Alt+F5 |
+| Step Over / Into / Out | F8 / F7 / Shift+F8 | F10 / F11 / Shift+F11 |
+| Run to Cursor | Alt+F9 | Ctrl+F10 |
+| Evaluate Expression | Alt+F8 | — |
+| Toggle Breakpoint / View Breakpoints | Ctrl+F8 / Ctrl+Shift+F8 | — |
+
+All of them can be changed in Preferences > Keymap.
+
+**When debugging needs a tool.** If the debugger for the language is missing or cannot start, a popup says what is wrong and offers the fix; Enter runs the installer in the Run tool window, where you see its output, and debugging starts by itself when it succeeds. "Not now" or Escape closes the popup; the Debug Console keeps the explanation and the command.
+
+| Situation | Offer |
+| --- | --- |
+| Go, no Delve | `go install github.com/go-delve/delve/cmd/dlv@latest` |
+| Delve is too new for the installed Go (it refuses to start) | the last Delve release for that Go, e.g. `go install github.com/go-delve/delve/cmd/dlv@v1.27.0` for Go 1.25 |
+| Rust or C, no `lldb-dap` and no `gdb` | LLVM, with `winget` on Windows or `brew` on macOS |
+| `lldb-dap` exits at once on Windows because `python310.dll` is missing | Python 3.10 with `winget`; AIDE then adds its folder to the debugger's `PATH` only, your own Python stays as it is |
+
+Without a package manager AIDE can use (for example on Linux), the Console names what to install. Agents use `debug.offer` (what is offered and the exact command), `debug.accept_offer` and `debug.decline_offer`:
+
+```
+debug.launch {"configuration": "go run ."}
+debug.offer {}          -> {"problem": "Debugging Go needs Delve (dlv), which is not installed",
+                            "action": "Install Delve", "command": "go install github.com/go-delve/delve/cmd/dlv@latest", ...}
+debug.accept_offer {}   -> installs, then debugs "go run ."
+```
+
+Split editors: Split Right shows the active file in a second pane with its own carets and scroll position; edits appear in both. Click a pane or press F6 to move between them; any tab can be shown in the focused pane.
+
+## Agents: the MCP server
+
+A running AIDE serves the Model Context Protocol on `127.0.0.1` (streamable HTTP, bearer token, loopback origins only). The endpoint is written to `%APPDATA%/aide/mcp.json` (`~/.local/share/aide/mcp.json` elsewhere); `aide mcp` bridges it to stdio, so an agent is configured with:
+
+```json
+{ "mcpServers": { "aide": { "command": "aide", "args": ["mcp"] } } }
+```
+
+To keep the agent's context small, the server exposes five meta-tools instead of every tool:
+
+| Meta-tool | Purpose |
+|---|---|
+| `list_toolsets` | Names, descriptions and sizes of the toolsets |
+| `describe_toolsets` | The tools of chosen toolsets, one line each |
+| `describe_tools` | Full JSON schemas of chosen tools |
+| `search_tools` | Find tools by keyword |
+| `call_tool` | Call a tool: `{ "tool": "text.get_range", "arguments": { ... } }` |
+
+Toolsets: `workspace`, `files`, `editor`, `text`, `search`, `nav`, `lsp`, `refactor`, `format`, `diagnostics`, `build`, `run`, `test`, `debug`, `coverage`, `vcs`, `terminal`, `plugins`, `agent`, `settings`, `toolchain`, `commands`, `window`, `panel`, `project`, `file`, `ui`.
+
+Each tool has a level — `read`, `edit`, `execute` or `system` — and `--mcp-level` caps what agents may call. `files.write`, `files.create`, `files.delete` and `files.rename` only act inside the open folder. `vcs.fetch`, `vcs.pull` and `vcs.push` are `system` level, so agents cannot reach a remote unless you raise the cap. Positions are 1-based lines and columns; relative paths resolve against the open folder. A misspelt argument name is an error that lists the names the tool takes, so a call never runs with a default the caller did not mean.
+
+A typical agent loop:
+
+```json
+{ "tool": "text.apply_edits", "arguments": { "path": "src/main.rs", "edits": [{ "range": { "start": { "line": 16, "column": 17 }, "end": { "line": 16, "column": 31 } }, "text": "sum_of_cubes" }] } }
+{ "tool": "diagnostics.wait", "arguments": { "path": "src/main.rs" } }
+{ "tool": "build.build", "arguments": {} }
+{ "tool": "test.run", "arguments": { "name": "sums_small_ranges", "path": "src/main.rs" } }
+```
+
+Fixing a compiler error with the language server's quick fix:
+
+```json
+{ "tool": "refactor.code_actions", "arguments": { "path": "c-demo/main.c", "line": 12, "column": 5 } }
+{ "tool": "refactor.apply_code_action", "arguments": { "index": 0 } }
+```
+
+The first call returns rows such as `{ "index": 0, "title": "insert ';'", "kind": "quickfix", "edits": 1 }`. Related tools: `lsp.signature_help` (signature and active parameter of the call at a position), `lsp.inlay_hints` (the hints of a file), `nav.workspace_symbols` (`{ "query": "mean" }` finds symbols across the project) and `lsp.restart`.
+
+Debugging from an agent:
+
+```json
+{ "tool": "debug.set_breakpoint", "arguments": { "path": "c-demo/stats.c", "line": 11, "condition": "i == 2" } }
+{ "tool": "debug.launch", "arguments": { "configuration": "c_demo" } }
+{ "tool": "debug.evaluate", "arguments": { "expression": "total / count" } }
+{ "tool": "debug.resume", "arguments": { "action": "step_over" } }
+```
+
+`debug.launch` and `debug.resume` wait for the next stop and return the state: stop reason, source location, threads, frames, loaded variables, watches and recent console output.
+
+What the Debug tool window does is available as tools too:
+
+```json
+{ "tool": "debug.tree", "arguments": {} }
+{ "tool": "debug.toggle_row", "arguments": { "index": 3 } }
+{ "tool": "debug.set_value", "arguments": { "index": 1, "value": "25" } }
+{ "tool": "debug.run_to_cursor", "arguments": { "path": "rust-demo/src/main.rs", "line": 17 } }
+{ "tool": "debug.mute_breakpoints", "arguments": { "muted": true } }
+{ "tool": "debug.threads", "arguments": {} }
+{ "tool": "debug.select_thread", "arguments": { "id": 39744 } }
+{ "tool": "debug.view", "arguments": { "view": "console" } }
+```
+
+`debug.tree` returns the lines as shown, e.g. `{ "index": 1, "depth": 0, "kind": "variable", "name": "limit", "value": "10", "type": "unsigned long long", "expandable": false, "changed": false }`; a watch that failed carries `error`. `debug.rerun` starts the session over.
+
+Agents can also see and drive the UI itself: `ui.screenshot` returns a PNG of the window, `ui.widget_tree` its semantic tree, and `ui.click`, `ui.drag`, `ui.move_mouse`, `ui.type_keys`, `ui.type_text` act like a person. With `--headless` the same works without a window.
+
+## Developer mode
+
+For working on AIDE itself, not for its users: `aide <folder> --dev` turns on timers around the hot paths and adds the `dev` toolset to the MCP server. Without `--dev` nothing is measured and the tools do not exist.
+
+| Tool | What it gives |
+| --- | --- |
+| `dev.timings {prefix?}` | Every timer with count, mean, median, 95th and 99th percentile, maximum and last value in microseconds |
+| `dev.reset_timings` | Starts the timers afresh |
+| `dev.memory` | Memory of the process, the start-up stages with time and memory at each, open documents, size of the file index, size of the last frame's scene |
+| `dev.bench {action, count?}` | Feeds `type`, `scroll`, `caret_down` or `mouse_move` events through the real input path, one per frame, and returns the timers of that run |
+
+The timers: `input.key`, `input.mouse_move`, `input.scroll`, `input.click` (handling one event), `edit`, `frame.build` and its steps `paint.layout`, `paint.run_markers`, `paint.shell`, `paint.tree`, `paint.editor`, `paint.panel`, `paint.floating`, `frame.render` (GPU and presenting), `latency.input_to_frame` (from an input event to its frame on screen), `tick` and its steps `tick.lsp_events`, `tick.lsp_sync`, `tick.syntax`, ..., `lsp.decode` and `lsp.event.<kind>` per kind of language-server answer, `parse.background`, `search.project`, and `tool.<name>` for every tool an agent calls.
+
+```
+aide big-project --dev --mcp-port 47110
+dev.bench {"action": "type", "count": 300}
+  -> [{"name": "latency.input_to_frame", "count": 299, "mean_us": 16432, "p95_us": 17338, "p99_us": 18831, "max_us": 19061},
+      {"name": "frame.build", "count": 300, "mean_us": 748, ...}, {"name": "edit", "mean_us": 364, ...}, ...]
+dev.timings {"prefix": "paint."}
+dev.memory {}
+  -> {"process_mb": 160, "startup": [{"stage": "project_opened", "at_ms": 182, "memory_mb": 28},
+      {"stage": "first_frame", "at_ms": 690, "memory_mb": 160}], "indexed_files": 70487, ...}
+```
+
+Run a benchmark in a real window to include the GPU and the display's refresh; with `--headless` it measures building the frames only.
+
+## Problems and coverage
+
+The Problems window (Alt+6) groups problems by file, in line order, and merges a compiler error with the same error from the language server. Two filters are in Find Action: **Problems: Show Errors Only** and **Problems: Show Current File Only** (tools `diagnostics.toggle_errors_only`, `diagnostics.toggle_current_file`).
+
+**Run Tests with Coverage** runs `go test -coverprofile` for the Go module of the current file and marks each measured line at the left edge of the gutter: green if the tests ran it, red if not. The status bar shows the total, for example `Coverage 70% (7 of 10 lines)`. For other languages, **Load Coverage Report** reads `lcov.info`, `coverage/lcov.info`, `target/lcov.info` or `coverage.out` from the project folder. Editing a file removes its coverage marks; **Hide Coverage** removes all.
+
+```json
+{ "tool": "coverage.run", "arguments": {} }
+{ "tool": "coverage.load", "arguments": { "path": "build/lcov.info" } }
+```
+
+Both return `{ "summary": "Coverage 92.3% (24 of 26 lines)", "files": [{ "path": "stats.c", "covered": 17, "lines": 19 }] }`.
+
+## Version control
+
+AIDE uses the `git` on your `PATH`. In a repository the status bar shows the branch (with ↑/↓ counts against its upstream) and the gutter marks lines that differ from the last commit: green added, blue modified, a red notch where lines were deleted.
+
+The Git tool window (Alt+0) lists changed files with git's two status letters (index, working tree); Enter opens a file. Commands in Find Action act on the selected row or the active file:
+
+| Command | Effect |
+|---|---|
+| Git: Commit... (Ctrl+K) | Commits the staged files, or every changed tracked file when nothing is staged |
+| Git: Stage File / Unstage File / Rollback File | `git add`, `git reset`, restore from the last commit |
+| Git: Show Diff / Show History / Annotate | Shown in the Git tool window; Git: Show Changes returns to the file list |
+| Git: Checkout Branch... | Switches branch; `+name` creates it. Unmodified open files are reloaded |
+| Git: Fetch / Pull / Push, Git: Create Repository | As named |
+
+Agents use the `vcs` toolset:
+
+```json
+{ "tool": "vcs.status", "arguments": {} }
+{ "tool": "vcs.diff", "arguments": { "path": "src/main.rs" } }
+{ "tool": "vcs.stage", "arguments": { "paths": ["src/main.rs"] } }
+{ "tool": "vcs.commit", "arguments": { "message": "Fix the off-by-one in sum_of_squares" } }
+```
+
+## Terminal
+
+Alt+F12 opens a shell in the project folder. Type a command and press Enter; Up and Down recall earlier commands, Ctrl+C stops the shell and what it runs, Escape returns to the editor. The shell stays alive, so `cd` and variables persist.
+
+The terminal is line based: output is streamed as text with escape sequences removed, so full-screen programs (editors, pagers) do not work in it. The default shell is PowerShell on Windows and `sh` elsewhere:
+
+```toml
+[terminal]
+shell = ["bash"]        # any shell that reads commands from stdin
+```
+
+```json
+{ "tool": "terminal.run", "arguments": { "command": "cargo tree -d", "timeout_ms": 120000 } }
+```
+
+`terminal.run` waits for the command and returns its output; `terminal.send_input` answers a program that reads stdin.
+
+## The Agent tool window
+
+AIDE hosts any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) over stdio. Configure its command, then press Alt+9 and type:
+
+```toml
+# .aide/settings.toml or the user settings.toml
+[agent]
+command = ["opencode", "acp"]
+```
+
+The window shows the agent's messages, thoughts, plan and tool calls. When the agent asks for permission, press the option's number or click it. Escape cancels a running turn.
+
+The agent reads and writes files through the IDE: reads see unsaved editor text, writes to an open file are one undoable edit, and both are refused outside the open folder.
+
+Every file change the agent asks for is first shown in the window as a diff (`+` added, `-` removed lines, three lines of context; click a line to open it in the editor):
+
+```
+Review change to c-demo/stats.c (+1 −1)
+  @@ line 4 @@
+    double mean(const double *values, size_t count) {
+  -     double total = 0.0;
+  +     double total = 0;
+  [1] Accept
+  [2] Reject
+```
+
+Press 1 to write it or 2 to refuse it (the agent is told the change was rejected). Agents driving AIDE through MCP use `agent.review` with `{ "accept": true }`. Set `review_edits = false` under `[agent]` to write changes without asking. AIDE also hands its own MCP server to the agent, so it can use every IDE tool.
+
+`samples/mock-agent/agent.py` is a scripted agent (no model, no network) for trying the window: `read c-demo/main.c`, `write notes.txt hello`.
+
+## Plugins
+
+A plugin is a folder with a `plugin.toml` and a WebAssembly module, placed in `<project>/.aide/plugins/` or `<user dir>/plugins/`:
+
+```toml
+name = "text-tools"
+version = "0.1.0"
+description = "Uppercase, sort and count the selected text."
+wasm = "text_tools.wasm"            # .wat text modules work too
+capabilities = ["selection.read", "selection.write", "status"]
+
+[[command]]
+id = "upper"
+title = "Uppercase Selection"
+```
+
+Its commands appear in Find Action and can be bound in a keymap or called by agents as `plugin:text-tools/upper`.
+
+The module exports `memory` and `aide_run(command: i32) -> i32` (the command's position in the manifest; return 0 for success) and may import from module `aide`:
+
+| Import | Capability | Meaning |
+|---|---|---|
+| `text_len(kind) -> i32`, `text_read(kind, ptr)` | `selection.read` (kind 0), `buffer.read` (kind 1), none (kind 2: file path) | Read editor text as UTF-8 |
+| `replace_selection(ptr, len)` | `selection.write` | Replace the selected text (one undo step) |
+| `set_status(ptr, len)` | `status` | Show a status bar message |
+| `log(ptr, len)` | — | Write to the plugin log (`plugins.list`) |
+
+Plugins run in an interpreter with no access to files, network or processes, a 64 MB memory limit and an instruction budget; a call that uses an undeclared capability fails and changes nothing.
+
+The sample plugin's source is in `samples/plugins-src/text-tools`:
+
+```
+cd samples/plugins-src/text-tools
+cargo build --release --target wasm32-unknown-unknown
+```
+
+## Settings
+
+Settings are TOML, layered lowest to highest: built-in language defaults → user `settings.toml` (`%APPDATA%/aide/` or `~/.local/share/aide/`) → its `[language.<name>]` sections → `.editorconfig` → `<project>/.aide/settings.toml`.
+
+```toml
+keymap = "vscode"                      # default, vscode, emacs
+
+[editor]
+indent_style = "spaces"                # or "tabs"
+indent_width = 4
+rulers = [100]
+trim_trailing_whitespace = true
+insert_final_newline = true
+format_on_save = false                 # reformat with the language server on Ctrl+S
+auto_pairs = ["()", "[]", "{}", "\"\""]
+comment_line = "//"
+font_size = 14.0
+line_numbers = true
+inlay_hints = true          # parameter names and types from the language server
+semantic_highlighting = true # colour names by what the language server says they are
+code_vision = true           # "N usages" after function declarations; click to list them (not shown on main and tests)
+
+[language.go]
+indent_style = "tabs"
+format_on_save = true
+
+[debug]
+adapter = ["gdb", "--interpreter=dap"]  # replaces auto-detection
+# An adapter that serves DAP on TCP gets its address in place of {address}:
+# adapter = ["dlv", "dap", "--listen={address}"]
+
+[terminal]
+shell = ["pwsh", "-NoLogo", "-NoProfile", "-Command", "-"]
+
+[agent]
+command = ["opencode", "acp"]
+review_edits = true        # show the agent's file changes as diffs first
+```
+
+Switch keymaps from Find Action ("Keymap: vscode") or with the `settings.set_keymap` tool; the choice is saved to the user settings. Single shortcuts are changed in Preferences (see Preferences) and kept in `keymap.toml` in the same folder.
+
+## Architecture
+
+A Cargo workspace; each crate has one job and depends on traits, so everything is unit-tested without touching disk, processes or sockets.
+
+| Crate | Role |
+|---|---|
+| `text` | Rope buffer, transactions, selections, undo history |
+| `syntax` | tree-sitter parsing, highlighting, syntax errors |
+| `workspace` | Paths, `FileSystem` trait, file index, fuzzy matching, settings, `.editorconfig` |
+| `editor` | Documents, views, editing actions |
+| `lang`, `lang-rust`, `lang-go`, `lang-c` | Language bundles: grammar, entry points, language server |
+| `process` | `ProcessHost` trait, child processes, JSON streams, TCP-served programs |
+| `runner` | Run configuration discovery, build/test output parsers |
+| `lsp`, `dap`, `acp` | Protocol clients as transport-free state machines |
+| `vcs` | Git output parsers and command lines |
+| `plugin` | WebAssembly plugin host |
+| `tools` | Typed tool registry with JSON schemas and levels |
+| `agent` | MCP server, HTTP transport, stdio bridge |
+| `ui`, `gfx` | Layout, scene, keymaps; wgpu renderer, text, window loop |
+| `app` | The IDE: state, commands, painting, `aide` binary |
+
+One tool registry feeds the command palette, the keymaps and the MCP server. The UI thread owns all state; language servers, debug adapters, agents, builds and searches run in other processes or threads and report through channels.
+
+## Tool windows
+
+Tool windows dock on the left, right or bottom; drag a panel edge to resize it. The left bar has a button per side tool window and, at its bottom, one button that opens or closes the bottom tool windows (**Toggle Bottom Tool Windows**); which bottom window shows is chosen with its tabs. Two modes apply to the side whose window has the keyboard (the bottom side when the editor has it), both in Find Action:
+
+- **Tool Window: Toggle Undocked Mode** — the panel floats over the editor instead of taking room from it.
+- **Tool Window: Toggle Auto-Hide** — the panel closes when the keyboard returns to the editor (click in the code or press Escape).
+
+Together they give a terminal or Run window that appears over the code when called and gets out of the way afterwards. Both modes are saved with the project's layout.
+
+## Toolchain
+
+**Show Toolchain Status** lists every external tool AIDE uses, what it is for and whether it is installed (tool `toolchain.status`):
+
+```
+Tools AIDE uses:
+  rust-analyzer  Rust code insight        missing — Install Missing Tools runs: rustup component add rust-analyzer
+  gopls          Go code insight          missing — Install Missing Tools runs: go install golang.org/x/tools/gopls@latest
+  clangd         C code insight           installed
+```
+
+**Install Missing Tools** runs those installer commands in the Terminal tool window, where you see their output. It covers rust-analyzer (through `rustup`), gopls and Delve (through `go install`; add `go env GOPATH`/bin to `PATH`). The MCP tool `toolchain.install` is `system` level, so agents cannot download software unless you raise `--mcp-level`.
+
+## Project state
+
+AIDE keeps per-project state in `.aide/` inside the opened folder:
+
+| File | Contents |
+| --- | --- |
+| `settings.toml` | Project settings (see Settings) |
+| `session.json` | Tool window layout (sides, sizes, which are open) and the open tabs; restored when the folder is opened again |
+| `breakpoints.json` | Breakpoints with their conditions |
+| `run.toml` | Your own run configurations (see Run configurations of your own) |
+
+A language server that exits unexpectedly is started again at once and told about the open files, up to three times; **Restart Language Servers** in Find Action (tool `lsp.restart`) resets that and starts fresh servers for the open files.
+
+## Continuous integration and releases
+
+GitHub Actions, in `.github/workflows`:
+
+- `ci.yml` runs on every push to `main` and on pull requests: `cargo fmt --check` and `cargo clippy -D warnings`, then build and `cargo test --workspace` on Windows, Linux and macOS.
+- `release.yml` runs when a tag starting with `v` is pushed: it tests and builds the release binary on the three systems and publishes a GitHub release with `aide-<tag>-windows-x86_64.zip`, `aide-<tag>-linux-x86_64.tar.gz` and `aide-<tag>-macos-arm64.tar.gz`.
+
+```
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+## What is not included
+
+- A terminal emulator: the Terminal tool window is line based (no cursor addressing, no full-screen programs).
+- Merge conflict resolution, interactive rebase and a side-by-side diff viewer; diffs are shown as unified text.
+- More than two editor panes, and horizontal splits.
+- A WASI component model for plugins: plugins are core WebAssembly modules with the ABI above.
+- Code lenses sent by the language server (run/debug lenses); the usage counts are AIDE's own.
+- Tool windows in their own operating system window; undocked ones float inside the main window.
+- Coverage runs for Rust and C: make an lcov file with your own tool (for example `cargo llvm-cov --lcov --output-path lcov.info`) and load it.
+- A built-in downloader: missing tools are installed by their own installers (`rustup`, `go install`); LLVM, Go, Rust, CMake and Git themselves come from your package manager.
+- Server-sent event streams in the MCP server: responses are plain JSON.
+
+Troubleshooting: if debugging fails at once on Windows with `lldb-dap`, LLVM's build needs `python310.dll`; AIDE offers to install Python 3.10 for it (see "When debugging needs a tool").

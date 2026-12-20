@@ -1,0 +1,197 @@
+//! Builds the display list of a frame from the IDE state.
+
+mod assist;
+mod debug;
+mod editor;
+mod menu;
+mod painter;
+mod panel;
+mod popup;
+mod prefs;
+mod search;
+mod shell;
+mod shortcuts;
+mod tabs;
+mod tooltip;
+mod tree;
+
+use crate::ide::Ide;
+use crate::metrics::Metrics;
+use aide_ui::Rect;
+use painter::Painter;
+
+pub(crate) const TAB_BAR_HEIGHT: f32 = 34.0;
+
+/// Size of the open popup or dialog.
+pub(crate) fn modal_size(ide: &Ide) -> Option<aide_ui::Point> {
+    match (&ide.prefs, &ide.popup) {
+        (Some(_), _) => Some(prefs::size(ide)),
+        (None, Some(popup)) => Some(popup::size(ide, popup)),
+        (None, None) => None,
+    }
+}
+
+impl Ide {
+    /// Lays out the window and rebuilds the scene.
+    pub fn paint(&mut self) {
+        let started = self.timer();
+        self.paint_scene();
+        self.timed("frame.paint", started);
+    }
+
+    fn paint_scene(&mut self) {
+        let measurer = self.measurer.clone();
+        let code_size = self.editors.active_document().map(|doc| doc.settings.font_size).unwrap_or(14.0);
+        self.metrics = Metrics::new(code_size, measurer.as_ref());
+        let window = Rect::new(0.0, 0.0, self.size.x, self.size.y);
+        self.geometry.dock = self.dock.compute(window);
+        let mut laps = self.laps();
+        self.layout_editor();
+        self.layout_panel();
+        laps.lap("paint.layout");
+        self.refresh_entries();
+        laps.lap("paint.run_markers");
+        let mut scene = std::mem::take(&mut self.scene);
+        scene.clear();
+        let (hot, pressed) = (self.input.hot.clone(), self.input.pressed.clone());
+        let (hot, pressed) = (hot.as_ref(), pressed.as_ref());
+        let mut painter = Painter { scene: &mut scene, theme: &self.theme, metrics: self.metrics, measurer: measurer.as_ref(), hot, pressed };
+        shell::paint(self, &mut painter);
+        laps.lap("paint.shell");
+        painter.scene.set_layer(self.side_layer(aide_ui::DockSide::Left));
+        tree::paint(self, &mut painter);
+        laps.lap("paint.tree");
+        painter.scene.set_layer(aide_ui::Layer::Base);
+        tabs::paint(self, &mut painter);
+        editor::paint(self, &mut painter);
+        laps.lap("paint.editor");
+        painter.scene.set_layer(self.side_layer(aide_ui::DockSide::Bottom));
+        panel::paint(self, &mut painter);
+        laps.lap("paint.panel");
+        painter.scene.set_layer(aide_ui::Layer::Base);
+        self.paint_floating(&mut painter);
+        laps.lap("paint.floating");
+        self.scene = scene;
+        self.record_laps(laps);
+
+        // What is under the mouse can change without the mouse moving
+        // (a popup opened, a list scrolled): one more frame shows it.
+        if self.refresh_hot() {
+            self.request_redraw();
+        }
+    }
+
+    /// What floats over the window: completion, popup, menu, dialog, tip.
+    fn paint_floating(&self, painter: &mut Painter) {
+        assist::paint(self, painter);
+
+        if !self.modals.detached {
+            popup::paint(self, painter);
+        }
+
+        menu::paint(self, painter);
+
+        if !self.modals.detached {
+            prefs::paint(self, painter);
+        }
+
+        tooltip::paint(self, painter);
+    }
+
+    /// Rebuilds the scene of the dialog window: the popup or the
+    /// Preferences dialog, and the tooltip of what the mouse is on there.
+    pub fn paint_dialog(&mut self) {
+        self.swap_dialog();
+        let measurer = self.measurer.clone();
+        let mut scene = std::mem::take(&mut self.scene);
+        scene.clear();
+        let (hot, pressed) = (self.input.hot.clone(), self.input.pressed.clone());
+        let (hot, pressed) = (hot.as_ref(), pressed.as_ref());
+        let mut painter = Painter { scene: &mut scene, theme: &self.theme, metrics: self.metrics, measurer: measurer.as_ref(), hot, pressed };
+        popup::paint(self, &mut painter);
+        prefs::paint(self, &mut painter);
+        tooltip::paint(self, &mut painter);
+        self.scene = scene;
+
+        if self.refresh_hot() {
+            self.request_redraw();
+        }
+
+        self.swap_dialog();
+    }
+
+    /// Keeps the bottom panel scrolled to its end unless the user scrolled up.
+    fn layout_panel(&mut self) {
+        let side = aide_ui::DockSide::Bottom;
+        let Some((panel, active)) = self.geometry.dock.panel(side).zip(self.dock.area(side).visible().map(str::to_string)) else {
+            return;
+        };
+
+        if active == "debug" {
+            return self.layout_debug(panel::body_of(panel));
+        }
+
+        let visible = panel::visible_rows(panel, self.metrics.line);
+        let end = self.panel_len(&active).saturating_sub(visible);
+        let follows = matches!(active.as_str(), "run" | "agent" | "terminal");
+        let state = self.panels.entry(active).or_default();
+
+        if state.scroll >= end {
+            state.detached = false;
+        }
+
+        if state.scroll > end || (follows && !state.detached) {
+            state.scroll = end;
+        }
+    }
+
+    /// Recomputes the editor panes outside a paint, e.g. after the focus
+    /// moved to the other pane and before a click is placed in it.
+    pub(crate) fn layout_panes(&mut self) {
+        self.layout_editor();
+    }
+
+    /// Computes the rectangles of the editor panes and tells their views
+    /// how much fits.
+    fn layout_editor(&mut self) {
+        let mut area = self.geometry.dock.center;
+        area.take_top(TAB_BAR_HEIGHT);
+        self.editors.clamp_views();
+        let split = self.editors.split;
+        let (focused, other) = split_areas(area, split);
+        self.geometry.editor_area = focused;
+        self.geometry.editor_text = self.layout_pane(self.editors.active, focused);
+        self.geometry.other = split.zip(other).map(|(split, area)| crate::ide::OtherPane { area, text: self.layout_pane(Some(split.other), area) });
+    }
+
+    /// Sizes the view of one pane and returns its text rectangle.
+    fn layout_pane(&mut self, tab: Option<usize>, mut area: Rect) -> Rect {
+        let metrics = self.metrics;
+        let Some((document, view)) = tab.and_then(|index| self.editors.pair_mut(index)) else {
+            return area;
+        };
+        let gutter = editor::gutter_width(document.rope().len_lines(), &metrics);
+        area.take_left(gutter);
+        area.take_right(editor::SCROLLBAR_WIDTH);
+        view.visible_lines = ((area.h / metrics.line).floor() as usize).max(1);
+        view.visible_columns = ((area.w / metrics.cell).floor() as usize).max(1);
+        view.clamp_scroll(document.rope());
+        area
+    }
+}
+
+/// Rectangles of the focused pane and, when the editor is split, the other.
+fn split_areas(area: Rect, split: Option<crate::tabs::Split>) -> (Rect, Option<Rect>) {
+    let Some(split) = split else {
+        return (area, None);
+    };
+    let half = (area.w / 2.0).floor();
+    let left = Rect::new(area.x, area.y, half, area.h);
+    let right = Rect::new(area.x + half + 1.0, area.y, area.w - half - 1.0, area.h);
+
+    if split.active_on_right {
+        (right, Some(left))
+    } else {
+        (left, Some(right))
+    }
+}

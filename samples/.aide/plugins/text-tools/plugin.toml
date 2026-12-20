@@ -1,0 +1,17 @@
+name = "text-tools"
+version = "0.1.0"
+description = "Uppercase, sort and count the selected text."
+wasm = "text_tools.wasm"
+capabilities = ["selection.read", "selection.write", "status"]
+
+[[command]]
+id = "upper"
+title = "Uppercase Selection"
+
+[[command]]
+id = "sort"
+title = "Sort Selected Lines"
+
+[[command]]
+id = "count"
+title = "Count Selected Words"

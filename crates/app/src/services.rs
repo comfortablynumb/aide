@@ -1,0 +1,176 @@
+use aide_process::ProcessHost;
+use aide_text::Clock;
+use aide_workspace::{FileSystem, WorkspaceScanner};
+use std::sync::Arc;
+
+/// System clipboard access, abstracted so the IDE runs headless and in tests.
+pub trait Clipboard {
+    fn get(&mut self) -> Option<String>;
+    fn set(&mut self, text: &str);
+}
+
+/// Clipboard that lives in memory (headless mode and tests).
+#[derive(Debug, Default)]
+pub struct MemoryClipboard(Option<String>);
+
+impl Clipboard for MemoryClipboard {
+    fn get(&mut self) -> Option<String> {
+        self.0.clone()
+    }
+
+    fn set(&mut self, text: &str) {
+        self.0 = Some(text.to_string());
+    }
+}
+
+/// Runs work off the UI thread. Tests run it inline to stay deterministic.
+pub trait Background: Send + Sync {
+    fn spawn(&self, work: Box<dyn FnOnce() + Send>);
+}
+
+/// One operating system thread per piece of work.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ThreadBackground;
+
+impl Background for ThreadBackground {
+    fn spawn(&self, work: Box<dyn FnOnce() + Send>) {
+        std::thread::spawn(work);
+    }
+}
+
+/// Runs the work immediately on the calling thread.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct InlineBackground;
+
+impl Background for InlineBackground {
+    fn spawn(&self, work: Box<dyn FnOnce() + Send>) {
+        work();
+    }
+}
+
+/// What the operating system's file dialog is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    Folder,
+    File,
+}
+
+/// What only the operating system can tell or do for the app itself.
+pub trait System: Send + Sync {
+    /// Memory the process uses right now, in bytes; `None` where the
+    /// system does not tell.
+    fn memory_bytes(&self) -> Option<u64>;
+    /// Starts another instance of the app on `folder`.
+    fn open_instance(&self, folder: &str) -> Result<(), String>;
+    /// Shows the system's dialog for choosing a folder or a file and waits
+    /// for the answer: `Ok(None)` when it was cancelled, `Err` when the
+    /// system has no such dialog.
+    fn pick(&self, what: Pick) -> Result<Option<String>, String>;
+    /// An environment variable of the process.
+    fn env(&self, name: &str) -> Option<String>;
+}
+
+/// A [`System`] for tests: a settable memory reading, and a record of the
+/// instances that were asked for.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct TestSystem {
+    memory: std::sync::Mutex<Option<u64>>,
+    pub opened: std::sync::Mutex<Vec<String>>,
+    /// What the file dialog answers next; cancelled when nothing is set.
+    pub picked: std::sync::Mutex<Option<Result<Option<String>, String>>>,
+    /// Environment variables the tests set.
+    pub env: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
+}
+
+#[cfg(test)]
+impl TestSystem {
+    pub fn with_memory(bytes: u64) -> Self {
+        Self { memory: std::sync::Mutex::new(Some(bytes)), ..Default::default() }
+    }
+
+    pub fn set_memory(&self, bytes: u64) {
+        *self.memory.lock().unwrap() = Some(bytes);
+    }
+}
+
+#[cfg(test)]
+impl System for TestSystem {
+    fn memory_bytes(&self) -> Option<u64> {
+        *self.memory.lock().unwrap()
+    }
+
+    fn open_instance(&self, folder: &str) -> Result<(), String> {
+        self.opened.lock().unwrap().push(folder.to_string());
+        Ok(())
+    }
+
+    fn pick(&self, _: Pick) -> Result<Option<String>, String> {
+        self.picked.lock().unwrap().take().unwrap_or(Ok(None))
+    }
+
+    fn env(&self, name: &str) -> Option<String> {
+        self.env.lock().unwrap().get(name).cloned()
+    }
+}
+
+/// Every outside dependency of the IDE, injected at startup.
+pub struct Services {
+    pub fs: Arc<dyn FileSystem>,
+    pub scanner: Arc<dyn WorkspaceScanner>,
+    pub clipboard: Box<dyn Clipboard>,
+    pub clock: Arc<dyn Clock>,
+    pub processes: Arc<dyn ProcessHost>,
+    pub background: Arc<dyn Background>,
+    pub system: Arc<dyn System>,
+    /// Directory for per-user state (settings, layouts); `None` disables it.
+    pub user_dir: Option<String>,
+}
+
+/// Services over an in-memory file system, for tests.
+#[cfg(test)]
+pub(crate) fn test_services(fs: aide_workspace::MemoryFs) -> Services {
+    test_services_with(fs, aide_process::MockProcessHost::new())
+}
+
+/// Like [`test_services`], with scripted programs.
+#[cfg(test)]
+pub(crate) fn test_services_with(fs: aide_workspace::MemoryFs, processes: aide_process::MockProcessHost) -> Services {
+    let fs = Arc::new(fs);
+    Services {
+        processes: Arc::new(processes),
+        background: Arc::new(InlineBackground),
+        system: Arc::new(TestSystem::default()),
+        fs: fs.clone(),
+        scanner: Arc::new(crate::services::FsScanner(fs)),
+        clipboard: Box::new(MemoryClipboard::default()),
+        clock: Arc::new(aide_text::SystemClock),
+        user_dir: Some("/user".to_string()),
+    }
+}
+
+/// Scans by walking a [`FileSystem`]; used where no ignore rules apply.
+#[cfg(test)]
+pub(crate) struct FsScanner(pub Arc<dyn FileSystem>);
+
+#[cfg(test)]
+impl WorkspaceScanner for FsScanner {
+    fn scan(&self, root: &str) -> Vec<aide_workspace::ScanEntry> {
+        let mut entries = Vec::new();
+        let mut stack = vec![root.to_string()];
+
+        while let Some(dir) = stack.pop() {
+            for name in self.0.read_dir(&dir).unwrap_or_default() {
+                let path = format!("{dir}/{name}");
+                let is_dir = self.0.stat(&path).is_ok_and(|stat| stat.kind == aide_workspace::FileKind::Directory);
+                entries.push(aide_workspace::ScanEntry { path: path.clone(), is_dir });
+
+                if is_dir {
+                    stack.push(path);
+                }
+            }
+        }
+
+        entries
+    }
+}

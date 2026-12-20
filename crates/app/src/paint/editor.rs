@@ -1,0 +1,536 @@
+use super::painter::Painter;
+use super::TAB_BAR_HEIGHT;
+use crate::hints::{hints_between, Hint, HintedLine};
+use crate::ide::{Focus, Ide};
+use crate::metrics::Metrics;
+use crate::semantic::CellRange;
+use crate::target::Target;
+use aide_editor::{display_line_prefix, Document, StyledRun, View};
+use aide_text::RopeExt;
+use aide_ui::{Color, Point, Rect, TextSpan};
+
+pub(crate) const SCROLLBAR_WIDTH: f32 = 12.0;
+const GUTTER_PADDING: f32 = 28.0;
+
+/// Width of the gutter for a buffer with `lines` lines.
+/// Lines with more characters than this are drawn from their visible
+/// part alone when they have no tabs.
+const LONG_LINE: usize = 10_000;
+
+pub(crate) fn gutter_width(lines: usize, metrics: &Metrics) -> f32 {
+    let digits = lines.max(1).to_string().len().max(3);
+    (digits as f32 + 1.0) * metrics.cell + GUTTER_PADDING
+}
+
+/// Everything the editor paint steps share.
+struct EditorFrame<'a> {
+    document: &'a Document,
+    view: &'a View,
+    area: Rect,
+    text: Rect,
+    focused: bool,
+    /// The pane with keyboard focus; only it takes clicks on text and gutter.
+    primary: bool,
+    /// Inlay hints of the document, sorted by offset.
+    hints: &'a [Hint],
+}
+
+impl EditorFrame<'_> {
+    fn tab_width(&self) -> usize {
+        self.document.settings.indent_width.max(1)
+    }
+
+    fn last_line(&self) -> usize {
+        (self.view.scroll_line + self.view.visible_lines + 1).min(self.document.rope().line_count())
+    }
+
+    fn line_y(&self, line: usize, metrics: &Metrics) -> f32 {
+        self.text.y + (line - self.view.scroll_line) as f32 * metrics.line
+    }
+
+    /// X position of char `column` on `line`, accounting for tabs and scroll.
+    fn column_x(&self, line: usize, column: usize, metrics: &Metrics) -> f32 {
+        if self.is_plain(line, column) {
+            return self.text.x + (column as f32 - self.view.scroll_column as f32) * metrics.cell;
+        }
+
+        let text = self.document.rope().line_prefix(line, column);
+        let visual = self.hinted(line, &text).cell(column) as f32 - self.view.scroll_column as f32;
+        self.text.x + visual * metrics.cell
+    }
+
+    /// Whether the first `chars` characters of a very long line each take
+    /// exactly one cell (no tabs, no hints). Such a line is drawn from the
+    /// part in view alone, without walking the megabytes before it.
+    fn is_plain(&self, line: usize, chars: usize) -> bool {
+        let rope = self.document.rope();
+        self.hints.is_empty() && rope.line_len(line) > LONG_LINE && !rope.line_has_tab(line, chars)
+    }
+
+    fn hinted<'b>(&'b self, line: usize, text: &'b str) -> HintedLine<'b> {
+        let start = self.document.rope().line_start(line);
+        let hints = hints_between(self.hints, start, start + text.chars().count());
+        HintedLine { text, start, hints, tab_width: self.tab_width() }
+    }
+
+    /// How many characters of a line can reach the screen: a cell shows
+    /// at most one, so no more than the cells up to the right edge.
+    fn shown_chars(&self) -> usize {
+        self.view.scroll_column + self.view.visible_columns + 2
+    }
+
+    fn is_visible(&self, line: usize) -> bool {
+        line >= self.view.scroll_line && line < self.last_line()
+    }
+}
+
+pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
+    let mut center = ide.geometry.dock.center;
+    center.take_top(TAB_BAR_HEIGHT);
+    painter.fill(center, painter.theme.editor_bg);
+    let Some((document, view)) = ide.editors.active_document().zip(ide.editors.active_view()) else {
+        paint_empty(painter, center);
+        return;
+    };
+    let focused = ide.focus == Focus::Editor;
+    paint_frame(
+        ide,
+        &EditorFrame { document, view, area: ide.geometry.editor_area, text: ide.geometry.editor_text, focused, primary: true, hints: ide.hints_of(document) },
+        painter,
+    );
+    paint_other_pane(ide, painter);
+}
+
+/// Paints one editor pane.
+fn paint_frame(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
+    paint_rulers(frame, painter);
+    paint_current_line(frame, painter);
+    paint_execution_point(ide, frame, painter);
+    paint_selections(frame, painter);
+    paint_lines(ide, frame, painter);
+    paint_problems(ide, frame, painter);
+    paint_carets(frame, painter);
+    paint_scrollbar(frame, painter);
+    let name = frame.document.path.as_deref().unwrap_or("untitled");
+
+    if frame.primary {
+        paint_run_markers(ide, frame, painter);
+        painter.scene.hit(frame.text, Target::EditorText);
+        paint_lenses(ide, frame, painter);
+        paint_inline_values(ide, frame, painter);
+    }
+
+    painter.scene.node(if frame.primary { "editor" } else { "editor-split" }, name, frame.text);
+}
+
+/// Paints the pane without keyboard focus; a click anywhere in it moves the
+/// focus there.
+fn paint_other_pane(ide: &Ide, painter: &mut Painter) {
+    let Some((split, pane)) = ide.editors.split.zip(ide.geometry.other) else {
+        return;
+    };
+    let Some((document, tab)) = ide.editors.document(split.other).zip(ide.editors.tabs.get(split.other)) else {
+        return;
+    };
+    paint_frame(
+        ide,
+        &EditorFrame { document, view: &tab.view, area: pane.area, text: pane.text, focused: false, primary: false, hints: ide.hints_of(document) },
+        painter,
+    );
+    let divider = if split.active_on_right { pane.area.right() } else { pane.area.x - 1.0 };
+    painter.fill(Rect::new(divider, pane.area.y, 1.0, pane.area.h), painter.theme.border);
+    painter.scene.hit(pane.area, Target::OtherPane);
+}
+
+fn paint_empty(painter: &mut Painter, area: Rect) {
+    let hints = [("Search Everywhere", "Double Shift"), ("Go to File", "Ctrl+Shift+N"), ("Find Action", "Ctrl+Shift+A"), ("Project View", "Alt+1")];
+    let top = area.y + area.h / 2.0 - hints.len() as f32 * 14.0;
+
+    for (index, (label, keys)) in hints.iter().enumerate() {
+        let row = Rect::new(area.x, top + index as f32 * 28.0, area.w, 28.0).intersect(&area);
+        let label_width = painter.ui_width(label);
+        let x = row.x + row.w / 2.0 - label_width - 8.0;
+        painter.ui_text(row, x, label, painter.theme.text_dim);
+        painter.ui_text(row, row.x + row.w / 2.0 + 8.0, keys, painter.theme.accent);
+    }
+
+    painter.scene.node("editor-placeholder", "No file is open", area);
+}
+
+fn paint_rulers(frame: &EditorFrame, painter: &mut Painter) {
+    for ruler in &frame.document.settings.rulers {
+        let x = frame.text.x + (*ruler as f32 - frame.view.scroll_column as f32) * painter.metrics.cell;
+
+        if x > frame.text.x {
+            painter.fill(Rect::new(x, frame.text.y, 1.0, frame.text.h).intersect(&frame.text), painter.theme.ruler);
+        }
+    }
+}
+
+fn paint_current_line(frame: &EditorFrame, painter: &mut Painter) {
+    let primary = frame.view.selections.primary();
+    let line = frame.document.rope().offset_to_point(primary.head).line;
+
+    if frame.view.selections.len() == 1 && primary.is_empty() && frame.is_visible(line) {
+        let y = frame.line_y(line, &painter.metrics);
+        painter.fill(Rect::new(frame.area.x, y, frame.area.w, painter.metrics.line).intersect(&frame.area), painter.theme.line_highlight);
+    }
+}
+
+fn paint_selections(frame: &EditorFrame, painter: &mut Painter) {
+    let rope = frame.document.rope();
+    let metrics = painter.metrics;
+
+    for selection in frame.view.selections.items().iter().filter(|selection| !selection.is_empty()) {
+        let start = rope.offset_to_point(selection.start());
+        let end = rope.offset_to_point(selection.end());
+
+        for line in start.line.max(frame.view.scroll_line)..=end.line.min(frame.last_line().saturating_sub(1)) {
+            let from = if line == start.line { start.column } else { 0 };
+            let to = if line == end.line { end.column } else { rope.line_len(line) };
+            let x0 = frame.column_x(line, from, &metrics);
+            let newline = if line < end.line { metrics.cell } else { 0.0 };
+            let x1 = frame.column_x(line, to, &metrics) + newline;
+            let rect = Rect::new(x0, frame.line_y(line, &metrics), x1 - x0, metrics.line).intersect(&frame.text);
+            painter.fill(rect, painter.theme.selection);
+        }
+    }
+}
+
+fn paint_lines(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
+    let metrics = painter.metrics;
+    let caret_line = frame.document.rope().offset_to_point(frame.view.selections.primary().head).line;
+    let gutter = Rect::new(frame.area.x, frame.area.y, frame.text.x - frame.area.x, frame.area.h);
+
+    let coverage = ide.line_coverage(frame.document.path.as_ref());
+    let marks = frame.document.path.as_ref().and_then(|path| ide.vcs.marks.get(path)).map(Vec::as_slice).unwrap_or_default();
+
+    for line in frame.view.scroll_line..frame.last_line() {
+        let y = frame.line_y(line, &metrics);
+        let row = Rect::new(gutter.x, y, gutter.w, metrics.line).intersect(&gutter);
+        let number = (line + 1).to_string();
+        let color = if line == caret_line { painter.theme.text } else { painter.theme.gutter_text };
+        let x = gutter.right() - GUTTER_PADDING / 2.0 - number.len() as f32 * metrics.cell;
+
+        if !paint_breakpoint(ide, frame, painter, line) && frame.document.settings.line_numbers {
+            painter.code_line(Point::new(x, y), row, vec![TextSpan { text: number, color }]);
+        }
+
+        paint_change_mark(marks, line + 1, row, painter);
+        paint_coverage_mark(coverage.and_then(|lines| lines.get(&(line + 1))), row, painter);
+
+        if frame.primary {
+            painter.scene.hit(row, Target::Gutter(line));
+        }
+
+        paint_line_text(ide, frame, painter, line);
+    }
+}
+
+/// Draws the text of one line: coloured by syntax and the language
+/// server, with inlay hints, cut to the columns in view.
+fn paint_line_text(ide: &Ide, frame: &EditorFrame, painter: &mut Painter, line: usize) {
+    let at = Point::new(frame.text.x, frame.line_y(line, &painter.metrics));
+    let rope = frame.document.rope();
+
+    if frame.is_plain(line, frame.shown_chars()) {
+        // Like other editors, lines this long are shown without colours.
+        let text = rope.line_window(line, frame.view.scroll_column, frame.view.visible_columns + 2);
+        return painter.code_line(at, frame.text, vec![TextSpan { text, color: painter.theme.text }]);
+    }
+
+    let text = rope.line_prefix(line, frame.shown_chars());
+    let cells = ide.line_token_cells(frame.document, line);
+    let shown = display_line_prefix(frame.document, line, frame.shown_chars());
+    let colored = recolor(line_pieces(&shown.runs, painter), &cells, painter);
+    let pieces = with_hints(colored, &frame.hinted(line, &text).inserts(), painter.theme.gutter_text);
+    painter.code_line(at, frame.text, clip_pieces(pieces, frame));
+}
+
+/// Draws the usage counts after the lines that declare functions.
+fn paint_lenses(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
+    let rope = frame.document.rope();
+    let metrics = painter.metrics;
+
+    for lens in ide.lenses_of(frame.document) {
+        let line = rope.offset_to_point(lens.offset.min(rope.len_chars())).line;
+
+        if !frame.is_visible(line) {
+            continue;
+        }
+
+        let end = rope.line_text(line).trim_end().chars().count();
+        let x = frame.column_x(line, end, &metrics) + 3.0 * metrics.cell;
+        let area = Rect::new(x, frame.line_y(line, &metrics), lens.label.chars().count() as f32 * metrics.cell, metrics.line).intersect(&frame.text);
+        painter.code_line(Point::new(x, area.y), frame.text, vec![TextSpan { text: lens.label.clone(), color: painter.theme.gutter_text }]);
+        painter.widget(area, Target::Lens(lens.offset), "code-lens", &lens.label);
+    }
+}
+
+/// Draws the values of the paused frame's variables after their lines,
+/// right of a usage count if the line has one.
+fn paint_inline_values(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
+    let rope = frame.document.rope();
+    let metrics = painter.metrics;
+    let path = frame.document.path.as_deref();
+    let last = (frame.last_line()).min(rope.line_count());
+
+    for line in frame.view.scroll_line..last {
+        let Some(text) = ide.inline_value(path, line) else {
+            continue;
+        };
+        let lens = ide.lenses_of(frame.document).iter().find(|lens| rope.offset_to_point(lens.offset.min(rope.len_chars())).line == line);
+        let after_lens = lens.map_or(0, |lens| lens.label.chars().count() + 3);
+        let end = rope.line_text(line).trim_end().chars().count();
+        let x = frame.column_x(line, end, &metrics) + (3 + after_lens) as f32 * metrics.cell;
+        let y = frame.line_y(line, &metrics);
+        painter.code_line(Point::new(x, y), frame.text, vec![TextSpan { text: text.to_string(), color: painter.theme.syntax_color("comment") }]);
+        let area = Rect::new(x, y, text.chars().count() as f32 * metrics.cell, metrics.line).intersect(&frame.text);
+        painter.scene.node("inline-value", text, area);
+    }
+}
+
+/// Draws a bar at the left edge of the gutter: green for a line the tests
+/// ran, red for one they missed.
+fn paint_coverage_mark(hits: Option<&u64>, row: Rect, painter: &mut Painter) {
+    let Some(hits) = hits else {
+        return;
+    };
+    let color = if *hits > 0 { painter.theme.success } else { painter.theme.error };
+    let bar = Rect::new(row.x + 2.0, row.y, 4.0, row.h);
+    painter.fill(bar.intersect(&row), color);
+    painter.scene.node("coverage-mark", if *hits > 0 { "covered" } else { "missed" }, bar);
+}
+
+/// Draws the version control stripe of a line: green for added, blue for
+/// modified, and a red notch where lines were deleted below.
+fn paint_change_mark(marks: &[aide_vcs::LineMark], line: usize, row: Rect, painter: &mut Painter) {
+    let Some(mark) = marks.iter().find(|mark| mark.line == line) else {
+        return;
+    };
+    let (color, rect) = match mark.kind {
+        aide_vcs::MarkKind::Added => (painter.theme.success, Rect::new(row.right() - 3.0, row.y, 3.0, row.h)),
+        aide_vcs::MarkKind::Modified => (painter.theme.accent, Rect::new(row.right() - 3.0, row.y, 3.0, row.h)),
+        aide_vcs::MarkKind::Deleted => (painter.theme.error, Rect::new(row.right() - 6.0, row.bottom() - 2.0, 6.0, 3.0)),
+    };
+    painter.fill(rect.intersect(&row), color);
+    painter.scene.node("change-mark", &format!("{:?} line {line}", mark.kind), rect);
+}
+
+/// Height of the run marker's triangle, which breakpoints match.
+const RUN_MARKER: f32 = 11.0;
+
+/// Draws the breakpoint of `line` in place of its number: a filled dot, or
+/// a hollow one when the debugger could not place it.
+fn paint_breakpoint(ide: &Ide, frame: &EditorFrame, painter: &mut Painter, line: usize) -> bool {
+    let Some(path) = frame.document.path.as_deref() else {
+        return false;
+    };
+    let Some(breakpoint) = ide.debug.breakpoint_at(path, line + 1) else {
+        return false;
+    };
+    let (y, height) = (frame.line_y(line, &painter.metrics), painter.metrics.line);
+
+    if y < frame.area.y || y + height > frame.area.bottom() {
+        // A marker cut off by the editor's edge is not drawn.
+        return true;
+    }
+
+    let color = match (ide.debug.muted, breakpoint.condition.is_some() || breakpoint.log_message.is_some()) {
+        (true, _) => painter.theme.gutter_text,
+        (false, true) => painter.theme.warning,
+        (false, false) => painter.theme.error,
+    };
+    // As large as the green run marker of the gutter.
+    let radius = RUN_MARKER / 2.0;
+    let center = Point::new(frame.text.x - GUTTER_PADDING / 2.0 - radius - 1.0, y + height / 2.0);
+    // The line itself is tinted, so the breakpoint shows at a glance.
+    painter.fill(Rect::new(frame.text.x, y, frame.area.right() - frame.text.x, height), Color::rgba(color.r, color.g, color.b, 24));
+    painter.disc(center, radius, color);
+
+    if !ide.debug.is_verified(path, line + 1) {
+        // Hollow while the debugger has not placed it.
+        painter.disc(center, radius - 2.0, painter.theme.editor_bg);
+    }
+
+    let dot = Rect::new(center.x - radius, y, radius * 2.0, height);
+    painter.scene.node("breakpoint", &format!("Breakpoint at line {}", line + 1), dot);
+    true
+}
+
+/// Highlights the line where the selected stack frame is paused.
+fn paint_execution_point(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
+    let Some(point) = ide.debug.execution_point().filter(|point| frame.document.path.as_deref() == Some(point.path.as_str())) else {
+        return;
+    };
+    let line = point.line.saturating_sub(1);
+
+    if frame.is_visible(line) {
+        let y = frame.line_y(line, &painter.metrics);
+        let row = Rect::new(frame.area.x, y, frame.area.w, painter.metrics.line).intersect(&frame.area);
+        painter.fill(row, painter.theme.accent.with_alpha(70));
+        painter.scene.node("execution-point", &format!("Paused at line {}", point.line), row);
+    }
+}
+
+/// A green triangle in the gutter next to every `main` and test function.
+fn paint_run_markers(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
+    for (index, entry) in ide.entries.items.iter().enumerate().filter(|(_, entry)| frame.is_visible(entry.line)) {
+        let y = frame.line_y(entry.line, &painter.metrics);
+        let marker = Rect::new(frame.area.x + 2.0, y, 18.0, painter.metrics.line).intersect(&frame.area);
+        painter.ui_text_centered(marker, "\u{25B6}", painter.theme.success);
+        painter.widget(marker, Target::GutterRun(index), "run-marker", &format!("Run {}", entry.name));
+    }
+}
+
+/// Underlines the word at every problem of this file and marks its line.
+fn paint_problems(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
+    let Some(path) = frame.document.path.as_deref() else {
+        return;
+    };
+    let rope = frame.document.rope();
+    let metrics = painter.metrics;
+
+    for problem in ide.problems_in(path).iter().filter(|problem| frame.is_visible(problem.line.saturating_sub(1))) {
+        let line = problem.line - 1;
+        let offset = rope.point_to_offset(aide_text::Point::new(line, problem.column.saturating_sub(1)));
+        let word = aide_text::movement::word_range_at(rope, offset);
+        let start = rope.offset_to_point(word.start).column;
+        let end = start + (word.end - word.start).max(1);
+        let (x0, x1) = (frame.column_x(line, start, &metrics), frame.column_x(line, end, &metrics));
+        let color = match problem.severity {
+            aide_runner::Severity::Error => painter.theme.error,
+            aide_runner::Severity::Warning => painter.theme.warning,
+            _ => painter.theme.info,
+        };
+        let y = frame.line_y(line, &metrics);
+        painter.fill(Rect::new(x0, y + metrics.line - 3.0, x1 - x0, 2.0).intersect(&frame.text), color);
+        painter.fill(Rect::new(frame.text.x - 8.0, y + 3.0, 3.0, metrics.line - 6.0).intersect(&frame.area), color);
+        painter.scene.node("problem", &format!("{}:{} {}", problem.line, problem.column, problem.message), Rect::new(x0, y, x1 - x0, metrics.line));
+    }
+}
+
+/// Keeps only the cells that are horizontally visible, so very long lines
+/// cost no more to shape than short ones.
+fn line_pieces(runs: &[StyledRun], painter: &Painter) -> Vec<TextSpan> {
+    runs.iter().map(|run| TextSpan { text: run.text.clone(), color: painter.theme.syntax_color(&run.scope) }).collect()
+}
+
+/// Gives the cells of each range the colour of its scope.
+fn recolor(pieces: Vec<TextSpan>, ranges: &[CellRange], painter: &Painter) -> Vec<TextSpan> {
+    if ranges.is_empty() {
+        return pieces;
+    }
+
+    let mut result = Vec::with_capacity(pieces.len() + ranges.len() * 2);
+    let mut cell = 0;
+
+    for piece in pieces {
+        let chars: Vec<char> = piece.text.chars().collect();
+        let end = cell + chars.len();
+        let mut at = cell;
+
+        for range in ranges.iter().filter(|range| range.start < end && range.end > cell) {
+            let (from, to) = (range.start.max(at), range.end.min(end));
+            result.push(TextSpan { text: chars[at - cell..from - cell].iter().collect(), color: piece.color });
+            result.push(TextSpan { text: chars[from - cell..to - cell].iter().collect(), color: painter.theme.syntax_color(range.scope) });
+            at = to;
+        }
+
+        result.push(TextSpan { text: chars[at - cell..].iter().collect(), color: piece.color });
+        cell = end;
+    }
+
+    result.retain(|span| !span.text.is_empty());
+    result
+}
+
+/// Puts hint labels into a line at the given cells (counted before any
+/// hint is inserted), splitting the piece they fall into.
+fn with_hints(pieces: Vec<TextSpan>, inserts: &[(usize, &str)], color: aide_ui::Color) -> Vec<TextSpan> {
+    if inserts.is_empty() {
+        return pieces;
+    }
+
+    let mut result = Vec::with_capacity(pieces.len() + inserts.len() * 2);
+    let mut waiting = inserts.iter().peekable();
+    let mut cell = 0;
+
+    for piece in pieces {
+        let chars: Vec<char> = piece.text.chars().collect();
+        let mut taken = 0;
+
+        while let Some((at, label)) = waiting.peek().filter(|(at, _)| *at < cell + chars.len()) {
+            let split = at.saturating_sub(cell).max(taken);
+            result.push(TextSpan { text: chars[taken..split].iter().collect(), color: piece.color });
+            result.push(TextSpan { text: label.to_string(), color });
+            taken = split;
+            waiting.next();
+        }
+
+        result.push(TextSpan { text: chars[taken..].iter().collect(), color: piece.color });
+        cell += chars.len();
+    }
+
+    result.extend(waiting.map(|(_, label)| TextSpan { text: label.to_string(), color }));
+    result.retain(|span| !span.text.is_empty());
+    result
+}
+
+/// Keeps the part of a line that is inside the horizontal scroll window.
+fn clip_pieces(pieces: Vec<TextSpan>, frame: &EditorFrame) -> Vec<TextSpan> {
+    let mut skip = frame.view.scroll_column;
+    let mut room = frame.view.visible_columns + 2;
+    let mut spans = Vec::with_capacity(pieces.len());
+
+    for piece in pieces {
+        let length = piece.text.chars().count();
+
+        if skip >= length {
+            skip -= length;
+            continue;
+        }
+
+        let text: String = piece.text.chars().skip(skip).take(room).collect();
+        room -= text.chars().count();
+        skip = 0;
+        spans.push(TextSpan { text, color: piece.color });
+
+        if room == 0 {
+            break;
+        }
+    }
+
+    spans
+}
+
+fn paint_carets(frame: &EditorFrame, painter: &mut Painter) {
+    let rope = frame.document.rope();
+    let metrics = painter.metrics;
+    let color = if frame.focused { painter.theme.caret } else { painter.theme.text_dim };
+
+    for selection in frame.view.selections.items() {
+        let point = rope.offset_to_point(selection.head);
+
+        if !frame.is_visible(point.line) {
+            continue;
+        }
+
+        let x = frame.column_x(point.line, point.column, &metrics);
+        let caret = Rect::new(x, frame.line_y(point.line, &metrics) + 1.0, 2.0, metrics.line - 2.0);
+        painter.fill(caret.intersect(&frame.text), color);
+    }
+}
+
+fn paint_scrollbar(frame: &EditorFrame, painter: &mut Painter) {
+    let total = frame.document.rope().line_count() + frame.view.visible_lines.saturating_sub(1);
+    let track = Rect::new(frame.area.right() - SCROLLBAR_WIDTH, frame.area.y, SCROLLBAR_WIDTH, frame.area.h);
+
+    if total <= frame.view.visible_lines {
+        return;
+    }
+
+    let height = (track.h * frame.view.visible_lines as f32 / total as f32).max(24.0);
+    let y = track.y + (track.h - height) * frame.view.scroll_line as f32 / (total - frame.view.visible_lines) as f32;
+    painter.fill(Rect::new(track.x + 3.0, y, SCROLLBAR_WIDTH - 6.0, height), painter.theme.hover);
+}

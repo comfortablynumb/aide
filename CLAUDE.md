@@ -1,0 +1,26 @@
+# AIDE
+
+Native IDE for Rust/Go/C in Rust. Cargo workspace, binary `aide` (crate `app`). See README.md for features.
+
+## Layout
+
+- `crates/text` rope buffer · `syntax` tree-sitter · `workspace` fs trait, index, settings · `editor` documents/views
+- `crates/lang*` language bundles · `process` ProcessHost trait + JSON streams · `runner` build/run/test discovery and parsers
+- `crates/lsp`, `dap`, `acp` protocol state machines (no I/O) · `vcs` git parsers · `plugin` wasm host · `tools` tool registry
+- `crates/agent` MCP server · `ui` layout/keymap/scene · `gfx` wgpu renderer
+- `crates/app`: `ide.rs` state, `commands/` tools, `paint/` drawing, `input.rs`, `run.rs`, `run_custom.rs` (`.aide/run.toml`), `shortcuts.rs` (user `keymap.toml`), `lsp.rs`, `quickfix.rs`, `hints.rs`, `semantic.rs`, `lens.rs`, `toolchain.rs`, `problems.rs`, `coverage.rs`, `agent_review.rs`, `session.rs`, `prefs.rs` (Preferences dialog), `modal.rs` (popups/dialogs: own OS window when windowed, in-window when headless), `tooltip.rs`, `status.rs` (memory meter), `dev.rs` (developer mode `--dev`: timers, `dev.*` tools in `commands/dev.rs`), `refresh.rs` (throttled/deferred server requests), `projects.rs` (open project, new instance), `os_dialog.rs` (system file dialogs), `close.rs` (close many tabs), `debug/` (`ui.rs` Debug window, `tree.rs`/`watches.rs` variables, `control.rs`, `inline.rs`/`hover.rs` values in the editor, `remedy.rs`/`offer.rs` install offers), `agent.rs`, `plugins.rs`, `find.rs`, `find_files.rs` (threaded project search), `syntax.rs` (background parsing of large files), `search_form.rs`, `menu.rs` (context menu), `fileops.rs` (tree file actions), `vcs.rs`, `terminal.rs`, `tabs.rs` (split panes), `keymaps/*.toml`
+- `samples/` demo projects, sample plugin, mock ACP agent
+
+## Conventions
+
+- All state lives in `Ide` on the UI thread; workers report through channels drained in `Ide::tick`.
+- New user action = a tool in `crates/app/src/commands/` (`.command(title)` puts it in the palette); bind keys in `keymaps/`.
+- Dependencies go behind traits in `Services` (OS facts and spawning instances: `System`); tests use `test_services_with(MemoryFs, MockProcessHost)`.
+- Tool arguments use 1-based line/column.
+- Format with `cargo fmt` (width 160); keep `cargo clippy --workspace --all-targets` clean.
+
+## Commands
+
+- Test: `cargo test --workspace`
+- Run: `cargo run -p aide-app -- samples`
+- Headless for agents: `aide samples --headless --mcp-port 47110` (stop with tool `window.quit`)

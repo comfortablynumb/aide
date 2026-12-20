@@ -1,0 +1,76 @@
+//! The AIDE application: IDE state, commands, input handling and painting.
+//! The binary in `main.rs` only wires services together and starts a host.
+
+mod agent;
+mod agent_review;
+mod assist;
+pub mod cli;
+mod close;
+pub mod commands;
+mod coverage;
+pub mod debug;
+pub mod dev;
+mod error;
+mod fileops;
+mod find;
+mod find_files;
+mod hints;
+mod host;
+mod ide;
+mod input;
+mod keymaps;
+mod languages;
+mod lens;
+mod lsp;
+mod mcp;
+mod menu;
+mod metrics;
+mod modal;
+mod os_dialog;
+mod paint;
+mod panels;
+mod platform;
+mod plugins;
+mod popup;
+mod prefs;
+mod problems;
+mod projects;
+mod quickfix;
+mod refresh;
+mod run;
+mod run_custom;
+mod save;
+mod search_form;
+mod semantic;
+mod services;
+mod session;
+mod shortcuts;
+mod status;
+mod syntax;
+mod tabs;
+mod target;
+mod terminal;
+mod toolchain;
+mod tooltip;
+mod tree;
+mod util;
+mod vcs;
+
+pub use error::IdeError;
+pub use host::{run_windowed, HeadlessHost, WindowHost};
+pub use ide::{Focus, Geometry, Ide, PanelState, Workspace};
+pub use keymaps::PRESETS as KEYMAP_PRESETS;
+pub use languages::{LanguageEntry, Languages};
+pub use lsp::{Completion, HoverInfo, LspState, Usage};
+pub use mcp::{McpLink, McpOptions, McpStart};
+pub use metrics::Metrics;
+pub use panels::{PanelLine, Tone};
+pub use platform::{real_services, SystemClipboard};
+pub use popup::{Popup, PopupAction, PopupItem, PopupMode};
+pub use run::{ExitInfo, Location, OutputLine, RunState};
+pub use services::{Background, Clipboard, InlineBackground, MemoryClipboard, Pick, Services, System, ThreadBackground};
+pub use tabs::{DocId, Editors, Tab};
+pub use target::Target;
+
+/// How long a waiting tool call may take before it fails with a timeout.
+pub const WAIT_TIMEOUT_MS: u64 = 900_000;

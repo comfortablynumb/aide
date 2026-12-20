@@ -1,0 +1,118 @@
+use super::painter::Painter;
+use crate::ide::{Focus, Ide};
+use crate::panels::{PanelLine, Tone};
+use crate::target::Target;
+use aide_ui::{Color, DockSide, Point, Rect, TextSpan};
+
+const HEADER: f32 = 30.0;
+const PADDING: f32 = 12.0;
+
+/// Height of one row and how many fit in the bottom panel's body.
+pub(crate) fn visible_rows(panel: Rect, line_height: f32) -> usize {
+    (((panel.h - HEADER - 1.0) / line_height).floor() as usize).max(1)
+}
+
+/// What is left of the bottom panel below its row of tabs.
+pub(crate) fn body_of(mut panel: Rect) -> Rect {
+    panel.take_top(1.0 + HEADER);
+    panel
+}
+
+/// Paints the visible bottom tool window: a tab per window, then its rows.
+pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
+    let Some(mut panel) = ide.geometry.dock.panel(DockSide::Bottom) else {
+        return;
+    };
+    let Some(active) = ide.dock.area(DockSide::Bottom).visible() else {
+        return;
+    };
+    let line_height = painter.metrics.line;
+    let visible = visible_rows(panel, line_height);
+    panel.take_top(1.0);
+    paint_header(ide, painter, panel.take_top(HEADER), active);
+    painter.scene.hit(panel, Target::PanelArea(active.to_string()));
+    painter.scene.node("tool-window", active, panel);
+
+    if active == "debug" {
+        return super::debug::paint(ide, painter);
+    }
+
+    let state = ide.panels.get(active).copied().unwrap_or_default();
+    let focused = ide.focus == Focus::Panel(active.to_string());
+    let lines = ide.panel_lines(active, state.scroll, visible);
+
+    for (slot, line) in lines.iter().enumerate() {
+        let row = Rect::new(panel.x, panel.y + slot as f32 * line_height, panel.w, line_height).intersect(&panel);
+        let index = state.scroll + slot;
+
+        if state.selected == Some(index) {
+            painter.fill(row, if focused { painter.theme.selection } else { painter.theme.hover });
+        }
+
+        paint_line(painter, row, line);
+        let target = Target::PanelRow { window: active.to_string(), index };
+        painter.highlight(row, &target);
+        painter.scene.hit(row, target);
+    }
+
+    if lines.is_empty() {
+        let row = Rect::new(panel.x, panel.y + 6.0, panel.w, painter.metrics.row);
+        painter.ui_text(row, row.x + PADDING, empty_text(active), painter.theme.text_dim);
+    }
+}
+
+fn empty_text(window: &str) -> &'static str {
+    match window {
+        "run" => "Nothing has run yet. Press Shift+F10 to run, Ctrl+F9 to build.",
+        "problems" => "No problems found.",
+        "usages" => "Find Usages (Alt+F7) lists every reference here.",
+        _ => "",
+    }
+}
+
+fn paint_header(ide: &Ide, painter: &mut Painter, header: Rect, active: &str) {
+    painter.fill(Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0), painter.theme.border);
+    let mut x = header.x + PADDING;
+
+    for id in &ide.dock.area(DockSide::Bottom).windows {
+        let mut title = Ide::panel_title(id);
+        let count = if id == "problems" { ide.problem_count() } else { 0 };
+
+        if count > 0 {
+            title = format!("{title} ({count})");
+        }
+
+        let width = painter.ui_width(&title);
+        let tab = Rect::new(x - 6.0, header.y, width + 12.0, header.h - 1.0);
+        let color = if id == active { painter.theme.text } else { painter.theme.text_dim };
+        painter.ui_text(header, x, &title, color);
+
+        if id == active {
+            painter.fill(Rect::new(x, header.bottom() - 3.0, width, 2.0), painter.theme.accent);
+        }
+
+        painter.widget(tab, Target::PanelTab(id.clone()), "panel-tab", &title);
+        x += width + 24.0;
+    }
+
+    let hide = Rect::new(header.right() - 34.0, header.y, 28.0, header.h);
+    painter.ui_text_centered(hide, "\u{2014}", painter.theme.text_dim);
+    painter.widget(hide, Target::Stripe(active.to_string()), "button", "Hide tool window");
+}
+
+fn tone_color(painter: &Painter, tone: Tone) -> Color {
+    match tone {
+        Tone::Normal => painter.theme.text,
+        Tone::Dim => painter.theme.text_dim,
+        Tone::Error => painter.theme.error,
+        Tone::Warning => painter.theme.warning,
+        Tone::Link => painter.theme.accent,
+        Tone::Good => painter.theme.success,
+    }
+}
+
+fn paint_line(painter: &mut Painter, row: Rect, line: &PanelLine) {
+    let color = tone_color(painter, line.tone);
+    let text = crate::util::truncate(&line.text, 400).replace('\t', "    ");
+    painter.code_line(Point::new(row.x + PADDING, row.y), row, vec![TextSpan { text, color }]);
+}

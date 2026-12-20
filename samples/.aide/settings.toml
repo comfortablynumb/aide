@@ -1,0 +1,2 @@
+[agent]
+command = ["python", "mock-agent/agent.py"]

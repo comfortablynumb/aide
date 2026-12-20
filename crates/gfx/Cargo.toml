@@ -1,0 +1,15 @@
+[package]
+name = "aide-gfx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aide-ui = { path = "../ui" }
+wgpu = "30"
+glyphon = "0.12"
+winit = "0.30"
+pollster = "0.4"
+bytemuck = { version = "1", features = ["derive"] }
+png = "0.17"
+thiserror.workspace = true

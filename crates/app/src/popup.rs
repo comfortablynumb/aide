@@ -1,0 +1,227 @@
+use aide_workspace::fuzzy_score;
+
+/// What a Search Everywhere row does when chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PopupAction {
+    OpenFile(String),
+    RunCommand(String),
+    /// Select and start a run configuration by name.
+    RunConfig(String),
+    /// Go to a place in a file.
+    Jump(crate::run::Location),
+    /// Apply an offered quick fix (index into the stored actions).
+    QuickFix(usize),
+    /// Open a folder as a project.
+    OpenProject(String),
+    /// Accept (true) or decline the installer the debugger offers.
+    DebugOffer(bool),
+    /// Shows the frames of this thread of the paused program.
+    Thread(i64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PopupItem {
+    pub label: String,
+    /// Dimmed text on the right: a path or a shortcut.
+    pub detail: String,
+    pub action: PopupAction,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PopupMode {
+    /// Files, actions and symbols together (Shift Shift).
+    All,
+    Files,
+    Actions,
+    /// Run configurations (not part of the Tab cycle).
+    Configs,
+    /// Symbols of the current file.
+    Symbols,
+    /// A one-line prompt for the new name of a symbol.
+    Rename,
+    /// One-line prompts: text to find in the file, in the project, and a line number.
+    Find,
+    FindInFiles,
+    GoToLine,
+    Commit,
+    Checkout,
+    /// Quick fixes offered at the caret.
+    QuickFix,
+    /// Symbols of the whole project, found by the language server.
+    WorkspaceSymbols,
+    /// One-line prompts of the Project tree.
+    NewFile,
+    NewFolder,
+    RenamePath,
+    /// Asks before deleting; what is typed is ignored.
+    DeletePath,
+    /// Folders to open as a project: recent ones and those matching a typed path.
+    OpenProject,
+    /// A one-line prompt for the command of a new run configuration.
+    AddRunConfig,
+    /// What debugging needs and AIDE can install: do it, or not now.
+    DebugOffer,
+    /// The threads of the paused program.
+    Threads,
+    /// A new value for the variable selected in the Debug tool window.
+    SetValue,
+    /// The condition of a breakpoint.
+    BreakpointCondition,
+    /// Every breakpoint of the project.
+    Breakpoints,
+}
+
+/// The Search Everywhere popup: a query, ranked results and a selection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Popup {
+    pub mode: PopupMode,
+    pub query: String,
+    pub items: Vec<PopupItem>,
+    pub selected: usize,
+}
+
+impl PopupMode {
+    /// True for one-line prompts, which have no result list.
+    pub fn is_prompt(self) -> bool {
+        self.is_tree_prompt()
+            || matches!(
+                self,
+                PopupMode::AddRunConfig
+                    | PopupMode::Rename
+                    | PopupMode::Find
+                    | PopupMode::FindInFiles
+                    | PopupMode::GoToLine
+                    | PopupMode::Commit
+                    | PopupMode::Checkout
+                    | PopupMode::SetValue
+                    | PopupMode::BreakpointCondition
+            )
+    }
+
+    /// What the prompt asks for and what Enter does.
+    pub fn hints(self) -> (&'static str, &'static str) {
+        match self {
+            PopupMode::Rename => ("New name", "Enter renames every usage, Escape cancels"),
+            PopupMode::Find => ("Text to find", "Enter selects the next match; F3 and Shift+F3 repeat. Alt+C case, Alt+W words, Alt+X regex"),
+            PopupMode::FindInFiles => {
+                ("Text to find", "Enter lists every match in the Usages tool window. Tab edits the file mask; Alt+C case, Alt+W words, Alt+X regex")
+            }
+            PopupMode::NewFile => ("File name, e.g. util/text.rs", "Enter creates the file in the selected folder and opens it"),
+            PopupMode::NewFolder => ("Folder name", "Enter creates the folder in the selected folder"),
+            PopupMode::RenamePath => ("New name", "Enter renames the file or folder on disk"),
+            PopupMode::DeletePath => ("Press Enter to delete, Escape to keep", "Enter deletes it from disk for good; this cannot be undone"),
+            PopupMode::GoToLine => ("line or line:column", "Enter moves the caret"),
+            PopupMode::Commit => ("Commit message", "Enter commits the staged files, or all changed tracked files when nothing is staged"),
+            PopupMode::Checkout => ("Branch name", "Enter switches to the branch; start with + to create it"),
+            PopupMode::AddRunConfig => (
+                "Command line, e.g. cargo run -- --port 8080",
+                "Enter adds it to .aide/run.toml and selects it; Edit Run Configurations sets folder, environment and more",
+            ),
+            PopupMode::OpenProject => ("Folder, e.g. D:/work/app", "No such folder"),
+            PopupMode::BreakpointCondition => ("Condition, e.g. i > 10 (empty: always stop)", "Enter keeps it; the program stops here only when it is true"),
+            PopupMode::Breakpoints => ("Type to filter the breakpoints", "No breakpoint is set: click a line number to set one"),
+            PopupMode::SetValue => ("New value", "Enter changes the variable in the paused program"),
+            PopupMode::Threads => ("Type to filter the threads", "No thread has that name"),
+            PopupMode::DebugOffer => ("Enter installs it in the Run tool window, then debugging starts", "Nothing to install"),
+            _ => ("Type to search", "Nothing found"),
+        }
+    }
+}
+
+pub const POPUP_ROWS: usize = 14;
+
+impl Popup {
+    pub fn new(mode: PopupMode) -> Self {
+        Self { mode, query: String::new(), items: Vec::new(), selected: 0 }
+    }
+
+    pub fn title(&self) -> &'static str {
+        match self.mode {
+            PopupMode::All => "Search Everywhere",
+            PopupMode::Files => "Go to File",
+            PopupMode::Actions => "Find Action",
+            PopupMode::Configs => "Run Configuration",
+            PopupMode::Symbols => "File Structure",
+            PopupMode::Rename => "Rename",
+            PopupMode::Find => "Find",
+            PopupMode::FindInFiles => "Find in Files",
+            PopupMode::GoToLine => "Go to Line",
+            PopupMode::Commit => "Commit",
+            PopupMode::Checkout => "Checkout Branch",
+            PopupMode::QuickFix => "Context Actions",
+            PopupMode::Threads => "Threads",
+            PopupMode::SetValue => "Set Value",
+            PopupMode::BreakpointCondition => "Breakpoint Condition",
+            PopupMode::Breakpoints => "Breakpoints",
+            PopupMode::WorkspaceSymbols => "Go to Symbol",
+            PopupMode::NewFile => "New File",
+            PopupMode::NewFolder => "New Folder",
+            PopupMode::RenamePath => "Rename",
+            PopupMode::DeletePath => "Delete",
+            PopupMode::OpenProject => "Open Project",
+            PopupMode::AddRunConfig => "Add Run Configuration",
+            PopupMode::DebugOffer => "Debugging Needs a Tool",
+        }
+    }
+
+    pub fn move_selection(&mut self, delta: isize) {
+        if self.items.is_empty() {
+            return;
+        }
+
+        let last = self.items.len() as isize - 1;
+        self.selected = (self.selected as isize + delta).clamp(0, last) as usize;
+    }
+
+    pub fn chosen(&self) -> Option<&PopupItem> {
+        self.items.get(self.selected)
+    }
+
+    /// First row shown so that the selection stays visible.
+    pub fn first_visible(&self) -> usize {
+        self.selected.saturating_sub(POPUP_ROWS - 1)
+    }
+}
+
+/// Ranks `(title, detail, command id)` entries against `query`.
+pub fn rank_commands(query: &str, commands: &[(String, String, String)], limit: usize) -> Vec<PopupItem> {
+    let mut scored: Vec<(i32, &(String, String, String))> =
+        commands.iter().filter_map(|command| fuzzy_score(query, &command.0).map(|found| (found.score, command))).collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1 .0.cmp(&b.1 .0)));
+    scored
+        .into_iter()
+        .take(limit)
+        .map(|(_, (title, detail, id))| PopupItem { label: title.clone(), detail: detail.clone(), action: PopupAction::RunCommand(id.clone()) })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ranks_and_limits_commands() {
+        let commands = vec![
+            ("Save All".to_string(), "Ctrl+S".to_string(), "file.save_all".to_string()),
+            ("Select All".to_string(), String::new(), "editor.select_all".to_string()),
+            ("Undo".to_string(), String::new(), "editor.undo".to_string()),
+        ];
+        let items = rank_commands("sav", &commands, 10);
+        assert_eq!(items[0].action, PopupAction::RunCommand("file.save_all".into()));
+        assert_eq!(rank_commands("all", &commands, 1).len(), 1);
+        assert_eq!(rank_commands("", &commands, 10).len(), 3);
+    }
+
+    #[test]
+    fn selection_is_clamped_and_scrolls() {
+        let mut popup = Popup::new(PopupMode::All);
+        popup.move_selection(3);
+        assert_eq!(popup.selected, 0);
+        popup.items = (0..30).map(|i| PopupItem { label: i.to_string(), detail: String::new(), action: PopupAction::OpenFile(i.to_string()) }).collect();
+        popup.move_selection(20);
+        assert_eq!(popup.selected, 20);
+        assert_eq!(popup.first_visible(), 20 - (POPUP_ROWS - 1));
+        popup.move_selection(100);
+        assert_eq!(popup.selected, 29);
+    }
+}

@@ -1,0 +1,12 @@
+/target
+*.log
+# build outputs of the sample projects
+samples/**/target/
+samples/**/build/
+samples/**/.aide/bin/
+# per-user IDE state
+**/.aide/session.json
+**/.aide/breakpoints.json
+samples/**/*.exe
+# local assistant state
+.claude/

@@ -1,0 +1,165 @@
+use crate::spec::{Captured, Child, CommandSpec, ProcessError, ProcessHost, SharedChild};
+use std::io::{Cursor, Read, Write};
+use std::sync::{Arc, Mutex};
+
+/// What a scripted program prints and returns.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MockRun {
+    pub stdout: String,
+    pub stderr: String,
+    pub status: i32,
+}
+
+impl MockRun {
+    pub fn ok(stdout: &str) -> Self {
+        Self { stdout: stdout.to_string(), ..Self::default() }
+    }
+
+    pub fn failing(stderr: &str, status: i32) -> Self {
+        Self { stderr: stderr.to_string(), status, ..Self::default() }
+    }
+}
+
+type Rule = (String, MockRun);
+
+/// A process host scripted by command-line prefix. Records what was run.
+#[derive(Default)]
+pub struct MockProcessHost {
+    rules: Mutex<Vec<Rule>>,
+    programs: Mutex<Vec<String>>,
+    pub runs: Mutex<Vec<CommandSpec>>,
+}
+
+impl MockProcessHost {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Commands whose display form starts with `prefix` behave like `run`.
+    pub fn on(self, prefix: &str, run: MockRun) -> Self {
+        self.rules.lock().unwrap().push((prefix.to_string(), run));
+        self
+    }
+
+    /// Makes `find_program` report `name` as installed.
+    pub fn installed(self, name: &str) -> Self {
+        self.programs.lock().unwrap().push(name.to_string());
+        self
+    }
+
+    pub fn displayed_runs(&self) -> Vec<String> {
+        self.runs.lock().unwrap().iter().map(CommandSpec::display).collect()
+    }
+
+    fn lookup(&self, spec: &CommandSpec) -> Result<MockRun, ProcessError> {
+        self.runs.lock().unwrap().push(spec.clone());
+        let display = spec.display();
+        let rules = self.rules.lock().unwrap();
+        let found = rules.iter().find(|(prefix, _)| display.starts_with(prefix.as_str())).map(|(_, run)| run.clone());
+        found.ok_or(ProcessError::Spawn { program: spec.program.clone(), reason: "program not found".to_string() })
+    }
+}
+
+impl ProcessHost for MockProcessHost {
+    fn spawn(&self, spec: &CommandSpec) -> Result<SharedChild, ProcessError> {
+        Ok(Arc::new(MockChild::new(self.lookup(spec)?)))
+    }
+
+    /// The scripted output stands in for what the connection would carry.
+    fn spawn_serving(&self, spec: &CommandSpec) -> Result<SharedChild, ProcessError> {
+        self.spawn(&crate::socket::with_address(spec, "127.0.0.1:0"))
+    }
+
+    fn capture(&self, spec: &CommandSpec) -> Result<Captured, ProcessError> {
+        let run = self.lookup(spec)?;
+        Ok(Captured { status: Some(run.status), stdout: run.stdout, stderr: run.stderr })
+    }
+
+    fn find_program(&self, name: &str) -> Option<String> {
+        self.programs.lock().unwrap().iter().find(|program| *program == name).map(|program| format!("/usr/bin/{program}"))
+    }
+}
+
+/// A finished process replaying scripted output; records its stdin.
+pub struct MockChild {
+    run: MockRun,
+    stdout_taken: Mutex<bool>,
+    stderr_taken: Mutex<bool>,
+    killed: Mutex<bool>,
+    pub stdin: Arc<Mutex<Vec<u8>>>,
+}
+
+impl MockChild {
+    pub fn new(run: MockRun) -> Self {
+        Self { run, stdout_taken: Mutex::new(false), stderr_taken: Mutex::new(false), killed: Mutex::new(false), stdin: Arc::default() }
+    }
+
+    pub fn was_killed(&self) -> bool {
+        *self.killed.lock().unwrap()
+    }
+}
+
+struct SharedWriter(Arc<Mutex<Vec<u8>>>);
+
+impl Write for SharedWriter {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buffer);
+        Ok(buffer.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn take_once(flag: &Mutex<bool>, text: &str) -> Option<Box<dyn Read + Send>> {
+    let mut taken = flag.lock().unwrap();
+
+    if *taken {
+        return None;
+    }
+
+    *taken = true;
+    Some(Box::new(Cursor::new(text.as_bytes().to_vec())))
+}
+
+impl Child for MockChild {
+    fn take_stdin(&self) -> Option<Box<dyn Write + Send>> {
+        Some(Box::new(SharedWriter(self.stdin.clone())))
+    }
+
+    fn take_stdout(&self) -> Option<Box<dyn Read + Send>> {
+        take_once(&self.stdout_taken, &self.run.stdout)
+    }
+
+    fn take_stderr(&self) -> Option<Box<dyn Read + Send>> {
+        take_once(&self.stderr_taken, &self.run.stderr)
+    }
+
+    fn kill(&self) {
+        *self.killed.lock().unwrap() = true;
+    }
+
+    fn wait(&self) -> Option<i32> {
+        Some(self.run.status)
+    }
+
+    fn id(&self) -> u32 {
+        1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replays_scripted_runs_by_prefix() {
+        let host = MockProcessHost::new().on("cargo build", MockRun::failing("error: nope", 101)).installed("cargo");
+        let captured = host.capture(&CommandSpec::new("cargo").args(["build", "--release"])).unwrap();
+        assert_eq!((captured.status, captured.stderr.as_str()), (Some(101), "error: nope"));
+        assert!(host.capture(&CommandSpec::new("go")).is_err());
+        assert_eq!(host.find_program("cargo").as_deref(), Some("/usr/bin/cargo"));
+        assert_eq!(host.displayed_runs(), ["cargo build --release", "go"]);
+    }
+}

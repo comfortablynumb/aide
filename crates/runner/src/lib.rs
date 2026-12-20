@@ -1,0 +1,23 @@
+//! Zero-config build and run: detects what a project can build, run and
+//! test, executes it, and turns tool output into problems and test results.
+
+mod cargo;
+mod cmake;
+mod config;
+mod coverage;
+mod custom;
+mod discover;
+mod golang;
+mod problems;
+mod session;
+mod single;
+mod tests_parser;
+
+pub use config::{Action, RunConfig, Toolchain};
+pub use coverage::{go_module_name, is_go_profile, parse_go_profile, parse_lcov, percent, Coverage, FileCoverage};
+pub use custom::{append_custom, parse_custom, split_command, with_custom, CustomConfig, CustomKind, CUSTOM_FILE, CUSTOM_TEMPLATE};
+pub use discover::{discover, test_config, Discovery};
+pub use problems::{Problem, ProblemParser, Severity};
+pub use session::{start, RunEvent, Session, Stream};
+pub use single::{single_file_config, with_c_compiler, C_COMPILERS};
+pub use tests_parser::{TestOutcome, TestParser, TestResult};

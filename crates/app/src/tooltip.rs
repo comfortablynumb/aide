@@ -1,0 +1,161 @@
+//! Tooltips: a short explanation shown when the mouse rests on a button,
+//! tab, row or other control.
+
+use crate::ide::Ide;
+use crate::prefs::Pref;
+use crate::target::Target;
+use std::time::Duration;
+
+/// How long the mouse must rest on a control before its tooltip shows.
+pub const DELAY_MS: u64 = 500;
+/// `hot_since` value that keeps the tooltip away until the mouse moves on.
+const NEVER: u64 = u64::MAX;
+
+impl Ide {
+    /// Name and shortcut of a command, then what it does.
+    fn command_tip(&self, command: &str) -> Option<String> {
+        let tool = self.registry.get(command)?;
+        let title = tool.title.clone().unwrap_or_else(|| tool.name.clone());
+        let heading = match self.keymap.keys_for(command) {
+            Some(keys) => format!("{title} ({keys})"),
+            None => title.clone(),
+        };
+
+        // A description that only repeats the title adds nothing.
+        match tool.description.starts_with(title.as_str()) {
+            true => Some(heading),
+            false => Some(format!("{heading}\n{}", tool.description)),
+        }
+    }
+
+    fn tab_tip(&self, index: usize) -> Option<String> {
+        self.editors.document(index).map(|document| document.path.clone().unwrap_or_else(|| "A buffer that has no file yet".to_string()))
+    }
+
+    /// What the control under the mouse is for; `None` for controls that
+    /// already say everything (list rows, text).
+    pub fn tooltip_text(&self, target: &Target) -> Option<String> {
+        match target {
+            Target::Command(command) => self.command_tip(command),
+            Target::Stripe(id) => Some(format!("{} tool window\nClick to show or hide it", Ide::panel_title(id))),
+            Target::PanelTab(id) => Some(format!("Show the {} tool window", Ide::panel_title(id))),
+            Target::Tab(index) => self.tab_tip(*index).map(|path| format!("{path}\nRight-click for more actions")),
+            Target::TabClose(_) => self.command_tip("file.close"),
+            Target::TreeRow(path) => Some(format!("{path}\nRight-click for more actions")),
+            Target::GutterRun(_) => Some("Run this function\nUses the Run tool window; Debug starts it under the debugger".to_string()),
+            Target::Lens(_) => Some("List the usages of this function in the Usages tool window".to_string()),
+            Target::MenuRow(index) => self.menu.as_ref().and_then(|menu| menu.items.get(*index)).and_then(|item| self.command_tip(item.command)),
+            Target::SearchOption(option) => {
+                let (_, name, key) = option.describe();
+                Some(format!("{name} (Alt+{})", key.to_ascii_uppercase()))
+            }
+            Target::PrefRow(row) => Pref::ALL.get(*row).map(|pref| format!("{}\nClick to change", pref.describe().2)),
+            Target::PrefStep { forward, .. } => Some(if *forward { "Next value" } else { "Previous value" }.to_string()),
+            Target::ShortcutRow(_) => {
+                Some("Click, then press the new shortcut\nEscape cancels, Backspace removes it, Delete restores the preset's".to_string())
+            }
+            Target::PrefClose => Some("Close (Escape)".to_string()),
+            Target::PrefCategory(_) => Some("Show the settings of this category".to_string()),
+            Target::MemoryMeter => Some("Memory used by AIDE right now".to_string()),
+            Target::DebugFrame(index) => self.debug.frames.get(*index).map(|frame| match &frame.path {
+                Some(path) => format!("{}\n{path}:{}", frame.name, frame.line),
+                None => format!("{}\nNo source for this frame", frame.name),
+            }),
+            Target::DebugLine(line) => self.debug_tree().get(*line).map(|line| {
+                let row = self.debug_row(*line);
+                format!("{} = {}\nRight-click for more actions", row.variable.name, crate::util::truncate(&row.variable.value, 300))
+            }),
+            Target::DebugThread => Some("Choose the thread whose frames are shown".to_string()),
+            _ => None,
+        }
+    }
+
+    /// Called when the control under the mouse changed.
+    pub(crate) fn tooltip_restart(&mut self) {
+        self.input.hot_since = self.services.clock.now_ms();
+        self.input.tip_shown = false;
+    }
+
+    /// A click or a key press hides the tooltip until the mouse moves to
+    /// another control.
+    pub(crate) fn tooltip_dismiss(&mut self) {
+        self.input.hot_since = NEVER;
+        self.input.tip_shown = false;
+    }
+
+    /// Milliseconds until the tooltip of the control under the mouse is
+    /// due; `None` when there is nothing to wait for.
+    fn tooltip_wait(&self) -> Option<u64> {
+        let hot = self.input.hot.is_some() || self.modals.surface.hot.is_some();
+        let waiting = hot && !self.input.tip_shown && self.input.hot_since != NEVER;
+        waiting.then(|| DELAY_MS.saturating_sub(self.services.clock.now_ms().saturating_sub(self.input.hot_since)))
+    }
+
+    /// Shows the tooltip once the mouse has rested long enough.
+    pub(crate) fn tooltip_tick(&mut self) {
+        if self.tooltip_wait() == Some(0) {
+            self.input.tip_shown = true;
+            self.request_redraw();
+        }
+    }
+
+    /// The tooltip to draw now.
+    pub(crate) fn tooltip(&self) -> Option<String> {
+        self.input.hot.as_ref().filter(|_| self.input.tip_shown).and_then(|target| self.tooltip_text(target))
+    }
+
+    /// When the event loop should wake up by itself: for a parked tool
+    /// call, a tooltip that is due, or the next memory reading.
+    pub fn next_wake(&self) -> Duration {
+        let parked = (!self.pending.is_empty()).then_some(50);
+        let tooltip = self.tooltip_wait().map(|wait| wait + 1);
+        let syntax = self.syntax_wait().map(|wait| wait + 1);
+        let tokens = [self.tokens_wait(), self.lens_wait(), self.debug_hover_wait()].into_iter().flatten().min().map(|wait| wait + 1);
+        let earliest = [parked, tooltip, syntax, tokens].into_iter().flatten().fold(crate::status::MEMORY_EVERY_MS, u64::min);
+        Duration::from_millis(earliest)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::test_services;
+    use aide_workspace::MemoryFs;
+
+    fn ide() -> Ide {
+        let mut ide = Ide::new(test_services(MemoryFs::new().with_file("/w/a.rs", "fn main() {}\n")));
+        ide.open_folder("/w").unwrap();
+        ide.open_file("/w/a.rs").unwrap();
+        ide
+    }
+
+    #[test]
+    fn controls_explain_themselves() {
+        let ide = ide();
+        let build = ide.tooltip_text(&Target::Command("run.build".into())).unwrap();
+        assert_eq!(build, "Build Project (Ctrl+F9)", "a description repeating the title is left out");
+        let close = ide.tooltip_text(&Target::TabClose(0)).unwrap();
+        assert!(close.starts_with("Close Tab") && close.lines().count() == 2, "{close}");
+        assert_eq!(ide.tooltip_text(&Target::Tab(0)).unwrap().lines().next(), Some("/w/a.rs"));
+        assert!(ide.tooltip_text(&Target::Stripe("project".into())).unwrap().starts_with("Project tool window"));
+        assert!(ide.tooltip_text(&Target::PrefRow(1)).unwrap().starts_with("Size of the code font"));
+        assert_eq!(ide.tooltip_text(&Target::EditorText), None);
+        assert_eq!(ide.tooltip_text(&Target::Command("no.such".into())), None);
+    }
+
+    #[test]
+    fn a_tooltip_shows_after_the_mouse_rests_and_hides_on_a_click() {
+        let mut ide = ide();
+        ide.input.hot = Some(Target::Command("run.build".into()));
+        ide.tooltip_restart();
+        ide.tooltip_tick();
+        assert!(ide.tooltip().is_none() && ide.next_wake() <= Duration::from_millis(DELAY_MS + 1));
+        ide.input.hot_since -= DELAY_MS;
+        ide.tooltip_tick();
+        assert!(ide.tooltip().unwrap().starts_with("Build Project"));
+        ide.tooltip_dismiss();
+        ide.tooltip_tick();
+        assert!(ide.tooltip().is_none());
+        assert_eq!(ide.next_wake(), Duration::from_millis(crate::status::MEMORY_EVERY_MS));
+    }
+}

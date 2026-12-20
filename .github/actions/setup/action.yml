@@ -1,0 +1,21 @@
+name: Set up the build
+description: Rust toolchain, native libraries and the cargo cache
+
+runs:
+  using: composite
+  steps:
+    - name: Install native libraries (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libxcb1-dev
+
+    - name: Install Rust
+      shell: bash
+      run: |
+        rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+        rustup default stable
+
+    - name: Cache cargo
+      uses: Swatinem/rust-cache@v2

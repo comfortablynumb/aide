@@ -1,0 +1,126 @@
+use crate::reparse::Reparse;
+use aide_syntax::{highlight_range, syntax_errors, Grammar, HighlightSpan, SyntaxIssue, Tree};
+use aide_text::{Buffer, Change, EditSelections, Rope, SelectionSet, TextError, Transaction};
+use aide_workspace::EditorSettings;
+use std::ops::Range;
+use std::sync::Arc;
+
+/// Files larger than this (in bytes) are edited without a syntax tree.
+/// Above this size a file is "large": features that process the whole
+/// file after every edit are left out so that typing stays instant.
+pub const LARGE_FILE_BYTES: usize = 2 * 1024 * 1024;
+pub const SYNTAX_SIZE_LIMIT: usize = 4 * 1024 * 1024;
+
+/// Everything needed to open a document.
+#[derive(Default)]
+pub struct DocumentConfig {
+    pub path: Option<String>,
+    pub language: Option<String>,
+    pub settings: EditorSettings,
+    pub grammar: Option<Arc<Grammar>>,
+}
+
+/// A buffer plus what is derived from it: syntax tree and pending changes
+/// for language servers. Several views may show one document.
+pub struct Document {
+    pub path: Option<String>,
+    pub language: Option<String>,
+    pub settings: EditorSettings,
+    pub(crate) buffer: Buffer,
+    pub(crate) grammar: Option<Arc<Grammar>>,
+    pub(crate) tree: Option<Tree>,
+    pub(crate) reparse: Reparse,
+    pub(crate) syntax_version: u64,
+    outbox: Vec<Change>,
+}
+
+impl Document {
+    pub fn new(text: &str, config: DocumentConfig) -> Self {
+        let buffer = Buffer::from_text(text);
+        let grammar = config.grammar.filter(|_| text.len() <= SYNTAX_SIZE_LIMIT);
+        let (path, language, settings) = (config.path, config.language, config.settings);
+        let mut document = Self { path, language, settings, buffer, grammar, tree: None, reparse: Reparse::default(), syntax_version: 0, outbox: Vec::new() };
+        document.first_parse();
+        document
+    }
+
+    /// See [`LARGE_FILE_BYTES`].
+    pub fn is_large(&self) -> bool {
+        self.buffer.rope().len_bytes() > LARGE_FILE_BYTES
+    }
+
+    pub fn buffer(&self) -> &Buffer {
+        &self.buffer
+    }
+
+    pub fn rope(&self) -> &Rope {
+        self.buffer.rope()
+    }
+
+    pub fn grammar(&self) -> Option<&Arc<Grammar>> {
+        self.grammar.as_ref()
+    }
+
+    pub fn tree(&self) -> Option<&Tree> {
+        self.tree.as_ref()
+    }
+
+    /// Applies an edit, reparses incrementally and queues the changes.
+    pub fn edit(&mut self, transaction: &Transaction, selections: EditSelections) -> Result<(), TextError> {
+        let changes = self.buffer.apply(transaction, selections)?;
+        self.after_changes(changes);
+        Ok(())
+    }
+
+    pub fn undo(&mut self) -> Option<SelectionSet> {
+        let reverted = self.buffer.undo()?;
+        self.after_changes(reverted.changes);
+        Some(reverted.selections)
+    }
+
+    pub fn redo(&mut self) -> Option<SelectionSet> {
+        let reverted = self.buffer.redo()?;
+        self.after_changes(reverted.changes);
+        Some(reverted.selections)
+    }
+
+    pub fn break_undo_group(&mut self) {
+        self.buffer.break_undo_group();
+    }
+
+    pub fn mark_saved(&mut self) {
+        self.buffer.mark_saved();
+    }
+
+    /// Changes made since the last [`Document::take_changes`], oldest first.
+    pub fn pending_changes(&self) -> &[Change] {
+        &self.outbox
+    }
+
+    /// Changes made since the last call, in replay order (for LSP sync).
+    pub fn take_changes(&mut self) -> Vec<Change> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    /// Highlight spans for a byte range; empty without a grammar.
+    pub fn highlights(&self, byte_range: Range<usize>) -> Vec<HighlightSpan> {
+        match (&self.grammar, &self.tree) {
+            (Some(grammar), Some(tree)) => highlight_range(grammar, tree, self.rope(), byte_range),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn scope_name(&self, scope: u32) -> &str {
+        self.grammar.as_ref().and_then(|grammar| grammar.scope_names().get(scope as usize).copied()).unwrap_or("")
+    }
+
+    /// Parser-level errors (the instant validation layer).
+    pub fn syntax_issues(&self, limit: usize) -> Vec<SyntaxIssue> {
+        self.tree.as_ref().map(|tree| syntax_errors(tree, limit)).unwrap_or_default()
+    }
+
+    fn after_changes(&mut self, changes: Vec<Change>) {
+        self.reparse_after(&changes);
+        self.outbox.extend(changes);
+    }
+}

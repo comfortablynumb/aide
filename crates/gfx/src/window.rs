@@ -1,0 +1,484 @@
+use crate::dialog::{DialogSpec, DialogWindow};
+use crate::error::GfxError;
+use crate::fonts::{FontMeasurer, Fonts, SharedFonts};
+use crate::gpu::Gpu;
+use crate::keys;
+use crate::readback::encode_png;
+use crate::renderer::{FrameContent, FrameInfo, SceneRenderer, TARGET_FORMAT};
+use aide_ui::{Color, DrawRect, DrawText, InputEvent, MouseButton, Point, TextMeasurer};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::{ElementState, MouseScrollDelta, StartCause, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
+use winit::window::{Window, WindowId};
+
+const MULTI_CLICK: Duration = Duration::from_millis(400);
+
+/// Wakes the UI thread from any other thread.
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
+pub struct WindowConfig {
+    pub title: String,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// The display list of one frame.
+pub struct Frame<'a> {
+    pub rects: &'a [DrawRect],
+    pub texts: &'a [DrawText],
+    pub clear: Color,
+}
+
+/// What the window loop needs from the application.
+/// How long a frame took, in microseconds: building its content in the
+/// app, then drawing and presenting it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FrameTimes {
+    pub build_us: u64,
+    pub render_us: u64,
+}
+
+pub trait WindowApp {
+    /// Called once, when the window exists and background work may start.
+    /// The measurer shares the renderer's fonts and stays valid for the run.
+    fn start(&mut self, waker: Waker, measurer: Rc<dyn TextMeasurer>);
+    fn input(&mut self, event: InputEvent);
+    /// Called after a [`Waker`] fired or a timer elapsed.
+    fn wake(&mut self);
+    /// Returns true once per change that requires painting.
+    fn take_redraw(&mut self) -> bool;
+    fn frame(&mut self, size: Point) -> Frame<'_>;
+    /// Called when a frame of the main window reached the screen.
+    fn frame_presented(&mut self, _times: FrameTimes) {}
+    fn title(&self) -> String;
+    fn should_exit(&self) -> bool;
+    /// Delay until the app wants a `wake` call (caret blink, debounce).
+    fn next_timer(&self) -> Option<Duration>;
+    /// Returns true when the next frame should also be captured.
+    fn take_screenshot_request(&mut self) -> bool;
+    fn screenshot_ready(&mut self, png: Result<Vec<u8>, String>);
+    /// The dialog or popup to show in a window of its own, if any.
+    fn dialog(&self) -> Option<DialogSpec>;
+    fn dialog_frame(&mut self, size: Point) -> Frame<'_>;
+    /// Mouse input of the dialog window, in its own coordinates.
+    fn dialog_input(&mut self, event: InputEvent);
+    /// The dialog window's close button was pressed.
+    fn dialog_closed(&mut self);
+}
+
+/// Opens the window and runs until the app asks to exit.
+pub fn run_window<A: WindowApp>(config: WindowConfig, app: A) -> Result<(), GfxError> {
+    let event_loop = EventLoop::<()>::with_user_event().build().map_err(|error| GfxError::Window(error.to_string()))?;
+    let proxy = event_loop.create_proxy();
+    let wake_queued = Arc::new(AtomicBool::new(false));
+    let queued = wake_queued.clone();
+    // Background work wakes the loop very often (every line a language
+    // server prints); one queued wake-up stands for all of them.
+    let waker: Waker = Arc::new(move || {
+        if !queued.swap(true, Ordering::AcqRel) {
+            let _ = proxy.send_event(());
+        }
+    });
+    let mut runner = Runner { config, app, waker, wake_queued, state: None, dialog: None, error: None };
+    event_loop.run_app(&mut runner).map_err(|error| GfxError::Window(error.to_string()))?;
+
+    match runner.error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+pub(crate) struct Runner<A: WindowApp> {
+    config: WindowConfig,
+    pub(crate) app: A,
+    waker: Waker,
+    /// Set while a wake-up waits in the event queue.
+    wake_queued: Arc<AtomicBool>,
+    pub(crate) state: Option<WindowState>,
+    pub(crate) dialog: Option<DialogWindow>,
+    error: Option<GfxError>,
+}
+
+pub(crate) struct WindowState {
+    pub(crate) gpu: Gpu,
+    surface: wgpu::Surface<'static>,
+    surface_config: wgpu::SurfaceConfiguration,
+    pub(crate) renderer: SceneRenderer,
+    fonts: SharedFonts,
+    pub(crate) modifiers: ModifiersState,
+    cursor: Point,
+    clicks: ClickTracker,
+    shift_alone: bool,
+    title: String,
+    /// When the last frame was shown.
+    last_frame: Instant,
+    pub(crate) window: Arc<Window>,
+}
+
+#[derive(Default)]
+pub(crate) struct ClickTracker {
+    last: Option<(Instant, Point)>,
+    count: u8,
+}
+
+impl ClickTracker {
+    pub(crate) fn register(&mut self, position: Point) -> u8 {
+        let now = Instant::now();
+        let repeated = self
+            .last
+            .is_some_and(|(time, point)| now.duration_since(time) < MULTI_CLICK && (point.x - position.x).abs() < 4.0 && (point.y - position.y).abs() < 4.0);
+        self.count = if repeated { self.count % 3 + 1 } else { 1 };
+        self.last = Some((now, position));
+        self.count
+    }
+}
+
+impl WindowState {
+    fn new(event_loop: &ActiveEventLoop, config: &WindowConfig) -> Result<Self, GfxError> {
+        let attributes = Window::default_attributes().with_inner_size(LogicalSize::new(config.width, config.height)).with_title(&config.title);
+        let window = Arc::new(event_loop.create_window(attributes).map_err(|error| GfxError::Window(error.to_string()))?);
+        let (gpu, surface) = crate::gpu::open_first(|backends| {
+            let mut descriptor = wgpu::InstanceDescriptor::new_with_display_handle(Box::new(event_loop.owned_display_handle()));
+            descriptor.backends = backends;
+            let instance = wgpu::Instance::new(descriptor);
+            let surface = instance.create_surface(window.clone()).map_err(|error| GfxError::Window(error.to_string()))?;
+            Gpu::new(instance, Some(&surface)).map(|gpu| (gpu, surface))
+        })?;
+        let size = window.inner_size();
+        let surface_config = surface_configuration(&surface, &gpu, (size.width.max(1), size.height.max(1)))?;
+        surface.configure(&gpu.device, &surface_config);
+        let fonts = Fonts::load();
+        let renderer = SceneRenderer::new(&gpu, fonts.clone());
+
+        Ok(Self {
+            gpu,
+            surface,
+            surface_config,
+            renderer,
+            fonts,
+            modifiers: ModifiersState::empty(),
+            cursor: Point::default(),
+            clicks: ClickTracker::default(),
+            shift_alone: false,
+            title: config.title.clone(),
+            last_frame: Instant::now(),
+            window,
+        })
+    }
+
+    fn scale(&self) -> f32 {
+        self.window.scale_factor() as f32
+    }
+
+    fn logical_size(&self) -> Point {
+        Point::new(self.surface_config.width as f32 / self.scale(), self.surface_config.height as f32 / self.scale())
+    }
+
+    fn resize(&mut self, width: u32, height: u32) {
+        self.surface_config.width = width.max(1);
+        self.surface_config.height = height.max(1);
+        self.surface.configure(&self.gpu.device, &self.surface_config);
+    }
+}
+
+pub(crate) fn surface_configuration(surface: &wgpu::Surface<'_>, gpu: &Gpu, size: (u32, u32)) -> Result<wgpu::SurfaceConfiguration, GfxError> {
+    let formats = surface.get_capabilities(&gpu.adapter).formats;
+    let (format, view_formats) = if formats.contains(&TARGET_FORMAT) {
+        (TARGET_FORMAT, vec![])
+    } else if formats.contains(&wgpu::TextureFormat::Bgra8Unorm) {
+        (wgpu::TextureFormat::Bgra8Unorm, vec![TARGET_FORMAT])
+    } else {
+        return Err(GfxError::Window(format!("surface does not support BGRA8 (has {formats:?})")));
+    };
+
+    Ok(wgpu::SurfaceConfiguration {
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        format,
+        width: size.0,
+        height: size.1,
+        present_mode: wgpu::PresentMode::Fifo,
+        alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+        view_formats,
+        desired_maximum_frame_latency: 1,
+        color_space: wgpu::SurfaceColorSpace::Auto,
+    })
+}
+
+impl<A: WindowApp> Runner<A> {
+    pub(crate) fn fail(&mut self, event_loop: &ActiveEventLoop, error: GfxError) {
+        self.error = Some(error);
+        event_loop.exit();
+    }
+
+    fn send(&mut self, event: InputEvent) {
+        if self.state.is_some() {
+            self.app.input(event);
+        }
+    }
+
+    /// Runs after every event: exit, retitle and schedule painting.
+    fn after_event(&mut self, event_loop: &ActiveEventLoop) {
+        if self.app.should_exit() {
+            event_loop.exit();
+            return;
+        }
+
+        self.sync_dialog(event_loop);
+        let Some(state) = &mut self.state else {
+            return;
+        };
+
+        let title = self.app.title();
+
+        if title != state.title {
+            state.window.set_title(&title);
+            state.title = title;
+        }
+
+        if !self.app.take_redraw() {
+            return;
+        }
+
+        // The system delivers repaint requests only once nothing else is
+        // queued, so under a stream of events (mouse moves, background
+        // wake-ups) they arrive late and hover feedback lags. Paint right
+        // away instead, unless a frame was shown a moment ago.
+        if state.last_frame.elapsed() < FRAME_INTERVAL {
+            return state.window.request_redraw();
+        }
+
+        if let Err(error) = self.redraw() {
+            self.fail(event_loop, error);
+        }
+    }
+
+    fn redraw(&mut self) -> Result<(), GfxError> {
+        let Some(state) = &mut self.state else {
+            return Ok(());
+        };
+        let info = FrameInfo { width: state.surface_config.width, height: state.surface_config.height, scale: state.scale() };
+        let wants_capture = self.app.take_screenshot_request();
+        let started = Instant::now();
+        let frame = self.app.frame(state.logical_size());
+        let built = Instant::now();
+        let content = FrameContent { rects: frame.rects, texts: frame.texts, clear: frame.clear };
+        let Some(surface_texture) = acquire(&state.surface, &state.surface_config, (&state.gpu.device, &state.window)) else {
+            return Ok(());
+        };
+        let view = surface_texture.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(TARGET_FORMAT), ..Default::default() });
+        state.renderer.render(&state.gpu, &view, &content, info)?;
+        state.gpu.queue.present(surface_texture);
+        state.last_frame = Instant::now();
+        let times = FrameTimes { build_us: (built - started).as_micros() as u64, render_us: (state.last_frame - built).as_micros() as u64 };
+        let png = wants_capture.then(|| capture(state, &content, info));
+        self.app.frame_presented(times);
+
+        if let Some(png) = png {
+            self.app.screenshot_ready(png);
+        }
+
+        self.redraw_dialog()
+    }
+
+    pub(crate) fn on_key(&mut self, event: winit::event::KeyEvent) {
+        let Some(state) = &mut self.state else {
+            return;
+        };
+        let is_shift = matches!(event.logical_key, WinitKey::Named(NamedKey::Shift));
+
+        if event.state == ElementState::Released {
+            let tap = is_shift && std::mem::take(&mut state.shift_alone);
+
+            if tap {
+                self.send(InputEvent::ShiftTap);
+            }
+
+            return;
+        }
+
+        state.shift_alone = is_shift && !event.repeat;
+
+        if let Some(press) = keys::key_press(&event, state.modifiers) {
+            self.send(InputEvent::Key(press));
+        }
+    }
+
+    fn on_mouse(&mut self, pressed: bool, button: winit::event::MouseButton) {
+        let Some(state) = &mut self.state else {
+            return;
+        };
+        let button = match button {
+            winit::event::MouseButton::Left => MouseButton::Left,
+            winit::event::MouseButton::Right => MouseButton::Right,
+            winit::event::MouseButton::Middle => MouseButton::Middle,
+            _ => return,
+        };
+        let position = state.cursor;
+        state.shift_alone = false;
+
+        if !pressed {
+            self.send(InputEvent::MouseUp { position, button });
+            return;
+        }
+
+        let clicks = state.clicks.register(position);
+        let modifiers = keys::modifiers(state.modifiers);
+        self.send(InputEvent::MouseDown { position, button, clicks, modifiers });
+    }
+
+    fn on_scroll(&mut self, delta: MouseScrollDelta) {
+        let Some(state) = &self.state else {
+            return;
+        };
+        let (dx, dy) = match delta {
+            MouseScrollDelta::LineDelta(x, y) => (-x * 3.0, -y * 3.0),
+            MouseScrollDelta::PixelDelta(pixels) => (-pixels.x as f32 / 20.0, -pixels.y as f32 / 20.0),
+        };
+        self.send(InputEvent::Scroll { position: state.cursor, dx, dy });
+    }
+}
+
+fn capture(state: &mut WindowState, content: &FrameContent<'_>, info: FrameInfo) -> Result<Vec<u8>, String> {
+    state.renderer.render_to_rgba(&state.gpu, content, info).and_then(|rgba| encode_png(&rgba, info.width, info.height)).map_err(|error| error.to_string())
+}
+
+/// Gets the next surface texture, reconfiguring when the surface is stale.
+pub(crate) fn acquire(
+    surface: &wgpu::Surface<'_>,
+    config: &wgpu::SurfaceConfiguration,
+    (device, window): (&wgpu::Device, &Window),
+) -> Option<wgpu::SurfaceTexture> {
+    match surface.get_current_texture() {
+        wgpu::CurrentSurfaceTexture::Success(texture) => Some(texture),
+        // Still a complete frame: show it, and match the surface before the next one.
+        wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
+            window.request_redraw();
+            Some(texture)
+        }
+        wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => None,
+        _ => {
+            surface.configure(device, config);
+            window.request_redraw();
+            None
+        }
+    }
+}
+
+/// Where the pointer is reported once it has left the window.
+/// Shortest time between two frames painted outside the system's own
+/// repaint requests.
+const FRAME_INTERVAL: Duration = Duration::from_millis(7);
+pub(crate) const OUTSIDE: Point = Point { x: -1.0, y: -1.0 };
+
+impl<A: WindowApp> ApplicationHandler<()> for Runner<A> {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.state.is_some() {
+            return;
+        }
+
+        match WindowState::new(event_loop, &self.config) {
+            Ok(state) => {
+                let size = state.logical_size();
+                let measurer: Rc<dyn TextMeasurer> = Rc::new(FontMeasurer(state.fonts.clone()));
+                self.state = Some(state);
+                self.app.start(self.waker.clone(), measurer);
+                self.send(InputEvent::Resize { width: size.x, height: size.y });
+                self.after_event(event_loop);
+            }
+            Err(error) => self.fail(event_loop, error),
+        }
+    }
+
+    fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+        if matches!(cause, StartCause::ResumeTimeReached { .. }) {
+            self.user_event(event_loop, ());
+        }
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, _event: ()) {
+        self.wake_queued.store(false, Ordering::Release);
+
+        if self.state.is_some() {
+            self.app.wake();
+        }
+
+        self.after_event(event_loop);
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        match self.app.next_timer() {
+            Some(delay) => event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + delay)),
+            None => event_loop.set_control_flow(ControlFlow::Wait),
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.is_dialog(id) {
+            self.dialog_event(event_loop, event);
+            return self.after_event(event_loop);
+        }
+
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::RedrawRequested => {
+                if let Err(error) = self.redraw() {
+                    self.fail(event_loop, error);
+                }
+            }
+            WindowEvent::Resized(size) => self.on_resize(size.width, size.height),
+            WindowEvent::ScaleFactorChanged { .. } => self.on_scale_changed(),
+            WindowEvent::ModifiersChanged(modifiers) => self.set_modifiers(modifiers.state()),
+            WindowEvent::KeyboardInput { event, .. } => self.on_key(event),
+            WindowEvent::CursorMoved { position, .. } => self.on_cursor(position.x, position.y),
+            WindowEvent::CursorLeft { .. } => self.send(InputEvent::MouseMove { position: OUTSIDE }),
+            WindowEvent::MouseInput { state, button, .. } => self.on_mouse(state == ElementState::Pressed, button),
+            WindowEvent::MouseWheel { delta, .. } => self.on_scroll(delta),
+            WindowEvent::Focused(focused) => self.send(InputEvent::Focus(focused)),
+            _ => {}
+        }
+
+        self.after_event(event_loop);
+    }
+}
+
+impl<A: WindowApp> Runner<A> {
+    fn on_resize(&mut self, width: u32, height: u32) {
+        let Some(state) = &mut self.state else {
+            return;
+        };
+        state.resize(width, height);
+        let size = state.logical_size();
+        state.window.request_redraw();
+        self.send(InputEvent::Resize { width: size.x, height: size.y });
+    }
+
+    fn on_scale_changed(&mut self) {
+        if let Some(state) = &self.state {
+            let size = state.logical_size();
+            state.window.request_redraw();
+            self.send(InputEvent::Resize { width: size.x, height: size.y });
+        }
+    }
+
+    pub(crate) fn set_modifiers(&mut self, modifiers: ModifiersState) {
+        if let Some(state) = &mut self.state {
+            state.modifiers = modifiers;
+        }
+    }
+
+    fn on_cursor(&mut self, x: f64, y: f64) {
+        let Some(state) = &mut self.state else {
+            return;
+        };
+        let scale = state.scale();
+        state.cursor = Point::new(x as f32 / scale, y as f32 / scale);
+        let position = state.cursor;
+        self.send(InputEvent::MouseMove { position });
+    }
+}

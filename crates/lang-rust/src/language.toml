@@ -1,0 +1,18 @@
+[language]
+name = "rust"
+extensions = ["rs"]
+grammar = "tree-sitter-rust"
+lsp = "rust-analyzer"
+
+[indent]
+style = "spaces"
+width = 4
+
+[format]
+on_save = false
+
+[editor]
+rulers = [100]
+trim_trailing_whitespace = true
+comment_line = "//"
+auto_pairs = ["()", "[]", "{}", "\"\""]

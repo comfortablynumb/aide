@@ -1,0 +1,249 @@
+use super::text::{tab_for, Position};
+use crate::ide::Ide;
+use aide_lsp::{LspEvent, LspPosition, Request};
+use aide_tools::{JsonSchema, Level, NoArgs, Outcome, Registry, ToolError, ToolSpec};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+const START_TIMEOUT_MS: u64 = 20_000;
+const MAX_COMPLETIONS: usize = 50;
+
+pub fn register(registry: &mut Registry<Ide>) {
+    registry.toolset("lsp", "Language server features: status, hover and completions at a position.");
+    registry.toolset("nav", "Code navigation: definitions, usages and file structure.");
+    registry.toolset("refactor", "Semantic refactorings through the language server.");
+    registry.toolset("format", "Reformat code with the language server's formatter.");
+    register_commands(registry);
+    register_tools(registry);
+}
+
+fn command(registry: &mut Registry<Ide>, name: &str, title: &str, run: fn(&mut Ide)) {
+    let spec =
+        ToolSpec::new(name, Level::Edit, format!("{title} at the caret of the active editor (interactive; agents use the nav, lsp and refactor tools)."))
+            .command(title);
+    registry.add(spec, move |ide: &mut Ide, _: NoArgs| {
+        run(ide);
+        ide.request_redraw();
+        Ok(())
+    });
+}
+
+fn register_commands(registry: &mut Registry<Ide>) {
+    command(registry, "editor.complete", "Basic Code Completion", Ide::request_completion);
+    command(registry, "editor.quick_documentation", "Quick Documentation", Ide::request_hover);
+    command(registry, "editor.reformat", "Reformat Code", Ide::reformat);
+    command(registry, "nav.go_to_definition", "Go to Declaration or Usages", Ide::go_to_definition);
+    command(registry, "nav.find_usages", "Find Usages", Ide::find_usages);
+    command(registry, "nav.file_structure", "File Structure", Ide::file_structure);
+    let restart = ToolSpec::new("lsp.restart", Level::Execute, "Stops every language server and starts fresh ones for the open files.")
+        .command("Restart Language Servers");
+    registry.add(restart, |ide: &mut Ide, _: NoArgs| {
+        ide.restart_language_servers();
+        Ok(())
+    });
+    command(registry, "refactor.rename_symbol", "Rename...", Ide::start_rename);
+    command(registry, "window.toggle_usages", "Toggle Usages Tool Window", |ide| super::toggle_tool_window(ide, "usages"));
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct PositionArgs {
+    /// File to ask about; defaults to the active editor.
+    path: Option<String>,
+    /// 1-based line.
+    line: usize,
+    /// 1-based column.
+    column: usize,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct FileArgs {
+    /// File to act on; defaults to the active editor.
+    path: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct RenameArgs {
+    path: Option<String>,
+    /// 1-based line of the symbol.
+    line: usize,
+    /// 1-based column inside the symbol.
+    column: usize,
+    new_name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct WaitArgs {
+    /// File whose diagnostics to wait for; defaults to the active editor.
+    path: Option<String>,
+    /// How long to wait for a fresh report (default 5000).
+    timeout_ms: Option<u64>,
+}
+
+/// What a tool asks a language server.
+pub(super) struct Query {
+    pub index: usize,
+    pub request: Request,
+    pub params: Value,
+    pub finish: fn(&mut Ide, LspEvent) -> Result<Value, ToolError>,
+}
+
+/// Protocol position of a 1-based position in the document of tab `index`.
+pub(super) fn protocol_position(ide: &Ide, index: usize, line: usize, column: usize) -> Result<(String, LspPosition), ToolError> {
+    let document = ide.editors.document(index).ok_or_else(|| ToolError::failed("no such tab"))?;
+    let path = document.path.clone().ok_or_else(|| ToolError::failed("the buffer has no file name"))?;
+    let offset = Position { line, column }.to_offset(document.rope());
+    Ok((path, LspPosition::from_offset(document.rope(), offset)))
+}
+
+/// Sends `query` once the language server is ready and waits for its answer.
+pub(super) fn ask(ide: &mut Ide, query: Query) -> Result<Outcome<Ide>, ToolError> {
+    let language = ide.editors.document(query.index).and_then(|document| document.language.clone());
+    let language = language.ok_or_else(|| ToolError::failed("this file has no language server"))?;
+    let deadline = ide.services.clock.now_ms() + START_TIMEOUT_MS;
+    let mut sent: Option<(String, u64)> = None;
+
+    Ok(Outcome::Wait(Box::new(move |ide: &mut Ide| {
+        if let Some(key) = &sent {
+            return ide.lsp.tool_results.remove(key).map(|event| (query.finish)(ide, event));
+        }
+
+        if ide.lsp.is_ready(&language) {
+            sent = ide.lsp_request(query.index, query.request, query.params.clone(), true);
+            return sent.is_none().then(|| Err(ToolError::failed("the language server refused the request")));
+        }
+
+        let starting = ide.lsp.status().iter().any(|(name, _)| *name == language);
+        let expired = ide.services.clock.now_ms() > deadline;
+        (!starting || expired).then(|| Err(ToolError::failed(format!("no {language} language server is running (is it installed?)"))))
+    })))
+}
+
+pub(super) fn failure(event: &LspEvent) -> ToolError {
+    match event {
+        LspEvent::Failed { message, .. } => ToolError::failed(message),
+        _ => ToolError::failed("unexpected answer from the language server"),
+    }
+}
+
+fn locations_result(ide: &mut Ide, event: LspEvent) -> Result<Value, ToolError> {
+    match event {
+        LspEvent::Locations { locations, .. } => Ok(json!(locations.iter().map(|location| ide.location_of(location)).collect::<Vec<_>>())),
+        other => Err(failure(&other)),
+    }
+}
+
+fn hover_result(_: &mut Ide, event: LspEvent) -> Result<Value, ToolError> {
+    match event {
+        LspEvent::Hover { text, .. } => Ok(json!(text)),
+        other => Err(failure(&other)),
+    }
+}
+
+fn completions_result(_: &mut Ide, event: LspEvent) -> Result<Value, ToolError> {
+    match event {
+        LspEvent::Completions { items, .. } => {
+            let rows: Vec<Value> = items
+                .iter()
+                .take(MAX_COMPLETIONS)
+                .map(|item| json!({ "label": item.label, "kind": item.kind, "detail": item.detail, "insert_text": item.insert_text }))
+                .collect();
+            Ok(json!(rows))
+        }
+        other => Err(failure(&other)),
+    }
+}
+
+fn symbols_result(ide: &mut Ide, event: LspEvent) -> Result<Value, ToolError> {
+    match event {
+        LspEvent::Symbols { symbols, .. } => {
+            let rows: Vec<Value> = symbols.iter().map(|symbol| json!({ "name": symbol.name, "kind": symbol.kind, "detail": symbol.detail, "depth": symbol.depth, "location": ide.location_of(&symbol.location) })).collect();
+            Ok(json!(rows))
+        }
+        other => Err(failure(&other)),
+    }
+}
+
+fn edits_result(ide: &mut Ide, event: LspEvent) -> Result<Value, ToolError> {
+    let LspEvent::Edits { files, .. } = event else {
+        return Err(failure(&event));
+    };
+    let mut changed = Vec::new();
+
+    for file in files.iter().filter(|file| !file.edits.is_empty()) {
+        let edits = ide.apply_file_edits(file).map_err(super::fail)?;
+        changed.push(json!({ "path": file.path, "edits": edits }));
+    }
+
+    Ok(json!({ "files": changed, "note": "buffers are modified but not saved; call text.save_all" }))
+}
+
+fn positional(registry: &mut Registry<Ide>, spec: ToolSpec, request: Request, finish: fn(&mut Ide, LspEvent) -> Result<Value, ToolError>) {
+    registry.add_outcome(spec, move |ide: &mut Ide, args: PositionArgs| {
+        let index = tab_for(ide, args.path.as_deref())?;
+        let (path, position) = protocol_position(ide, index, args.line, args.column)?;
+        let params = match request {
+            Request::References => aide_lsp::references(&path, position),
+            _ => aide_lsp::text_document_position(&path, position),
+        };
+        ask(ide, Query { index, request, params, finish })
+    });
+}
+
+fn register_tools(registry: &mut Registry<Ide>) {
+    let status = ToolSpec::new("lsp.status", Level::Read, "Running language servers, whether each finished starting, and their recent log lines.");
+    registry.add(status, |ide: &mut Ide, _: NoArgs| {
+        let servers: Vec<Value> = ide.lsp.status().into_iter().map(|(language, ready)| json!({ "language": language, "ready": ready })).collect();
+        Ok(json!({ "servers": servers, "log": ide.lsp.log.iter().rev().take(20).rev().collect::<Vec<_>>() }))
+    });
+    positional(registry, ToolSpec::new("nav.definition", Level::Read, "Where the symbol at a position is defined."), Request::Definition, locations_result);
+    positional(
+        registry,
+        ToolSpec::new("nav.references", Level::Read, "Every usage of the symbol at a position, declaration included."),
+        Request::References,
+        locations_result,
+    );
+    positional(registry, ToolSpec::new("lsp.hover", Level::Read, "Type and documentation of the symbol at a position."), Request::Hover, hover_result);
+    positional(
+        registry,
+        ToolSpec::new("lsp.completions", Level::Read, "Completion proposals at a position (first 50)."),
+        Request::Completion,
+        completions_result,
+    );
+    let symbols = ToolSpec::new("nav.document_symbols", Level::Read, "Outline of a file: functions, types and fields with their positions.");
+    registry.add_outcome(symbols, |ide: &mut Ide, args: FileArgs| {
+        let index = tab_for(ide, args.path.as_deref())?;
+        let (path, _) = protocol_position(ide, index, 1, 1)?;
+        ask(ide, Query { index, request: Request::Symbols, params: json!({ "textDocument": aide_lsp::text_document(&path) }), finish: symbols_result })
+    });
+    let format = ToolSpec::new("format.document", Level::Edit, "Reformats a file with the language server's formatter (buffer only; not saved).");
+    registry.add_outcome(format, |ide: &mut Ide, args: FileArgs| {
+        let index = tab_for(ide, args.path.as_deref())?;
+        let (path, _) = protocol_position(ide, index, 1, 1)?;
+        let settings = ide.editors.document(index).map(|document| document.settings.clone()).unwrap_or_default();
+        let params = aide_lsp::formatting(&path, settings.indent_width, settings.indent_style == aide_workspace::IndentStyle::Spaces);
+        ask(ide, Query { index, request: Request::Formatting, params, finish: edits_result })
+    });
+    let rename = ToolSpec::new("refactor.rename", Level::Edit, "Renames the symbol at a position in every file that uses it (buffers only; not saved).");
+    registry.add_outcome(rename, |ide: &mut Ide, args: RenameArgs| {
+        let index = tab_for(ide, args.path.as_deref())?;
+        let (path, position) = protocol_position(ide, index, args.line, args.column)?;
+        ask(ide, Query { index, request: Request::Rename, params: aide_lsp::rename(&path, position, &args.new_name), finish: edits_result })
+    });
+    let wait =
+        ToolSpec::new("diagnostics.wait", Level::Read, "Waits for the language server to report on a file after an edit, then returns that file's problems.");
+    registry.add_outcome(wait, |ide: &mut Ide, args: WaitArgs| wait_for_diagnostics(ide, &args));
+}
+
+fn wait_for_diagnostics(ide: &mut Ide, args: &WaitArgs) -> Result<Outcome<Ide>, ToolError> {
+    let index = tab_for(ide, args.path.as_deref())?;
+    let (path, _) = protocol_position(ide, index, 1, 1)?;
+    ide.lsp_sync();
+    let generation = ide.lsp.diagnostics_generation;
+    let deadline = ide.services.clock.now_ms() + args.timeout_ms.unwrap_or(5_000);
+
+    Ok(Outcome::Wait(Box::new(move |ide: &mut Ide| {
+        let fresh = ide.lsp.diagnostics_generation != generation && ide.lsp.diagnostics.contains_key(&path);
+        let expired = ide.services.clock.now_ms() > deadline;
+        (fresh || expired).then(|| Ok(json!({ "fresh": fresh, "problems": ide.problems_in(&path) })))
+    })))
+}

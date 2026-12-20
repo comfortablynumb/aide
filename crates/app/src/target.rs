@@ -1,0 +1,116 @@
+use aide_ui::DockSide;
+
+/// What a mouse position refers to. Recorded while painting.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Target {
+    /// Text area of the active editor.
+    EditorText,
+    /// The editor pane without keyboard focus, when the editor is split.
+    OtherPane,
+    /// Gutter of the active editor at a buffer line.
+    Gutter(usize),
+    /// The run marker of an entry point (index into the entry cache).
+    GutterRun(usize),
+    Tab(usize),
+    TabClose(usize),
+    /// A row of the project tree.
+    TreeRow(String),
+    TreeArea,
+    /// A tool window button on a stripe.
+    Stripe(String),
+    /// A toolbar button that runs a command.
+    Command(String),
+    PopupRow(usize),
+    PopupArea,
+    /// The draggable edge of a docked panel.
+    Splitter(DockSide),
+    /// A row of a list-style tool window (problems, run output, ...).
+    PanelRow {
+        window: String,
+        index: usize,
+    },
+    PanelArea(String),
+    /// A usage count after a declaration (offset of the function name).
+    Lens(usize),
+    /// A tab in a panel header that brings its tool window forward.
+    PanelTab(String),
+    /// A row of the context menu.
+    MenuRow(usize),
+    MenuArea,
+    /// A row of the Preferences dialog, and its previous/next arrows.
+    PrefRow(usize),
+    PrefStep {
+        row: usize,
+        forward: bool,
+    },
+    PrefClose,
+    /// A row of the shortcut list in Preferences, and its filter field.
+    ShortcutRow(usize),
+    ShortcutFilter,
+    /// A node of the Preferences category tree.
+    PrefCategory(usize),
+    /// The title bar of a floating window; dragging it moves the window.
+    ModalTitle(crate::modal::Modal),
+    /// The memory reading in the status bar.
+    MemoryMeter,
+    PrefArea,
+    PrefBackdrop,
+    /// A toggle of the find prompts (case, words, regex).
+    SearchOption(crate::search_form::SearchOption),
+    /// A text field of the find prompts: the file mask, or the text.
+    SearchField {
+        mask: bool,
+    },
+    /// The Debug tool window: a view tab, a frame, a line of the tree
+    /// and its arrow, the expression field, the edge between frames and
+    /// tree, the thread chooser, and the background of a list.
+    DebugView(crate::debug::DebugView),
+    DebugFrame(usize),
+    DebugLine(usize),
+    DebugArrow(usize),
+    DebugInput,
+    DebugSplitter,
+    DebugThread,
+    DebugPane(crate::debug::DebugPane),
+}
+
+impl Target {
+    /// Whether the target is a part of the Debug tool window.
+    pub fn is_debug(&self) -> bool {
+        matches!(
+            self,
+            Target::DebugView(_)
+                | Target::DebugFrame(_)
+                | Target::DebugLine(_)
+                | Target::DebugArrow(_)
+                | Target::DebugInput
+                | Target::DebugSplitter
+                | Target::DebugThread
+                | Target::DebugPane(_)
+        )
+    }
+
+    /// Whether the widget lights up under the mouse: buttons, tabs and
+    /// rows do; text areas and backgrounds do not.
+    pub fn highlights(&self) -> bool {
+        !matches!(
+            self,
+            Target::EditorText
+                | Target::OtherPane
+                | Target::Gutter(_)
+                | Target::TreeArea
+                | Target::PopupArea
+                | Target::Splitter(_)
+                | Target::PanelArea(_)
+                | Target::MenuArea
+                | Target::PrefArea
+                | Target::PrefBackdrop
+                | Target::ModalTitle(_)
+                | Target::SearchField { .. }
+                | Target::DebugInput
+                | Target::DebugSplitter
+                | Target::DebugArrow(_)
+                | Target::DebugPane(_)
+        )
+    }
+}

@@ -1,0 +1,237 @@
+//! Context menus: a short list of commands opened with the right mouse
+//! button at the place it was pressed.
+
+use crate::ide::{Focus, Ide};
+use crate::target::Target;
+use aide_ui::{Key, KeyPress, Point};
+use serde_json::Value;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuItem {
+    pub label: &'static str,
+    /// The command the row runs; it acts on the selection of the tree.
+    pub command: &'static str,
+    /// Starts a new group: a line is drawn above the row.
+    pub separated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContextMenu {
+    pub origin: Point,
+    pub items: Vec<MenuItem>,
+    /// Row chosen with the keyboard.
+    pub selected: Option<usize>,
+}
+
+/// Rows of the Project tree's menu: label, command, starts a group.
+const TREE_MENU: [(&str, &str, bool); 11] = [
+    ("New File...", "project.new_file", false),
+    ("New Folder...", "project.new_folder", false),
+    ("Find in Folder...", "project.find_in_folder", true),
+    ("Copy", "project.copy", true),
+    ("Paste", "project.paste", false),
+    ("Copy Path", "project.copy_path", false),
+    ("Copy Relative Path", "project.copy_relative_path", false),
+    ("Rename...", "project.rename", true),
+    ("Delete...", "project.delete", false),
+    ("Open in Terminal", "project.open_in_terminal", true),
+    ("Reload from Disk", "workspace.reload", false),
+];
+
+/// Rows of an editor tab's menu; the commands act on the active tab.
+const TAB_MENU: [(&str, &str, bool); 10] = [
+    ("Close", "file.close", false),
+    ("Close Other Tabs", "file.close_others", false),
+    ("Close All Tabs", "file.close_all", false),
+    ("Close Tabs to the Left", "file.close_left", false),
+    ("Close Tabs to the Right", "file.close_right", false),
+    ("Close Unmodified Tabs", "file.close_unmodified", false),
+    ("Copy Path", "file.copy_path", true),
+    ("Save", "file.save", false),
+    ("Split Right", "window.split_right", true),
+    ("Select in Project Tree", "window.show_project", false),
+];
+
+/// Rows of the menu of a variable, of a watch and of a frame in the
+/// Debug tool window; the commands act on the selected line.
+const VARIABLE_MENU: [(&str, &str, bool); 5] = [
+    ("Set Value...", "debug.set_value", false),
+    ("Copy Value", "debug.copy_value", true),
+    ("Copy Name", "debug.copy_name", false),
+    ("Add to Watches", "debug.watch_selected", true),
+    ("Evaluate Expression...", "debug.evaluate_expression", false),
+];
+const WATCH_MENU: [(&str, &str, bool); 4] = [
+    ("Copy Value", "debug.copy_value", false),
+    ("Copy Name", "debug.copy_name", false),
+    ("Remove Watch", "debug.remove_selected_watch", true),
+    ("Evaluate Expression...", "debug.evaluate_expression", false),
+];
+const FRAME_MENU: [(&str, &str, bool); 1] = [("Copy Stack", "debug.copy_stack", false)];
+
+impl ContextMenu {
+    fn new(origin: Point, rows: &[(&'static str, &'static str, bool)]) -> Self {
+        let items = rows.iter().map(|&(label, command, separated)| MenuItem { label, command, separated }).collect();
+        Self { origin, items, selected: None }
+    }
+
+    pub fn for_tree(origin: Point) -> Self {
+        Self::new(origin, &TREE_MENU)
+    }
+
+    pub fn for_tab(origin: Point) -> Self {
+        Self::new(origin, &TAB_MENU)
+    }
+
+    fn move_selection(&mut self, delta: isize) {
+        let count = self.items.len() as isize;
+        let next = match self.selected {
+            Some(current) => (current as isize + delta).rem_euclid(count),
+            None if delta > 0 => 0,
+            None => count - 1,
+        };
+        self.selected = Some(next as usize);
+    }
+}
+
+impl Ide {
+    /// Opens the Project tree's menu for a row, or for the project folder
+    /// when the click was below the rows.
+    pub(crate) fn open_tree_menu(&mut self, origin: Point, path: Option<String>) {
+        let root = self.workspace.as_ref().map(|workspace| workspace.root.clone());
+
+        let Some(path) = path.or(root) else {
+            return self.set_status("Open a folder first");
+        };
+
+        self.tree.selected = Some(path);
+        self.focus = Focus::Tree;
+        self.menu = Some(ContextMenu::for_tree(origin));
+        self.request_redraw();
+    }
+
+    /// Opens the menu of a line of the Debug tool window's tree, which
+    /// becomes the selected one, or of the frames (`line` is `None`).
+    pub(crate) fn open_debug_menu(&mut self, origin: Point, line: Option<usize>) {
+        if let Some(line) = line {
+            self.click_debug_tree(line, false);
+        }
+
+        let watch = self.selected_tree_line().is_some_and(|line| line.kind == crate::debug::TreeKind::Watches);
+        let rows: &[(&'static str, &'static str, bool)] = match (line, watch) {
+            (None, _) => &FRAME_MENU,
+            (Some(_), true) => &WATCH_MENU,
+            (Some(_), false) => &VARIABLE_MENU,
+        };
+        self.menu = Some(ContextMenu::new(origin, rows));
+        self.request_redraw();
+    }
+
+    /// Opens the menu of an editor tab, which becomes the active tab.
+    pub(crate) fn open_tab_menu(&mut self, origin: Point, index: usize) {
+        self.activate_tab(index);
+        self.menu = Some(ContextMenu::for_tab(origin));
+        self.request_redraw();
+    }
+
+    /// Keys while a menu is open: arrows choose, Enter runs, anything
+    /// else closes it.
+    pub(crate) fn menu_key(&mut self, press: &KeyPress) {
+        let Some(menu) = &mut self.menu else {
+            return;
+        };
+
+        match press.key {
+            Key::Down => menu.move_selection(1),
+            Key::Up => menu.move_selection(-1),
+            Key::Enter => {
+                if let Some(index) = menu.selected {
+                    self.run_menu_item(index);
+                }
+            }
+            _ => self.menu = None,
+        }
+    }
+
+    /// A mouse press while a menu is open: runs the row under it, or
+    /// closes the menu.
+    pub(crate) fn click_menu(&mut self, target: Option<Target>) {
+        match target {
+            Some(Target::MenuRow(index)) => self.run_menu_item(index),
+            Some(Target::MenuArea) => {}
+            _ => self.menu = None,
+        }
+    }
+
+    fn run_menu_item(&mut self, index: usize) {
+        let command = self.menu.take().and_then(|menu| menu.items.get(index).map(|item| item.command));
+
+        if let Some(Err(error)) = command.map(|command| self.run_command(command, Value::Null)) {
+            self.set_status(error.to_string());
+        }
+    }
+
+    /// The shortcut of a menu row's command, shown on its right.
+    pub(crate) fn menu_shortcut(&self, command: &str) -> String {
+        self.keymap.keys_for(command).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::test_services;
+    use aide_ui::Modifiers;
+    use aide_workspace::MemoryFs;
+
+    fn press(key: Key) -> KeyPress {
+        KeyPress { key, modifiers: Modifiers::NONE, text: None }
+    }
+
+    #[test]
+    fn the_menu_selects_its_row_and_runs_a_command_on_it() {
+        let mut ide = Ide::new(test_services(MemoryFs::new().with_file("/w/src/a.rs", "x")));
+        ide.open_tree_menu(Point::new(5.0, 5.0), None);
+        assert!(ide.menu.is_none(), "no folder is open");
+        ide.open_folder("/w").unwrap();
+        ide.open_tree_menu(Point::new(40.0, 90.0), Some("/w/src/a.rs".into()));
+        assert_eq!((ide.tree.selected.as_deref(), &ide.focus), (Some("/w/src/a.rs"), &Focus::Tree));
+        ide.menu_key(&press(Key::Up));
+        assert_eq!(ide.menu.as_ref().unwrap().selected, Some(TREE_MENU.len() - 1));
+        ide.menu_key(&press(Key::Down));
+        ide.menu_key(&press(Key::Down));
+        ide.menu_key(&press(Key::Down));
+        ide.menu_key(&press(Key::Enter));
+        assert!(ide.menu.is_none());
+        assert_eq!(ide.popup.as_ref().map(|popup| popup.mode), Some(crate::popup::PopupMode::FindInFiles));
+        assert_eq!(ide.search.scope.as_deref(), Some("/w/src"), "a file's menu searches its folder");
+    }
+
+    #[test]
+    fn a_tab_menu_acts_on_the_tab_it_was_opened_for() {
+        let mut ide = Ide::new(test_services(MemoryFs::new().with_file("/w/a.rs", "x").with_file("/w/b.rs", "y")));
+        ide.open_folder("/w").unwrap();
+        ide.open_file("/w/a.rs").unwrap();
+        ide.open_file("/w/b.rs").unwrap();
+        ide.open_tab_menu(Point::new(300.0, 50.0), 0);
+        assert_eq!(ide.editors.active, Some(0));
+        ide.click_menu(Some(Target::MenuRow(1)));
+        assert!(ide.menu.is_none());
+        assert_eq!((ide.editors.tabs.len(), ide.editors.title(0).as_str(), ide.status.as_str()), (1, "a.rs", "Closed 1 tab"));
+    }
+
+    #[test]
+    fn other_keys_and_clicks_elsewhere_close_the_menu() {
+        let mut ide = Ide::new(test_services(MemoryFs::new().with_file("/w/a.rs", "x")));
+        ide.open_folder("/w").unwrap();
+        ide.open_tree_menu(Point::new(40.0, 90.0), None);
+        assert_eq!(ide.tree.selected.as_deref(), Some("/w"));
+        ide.click_menu(Some(Target::MenuArea));
+        assert!(ide.menu.is_some());
+        ide.click_menu(Some(Target::EditorText));
+        assert!(ide.menu.is_none());
+        ide.open_tree_menu(Point::new(40.0, 90.0), None);
+        ide.menu_key(&press(Key::Escape));
+        assert!(ide.menu.is_none());
+    }
+}

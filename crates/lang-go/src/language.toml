@@ -1,0 +1,18 @@
+[language]
+name = "go"
+extensions = ["go"]
+grammar = "tree-sitter-go"
+lsp = "gopls"
+
+[indent]
+style = "tabs"
+width = 4
+
+[format]
+on_save = true
+
+[editor]
+rulers = [100]
+trim_trailing_whitespace = true
+comment_line = "//"
+auto_pairs = ["()", "[]", "{}", "\"\"", "``"]

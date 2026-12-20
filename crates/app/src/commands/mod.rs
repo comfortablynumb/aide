@@ -1,0 +1,88 @@
+//! Registration of every command and agent tool. One registration yields the
+//! palette entry, the keybinding target and the MCP tool.
+
+mod agent;
+mod coverage;
+mod debug;
+mod debug_ui;
+mod dev;
+mod editor;
+mod file;
+mod find;
+mod lsp;
+mod plugins;
+mod project;
+mod quickfix;
+mod run;
+mod search;
+mod terminal;
+mod text;
+mod ui;
+mod vcs;
+mod window;
+mod workspace;
+
+use crate::ide::Ide;
+use aide_tools::{Registry, ToolError};
+
+pub(crate) use file::save_all_tabs;
+pub(crate) use run::start_named;
+pub(crate) use search::{open_popup, refill_popup, refresh_popup};
+pub use text::Position;
+pub(crate) use window::{activate_tree_path, toggle_tool_window};
+pub(crate) use workspace::resolve_path;
+
+/// Builds the registry with every toolset of the IDE.
+pub fn build_registry() -> Registry<Ide> {
+    let mut registry = Registry::default();
+    editor::register(&mut registry);
+    file::register(&mut registry);
+    search::register(&mut registry);
+    window::register(&mut registry);
+    workspace::register(&mut registry);
+    text::register(&mut registry);
+    ui::register(&mut registry);
+    run::register(&mut registry);
+    lsp::register(&mut registry);
+    quickfix::register(&mut registry);
+    coverage::register(&mut registry);
+    debug::register(&mut registry);
+    plugins::register(&mut registry);
+    project::register(&mut registry);
+    agent::register(&mut registry);
+    find::register(&mut registry);
+    vcs::register(&mut registry);
+    terminal::register(&mut registry);
+    registry
+}
+
+/// The registry of developer mode: every tool, and the `dev.*` ones.
+pub fn build_registry_with_dev() -> Registry<Ide> {
+    let mut registry = build_registry();
+    dev::register(&mut registry);
+    registry
+}
+
+/// Converts any displayable error into a tool failure.
+pub(crate) fn fail<E: std::fmt::Display>(error: E) -> ToolError {
+    ToolError::failed(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_tool_belongs_to_a_declared_toolset() {
+        let registry = build_registry();
+        assert!(registry.undeclared().is_empty(), "undeclared: {:?}", registry.undeclared());
+    }
+
+    #[test]
+    fn every_tool_has_a_description_and_object_schema() {
+        for tool in build_registry().all() {
+            assert!(tool.description.len() > 8, "{} needs a description", tool.name);
+            assert_eq!(tool.input_schema["type"], "object", "{}", tool.name);
+        }
+    }
+}

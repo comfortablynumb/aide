@@ -1,0 +1,147 @@
+use crate::socket::SocketChild;
+use crate::spec::{Captured, Child, CommandSpec, ProcessError, ProcessHost, SharedChild};
+use std::io::{Read, Write};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const WAIT_POLL: Duration = Duration::from_millis(15);
+
+/// Starts real operating system processes.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct RealProcessHost;
+
+/// The program to start: on Windows a bare name is looked up on `PATH`, so
+/// that `.cmd` and `.bat` launchers (npm tools) start like executables.
+fn resolve(program: &str) -> String {
+    let bare = cfg!(windows) && !program.contains(['/', '\\']);
+    let found = if bare { RealProcessHost.find_program(program) } else { None };
+    // In the system's own spelling: cmd.exe reads a `/` in its own path
+    // as the start of an option.
+    found.map(|path| path.replace('/', std::path::MAIN_SEPARATOR_STR)).unwrap_or_else(|| program.to_string())
+}
+
+fn command(spec: &CommandSpec) -> Command {
+    let mut command = Command::new(resolve(&spec.program));
+    command.args(&spec.args).envs(spec.env.iter().map(|(key, value)| (key, value)));
+
+    if let Some(cwd) = &spec.cwd {
+        command.current_dir(cwd);
+    }
+
+    hide_console(&mut command);
+    command
+}
+
+#[cfg(windows)]
+fn hide_console(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+fn hide_console(_: &mut Command) {}
+
+fn spawn_error(spec: &CommandSpec, error: std::io::Error) -> ProcessError {
+    ProcessError::Spawn { program: spec.program.clone(), reason: error.to_string() }
+}
+
+impl ProcessHost for RealProcessHost {
+    fn spawn(&self, spec: &CommandSpec) -> Result<SharedChild, ProcessError> {
+        let mut command = command(spec);
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let child = command.spawn().map_err(|error| spawn_error(spec, error))?;
+        Ok(Arc::new(RealChild { id: child.id(), child: Mutex::new(child) }))
+    }
+
+    fn spawn_serving(&self, spec: &CommandSpec) -> Result<SharedChild, ProcessError> {
+        let address = crate::socket::free_address().map_err(|error| SocketChild::failed(spec, error))?;
+        let process = self.spawn(&crate::socket::with_address(spec, &address))?;
+        let connected = crate::socket::connect(&address).and_then(|stream| SocketChild::new(process.clone(), stream));
+
+        match connected {
+            Ok(child) => Ok(Arc::new(child)),
+            Err(error) => {
+                process.kill();
+                Err(SocketChild::failed(spec, error))
+            }
+        }
+    }
+
+    fn capture(&self, spec: &CommandSpec) -> Result<Captured, ProcessError> {
+        let output = command(spec).stdin(Stdio::null()).output().map_err(|error| spawn_error(spec, error))?;
+        Ok(Captured {
+            status: output.status.code(),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        })
+    }
+
+    fn find_program(&self, name: &str) -> Option<String> {
+        let path = std::env::var_os("PATH")?;
+        let extensions: &[&str] = if cfg!(windows) { &["", ".exe", ".cmd", ".bat"] } else { &[""] };
+
+        std::env::split_paths(&path)
+            .flat_map(|dir| extensions.iter().map(move |extension| dir.join(format!("{name}{extension}"))))
+            .find(|candidate| candidate.is_file())
+            .map(|found| found.to_string_lossy().replace('\\', "/"))
+    }
+}
+
+struct RealChild {
+    id: u32,
+    child: Mutex<std::process::Child>,
+}
+
+impl RealChild {
+    fn with<R>(&self, action: impl FnOnce(&mut std::process::Child) -> R) -> Option<R> {
+        self.child.lock().ok().map(|mut child| action(&mut child))
+    }
+}
+
+impl Child for RealChild {
+    fn take_stdin(&self) -> Option<Box<dyn Write + Send>> {
+        self.with(|child| child.stdin.take())?.map(|pipe| Box::new(pipe) as Box<dyn Write + Send>)
+    }
+
+    fn take_stdout(&self) -> Option<Box<dyn Read + Send>> {
+        self.with(|child| child.stdout.take())?.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>)
+    }
+
+    fn take_stderr(&self) -> Option<Box<dyn Read + Send>> {
+        self.with(|child| child.stderr.take())?.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>)
+    }
+
+    fn kill(&self) {
+        kill_tree(self.id);
+        self.with(|child| drop(child.kill()));
+    }
+
+    /// Polls instead of blocking inside the lock, so `kill` stays possible.
+    fn wait(&self) -> Option<i32> {
+        loop {
+            match self.with(|child| child.try_wait()) {
+                Some(Ok(Some(status))) => return status.code(),
+                Some(Ok(None)) => std::thread::sleep(WAIT_POLL),
+                _ => return None,
+            }
+        }
+    }
+
+    fn id(&self) -> u32 {
+        self.id
+    }
+}
+
+/// Build tools start the real program as a grandchild; take the tree down.
+#[cfg(windows)]
+fn kill_tree(id: u32) {
+    let mut command = Command::new("taskkill");
+    command.args(["/PID", &id.to_string(), "/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null());
+    hide_console(&mut command);
+    let _ = command.status();
+}
+
+#[cfg(not(windows))]
+fn kill_tree(_: u32) {}

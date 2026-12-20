@@ -1,0 +1,13 @@
+[package]
+name = "aide-lang-c"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aide-lang = { path = "../lang" }
+aide-syntax = { path = "../syntax" }
+tree-sitter-c.workspace = true
+
+[dev-dependencies]
+aide-text = { path = "../text" }
