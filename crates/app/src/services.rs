@@ -133,6 +133,25 @@ pub(crate) fn test_services(fs: aide_workspace::MemoryFs) -> Services {
     test_services_with(fs, aide_process::MockProcessHost::new())
 }
 
+/// A clock tests move by hand.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct ManualClock(std::sync::atomic::AtomicU64);
+
+#[cfg(test)]
+impl ManualClock {
+    pub(crate) fn advance_ms(&self, ms: u64) {
+        self.0.fetch_add(ms, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+impl Clock for ManualClock {
+    fn now_ms(&self) -> u64 {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
 /// Like [`test_services`], with scripted programs.
 #[cfg(test)]
 pub(crate) fn test_services_with(fs: aide_workspace::MemoryFs, processes: aide_process::MockProcessHost) -> Services {

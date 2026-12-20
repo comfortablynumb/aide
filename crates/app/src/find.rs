@@ -98,6 +98,8 @@ pub struct FindState {
     /// When the search under way began (developer mode only).
     started: Option<u64>,
     generation: u64,
+    /// Tells the search under way to stop.
+    stop: Arc<std::sync::atomic::AtomicBool>,
     inbox: Receiver<(u64, Found)>,
     outbox: Arc<Mutex<Sender<(u64, Found)>>>,
 }
@@ -105,7 +107,17 @@ pub struct FindState {
 impl Default for FindState {
     fn default() -> Self {
         let (outbox, inbox) = channel();
-        Self { last: None, searching: false, finished: 0, results: Found::default(), started: None, generation: 0, inbox, outbox: Arc::new(Mutex::new(outbox)) }
+        Self {
+            last: None,
+            searching: false,
+            finished: 0,
+            results: Found::default(),
+            started: None,
+            generation: 0,
+            stop: Arc::default(),
+            inbox,
+            outbox: Arc::new(Mutex::new(outbox)),
+        }
     }
 }
 
@@ -168,11 +180,14 @@ impl Ide {
         self.find.started = self.timer();
         let find = &mut self.find;
         find.generation += 1;
+        find.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        find.stop = Arc::default();
+        let stop = find.stop.clone();
         find.searching = true;
         find.last = Some(query.clone());
         let (outbox, waker, generation, fs, query) = (find.outbox.clone(), self.waker.clone(), find.generation, self.services.fs.clone(), query.clone());
         self.services.background.spawn(Box::new(move || {
-            let wanted = Wanted { pattern: &pattern, prefilter: query.line_independent(), limit };
+            let wanted = Wanted { pattern: &pattern, prefilter: query.line_independent(), limit, stop: &stop };
             let mut found = search_files(&candidates, &wanted, fs.as_ref());
             found.query = query.text;
 
@@ -183,6 +198,15 @@ impl Ide {
             waker();
         }));
         Ok(())
+    }
+
+    /// Gives up the project search under way: its threads stop and its
+    /// result is dropped.
+    pub fn cancel_project_search(&mut self) {
+        self.find.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.find.generation += 1;
+        self.find.searching = false;
+        self.find.started = None;
     }
 
     pub(crate) fn drain_find_results(&mut self) {
@@ -263,6 +287,18 @@ mod tests {
         ide.find_again(false).unwrap();
         assert_eq!(selection(&ide), (27, 32));
         assert!(!ide.find_in_file(&Query::plain("absent"), true).unwrap());
+    }
+
+    #[test]
+    fn a_cancelled_project_search_leaves_no_result() {
+        let mut ide = ide();
+        ide.find_in_files(&Query::plain("total"), None, 100).unwrap();
+        ide.cancel_project_search();
+        ide.drain_find_results();
+        assert!(ide.find.results.matches.is_empty() && !ide.find.searching && ide.find.finished == 0);
+        ide.find_in_files(&Query::plain("total"), None, 100).unwrap();
+        ide.drain_find_results();
+        assert!(!ide.find.results.matches.is_empty(), "the next search is not affected");
     }
 
     #[test]

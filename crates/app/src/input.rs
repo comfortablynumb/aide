@@ -17,6 +17,10 @@ impl Ide {
     pub(crate) fn dispatch_input(&mut self, event: InputEvent) {
         self.editors.clamp_views();
 
+        if matches!(event, InputEvent::Key(_) | InputEvent::MouseDown { .. } | InputEvent::Scroll { .. }) {
+            self.note_use();
+        }
+
         match event {
             InputEvent::Key(press) => self.on_key(press),
             InputEvent::ShiftTap => self.on_shift_tap(),

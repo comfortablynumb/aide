@@ -96,14 +96,21 @@ pub fn register(registry: &mut Registry<Ide>) {
         let deadline = ide.services.clock.now_ms() + SEARCH_TIMEOUT_MS;
         Ok(Outcome::Wait(Box::new(move |ide: &mut Ide| {
             let expired = ide.services.clock.now_ms() > deadline;
-            (ide.find.finished != finished || expired).then(|| {
+            let done = ide.find.finished != finished;
+
+            if expired && !done {
+                ide.cancel_project_search();
+                return Some(Ok(json!({ "matches": [], "files": 0, "truncated": false, "timed_out": true })));
+            }
+
+            done.then(|| {
                 let found = &ide.find.results;
                 let matches: Vec<_> = found
                     .matches
                     .iter()
                     .map(|usage| json!({ "path": usage.location.path, "line": usage.location.line, "column": usage.location.column, "text": usage.text }))
                     .collect();
-                Ok(json!({ "matches": matches, "files": found.files, "truncated": found.truncated, "timed_out": expired }))
+                Ok(json!({ "matches": matches, "files": found.files, "truncated": found.truncated, "timed_out": false }))
             })
         })))
     });

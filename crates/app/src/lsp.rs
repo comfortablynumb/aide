@@ -82,6 +82,8 @@ pub struct LspState {
     pub tool_results: BTreeMap<(String, u64), LspEvent>,
     pub log: Vec<String>,
     generation: u64,
+    /// Whether the servers were stopped because nobody uses the instance.
+    pub rest: crate::rest::Rest,
     inbox: Receiver<(String, u64, StreamEvent)>,
     outbox: Arc<Mutex<Sender<(String, u64, StreamEvent)>>>,
 }
@@ -109,6 +111,7 @@ impl Default for LspState {
             tool_results: BTreeMap::new(),
             log: Vec::new(),
             generation: 0,
+            rest: crate::rest::Rest::default(),
             inbox,
             outbox: Arc::new(Mutex::new(outbox)),
         }

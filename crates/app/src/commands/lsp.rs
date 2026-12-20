@@ -190,10 +190,14 @@ fn positional(registry: &mut Registry<Ide>, spec: ToolSpec, request: Request, fi
 }
 
 fn register_tools(registry: &mut Registry<Ide>) {
-    let status = ToolSpec::new("lsp.status", Level::Read, "Running language servers, whether each finished starting, and their recent log lines.");
+    let status = ToolSpec::new(
+        "lsp.status",
+        Level::Read,
+        "Running language servers, whether each finished starting, whether they are paused because the instance was not used, and their recent log lines.",
+    );
     registry.add(status, |ide: &mut Ide, _: NoArgs| {
         let servers: Vec<Value> = ide.lsp.status().into_iter().map(|(language, ready)| json!({ "language": language, "ready": ready })).collect();
-        Ok(json!({ "servers": servers, "log": ide.lsp.log.iter().rev().take(20).rev().collect::<Vec<_>>() }))
+        Ok(json!({ "servers": servers, "paused": ide.lsp.rest.resting, "log": ide.lsp.log.iter().rev().take(20).rev().collect::<Vec<_>>() }))
     });
     positional(registry, ToolSpec::new("nav.definition", Level::Read, "Where the symbol at a position is defined."), Request::Definition, locations_result);
     positional(

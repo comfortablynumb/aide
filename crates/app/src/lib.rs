@@ -37,6 +37,7 @@ mod problems;
 mod projects;
 mod quickfix;
 mod refresh;
+mod rest;
 mod run;
 mod run_custom;
 mod save;

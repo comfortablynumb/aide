@@ -7,10 +7,13 @@ use crate::find::{matches_in, Found};
 use crate::lsp::Usage;
 use aide_workspace::FileSystem;
 use regex::Regex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 const MAX_FILE_BYTES: usize = 2 << 20;
-const MAX_WORKERS: usize = 8;
+/// Reading is what takes the time when the files are not in the system's
+/// cache, and threads that wait for the disk cost nothing: more of them
+/// than cores are used.
+const MAX_WORKERS: usize = 32;
 const FIRST_BATCH: usize = 64;
 const LARGEST_BATCH: usize = 4096;
 
@@ -28,6 +31,9 @@ pub(crate) struct Wanted<'a> {
     pub prefilter: bool,
     /// Matches to return at most.
     pub limit: usize,
+    /// Set when nobody waits for the result any more (a newer search
+    /// began, or the caller gave up): the search ends at the next file.
+    pub stop: &'a AtomicBool,
 }
 
 struct Batch<'a> {
@@ -44,7 +50,7 @@ impl Batch<'_> {
 
         loop {
             let index = self.next.fetch_add(1, Ordering::Relaxed);
-            let Some(candidate) = self.files.get(index) else {
+            let Some(candidate) = self.files.get(index).filter(|_| !self.wanted.stop.load(Ordering::Relaxed)) else {
                 return found;
             };
             let hits = self.search(candidate);
@@ -100,7 +106,7 @@ impl Batch<'_> {
 
 fn worker_count(files: usize) -> usize {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    cores.min(MAX_WORKERS).min(files / 8).max(1)
+    (cores * 2).min(MAX_WORKERS).min(files / 8).max(1)
 }
 
 /// Searches `candidates` in order and stops once `limit` is passed.
@@ -108,7 +114,7 @@ pub(crate) fn search_files(candidates: &[Candidate], wanted: &Wanted, fs: &dyn F
     let mut found = Found::default();
     let (mut rest, mut size) = (candidates, FIRST_BATCH);
 
-    while !rest.is_empty() && found.matches.len() <= wanted.limit {
+    while !rest.is_empty() && found.matches.len() <= wanted.limit && !wanted.stop.load(Ordering::Relaxed) {
         let (files, later) = rest.split_at(size.min(rest.len()));
         let batch = Batch { files, next: AtomicUsize::new(0), wanted, fs };
         found.matches.extend(batch.run(worker_count(files.len())));
@@ -155,7 +161,7 @@ mod tests {
     fn search(files: &[Candidate], fs: &MemoryFs, limit: usize) -> Found {
         let query = Query::plain("needle");
         let pattern = query.compile().unwrap();
-        search_files(files, &Wanted { pattern: &pattern, prefilter: query.line_independent(), limit }, fs)
+        search_files(files, &Wanted { pattern: &pattern, prefilter: query.line_independent(), limit, stop: &AtomicBool::new(false) }, fs)
     }
 
     #[test]
@@ -166,6 +172,16 @@ mod tests {
         let paths: Vec<&str> = found.matches.iter().map(|usage| usage.location.path.as_str()).collect();
         assert!(paths.windows(2).all(|pair| pair[0] < pair[1]));
         assert_eq!(found.matches[1].location.line, 2);
+    }
+
+    #[test]
+    fn a_stopped_search_reads_nothing_more() {
+        let (fs, files) = candidates(900);
+        let query = Query::plain("needle");
+        let pattern = query.compile().unwrap();
+        let stop = AtomicBool::new(true);
+        let found = search_files(&files, &Wanted { pattern: &pattern, prefilter: true, limit: 10_000, stop: &stop }, &fs);
+        assert!(found.matches.is_empty());
     }
 
     #[test]

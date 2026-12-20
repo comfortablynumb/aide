@@ -454,6 +454,7 @@ impl Ide {
     pub fn call_tool(&mut self, name: &str, arguments: Value, reply: Reply) {
         let registry = self.registry.clone();
         self.dirty = true;
+        self.note_use();
         // Agents read and act on exact syntax, whatever was typed last.
         self.settle_syntax();
         let started = self.timer();
@@ -502,6 +503,7 @@ impl Ide {
         laps.lap("tick.syntax");
         self.tooltip_tick();
         self.debug_hover_tick();
+        self.rest_tick();
         self.memory_tick();
         laps.lap("tick.status");
         self.record_laps(laps);

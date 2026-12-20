@@ -156,6 +156,15 @@ pub struct DebugSettings {
     pub adapter: Option<Vec<String>>,
 }
 
+/// The `[language_servers]` section of a settings file.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct LanguageServerSettings {
+    /// Minutes without use after which the language servers are stopped
+    /// until the IDE is used again (default 30); 0 keeps them running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_minutes: Option<u64>,
+}
+
 /// The `[agent]` section of a settings file.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct AgentSettings {
@@ -189,6 +198,8 @@ pub struct SettingsFile {
     pub keymap: Option<String>,
     #[serde(default)]
     pub debug: DebugSettings,
+    #[serde(default)]
+    pub language_servers: LanguageServerSettings,
     #[serde(default)]
     pub agent: AgentSettings,
     #[serde(default)]

@@ -12,10 +12,16 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 /// How long the text must stay unchanged before it is parsed again.
 pub(crate) const PARSE_DELAY_MS: u64 = 120;
 
+/// How long a document may stay out of sight before its syntax tree is
+/// given up; the tree is built again when its tab is shown.
+pub(crate) const SLEEP_AFTER_MS: u64 = 60_000;
+
 /// Documents waiting for a parse, and the results on their way back.
 pub struct SyntaxJobs {
     /// Per document: the buffer version seen last and since when.
     waiting: BTreeMap<DocId, (u64, u64)>,
+    /// Per document: when it was last shown in a pane or read by a tool.
+    shown: BTreeMap<DocId, u64>,
     /// Document, its tree and the microseconds the parse took.
     inbox: Receiver<(DocId, ParsedTree, u64)>,
     outbox: Sender<(DocId, ParsedTree, u64)>,
@@ -24,11 +30,36 @@ pub struct SyntaxJobs {
 impl Default for SyntaxJobs {
     fn default() -> Self {
         let (outbox, inbox) = channel();
-        Self { waiting: BTreeMap::new(), inbox, outbox }
+        Self { waiting: BTreeMap::new(), shown: BTreeMap::new(), inbox, outbox }
     }
 }
 
 impl Editors {
+    /// The documents on screen: the active tab's and the other pane's.
+    fn shown_documents(&self) -> Vec<DocId> {
+        let tabs = self.active.into_iter().chain(self.split.map(|split| split.other));
+        tabs.filter_map(|index| self.tabs.get(index)).map(|tab| tab.doc).collect()
+    }
+
+    /// Wakes the trees of the documents on screen and gives up the ones
+    /// of documents out of sight for [`SLEEP_AFTER_MS`].
+    fn rest_hidden_trees(&mut self, now: u64) {
+        let on_screen = self.shown_documents();
+        let shown = &mut self.syntax.shown;
+        shown.retain(|id, _| self.documents.contains_key(id));
+
+        for (id, document) in self.documents.iter_mut() {
+            let last = shown.entry(*id).or_insert(now);
+
+            if on_screen.contains(id) {
+                *last = now;
+                document.wake_syntax();
+            } else if now.saturating_sub(*last) >= SLEEP_AFTER_MS {
+                document.sleep_syntax();
+            }
+        }
+    }
+
     /// Installs the trees that arrived; returns how long each parse took.
     fn install_parsed(&mut self) -> Vec<u64> {
         let mut spent = Vec::new();
@@ -86,6 +117,7 @@ impl Ide {
         }
 
         let now = self.services.clock.now_ms();
+        self.editors.rest_hidden_trees(now);
 
         for (id, job) in self.editors.due_jobs(now) {
             let (outbox, waker, clock) = (self.editors.syntax.outbox.clone(), self.waker.clone(), self.services.clock.clone());
@@ -106,6 +138,9 @@ impl Ide {
     /// Parses every document that is behind its text, on this thread:
     /// tools get an exact tree whatever was typed just before.
     pub fn settle_syntax(&mut self) {
+        let now = self.services.clock.now_ms();
+        self.editors.syntax.shown.values_mut().for_each(|shown| *shown = now);
+
         for document in self.editors.documents_mut() {
             document.parse_now();
         }
@@ -154,6 +189,27 @@ mod tests {
         ide.tick();
         ide.tick();
         assert!(parsed(&ide) && ide.syntax_wait().is_none());
+    }
+
+    #[test]
+    fn hidden_tabs_give_up_their_trees_and_get_them_back_when_shown() {
+        let fs = MemoryFs::new().with_file("/p/a.rs", "fn a() {}\n").with_file("/p/b.rs", "fn b() {}\n");
+        let mut ide = Ide::new(test_services(fs));
+        ide.open_folder("/p").unwrap();
+        ide.open_file("/p/a.rs").unwrap();
+        ide.open_file("/p/b.rs").unwrap();
+        let has_tree = |ide: &Ide, tab: usize| ide.editors.document(tab).unwrap().tree().is_some();
+        ide.editors.rest_hidden_trees(1_000);
+        assert!(has_tree(&ide, 0) && has_tree(&ide, 1));
+        ide.editors.rest_hidden_trees(1_000 + SLEEP_AFTER_MS);
+        assert!(!has_tree(&ide, 0) && has_tree(&ide, 1), "only the tab out of sight sleeps");
+        ide.editors.activate(0);
+        ide.editors.rest_hidden_trees(1_000 + SLEEP_AFTER_MS);
+        assert!(has_tree(&ide, 0) && has_tree(&ide, 1), "shown again, and the other was seen a moment ago");
+        ide.editors.rest_hidden_trees(1_000 + 2 * SLEEP_AFTER_MS);
+        assert!(!has_tree(&ide, 1));
+        ide.settle_syntax();
+        assert!(has_tree(&ide, 1), "tools read exact syntax of every open file");
     }
 
     #[test]

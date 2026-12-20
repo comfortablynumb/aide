@@ -23,6 +23,9 @@ pub(crate) struct Reparse {
     job: u64,
     /// Changes made while the job runs; its tree has not seen them.
     unparsed: Vec<Change>,
+    /// The tree was given up to save memory ([`Document::sleep_syntax`])
+    /// and is not built again until the document is woken.
+    asleep: bool,
 }
 
 /// A snapshot to parse; [`ParseJob::run`] does the work.
@@ -92,7 +95,7 @@ impl Document {
 
     /// True when the tree is behind the text and no job is on its way.
     pub fn needs_parse(&self) -> bool {
-        self.reparse.stale && !self.reparse.running
+        self.reparse.stale && !self.reparse.running && !self.reparse.asleep
     }
 
     /// True until the document was parsed for the first time.
@@ -127,6 +130,38 @@ impl Document {
         self.reparse.stale = !unparsed.is_empty();
         self.syntax_version += 1;
         true
+    }
+
+    /// Gives up the syntax tree, which takes several times the memory of
+    /// the text: for documents nobody looks at. False when there is no
+    /// up-to-date tree to give up.
+    pub fn sleep_syntax(&mut self) -> bool {
+        if self.tree.is_none() || self.reparse.stale || self.reparse.running {
+            return false;
+        }
+
+        self.tree = None;
+        self.reparse = Reparse { stale: true, asleep: true, job: self.reparse.job, ..Reparse::default() };
+        self.syntax_version += 1;
+        true
+    }
+
+    /// Brings back the tree of a document that sleeps: at once for small
+    /// documents, with the next [`ParseJob`] for large ones.
+    pub fn wake_syntax(&mut self) {
+        if !self.reparse.asleep {
+            return;
+        }
+
+        self.reparse.asleep = false;
+
+        if !self.parses_in_background() {
+            self.parse_now_with(&[]);
+        }
+    }
+
+    pub fn is_asleep(&self) -> bool {
+        self.reparse.asleep
     }
 
     /// Parses on the calling thread when the tree is behind the text.
@@ -164,6 +199,26 @@ mod tests {
         let caret = SelectionSet::single(Selection::cursor(0));
         let selections = EditSelections { before: caret.clone(), after: caret };
         document.edit(&Transaction::single(Edit::insert(0, text)), selections).unwrap();
+    }
+
+    #[test]
+    fn a_sleeping_document_has_no_tree_until_it_is_woken_or_edited() {
+        let config = || DocumentConfig { grammar: Some(grammar()), ..DocumentConfig::default() };
+        let mut document = Document::new("fn main() {}\n", config());
+        assert!(document.sleep_syntax() && document.tree().is_none() && document.is_asleep());
+        assert!(!document.needs_parse() && document.parse_job().is_none() && !document.sleep_syntax());
+        document.wake_syntax();
+        assert!(document.tree().is_some() && !document.is_asleep());
+        document.sleep_syntax();
+        type_at_start(&mut document, "// note\n");
+        assert!(document.tree().is_some() && !document.is_asleep(), "an edit parses a small document again");
+        let mut large = large_document();
+        assert!(!large.sleep_syntax(), "nothing to give up before the first parse");
+        let job = large.parse_job().unwrap();
+        large.install(job.run());
+        assert!(large.sleep_syntax() && !large.needs_parse());
+        large.wake_syntax();
+        assert!(large.tree().is_none() && large.needs_parse() && large.is_unparsed(), "a large document waits for a job");
     }
 
     #[test]

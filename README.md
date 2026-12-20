@@ -228,6 +228,28 @@ Every project has its own AIDE window, and every window is its own process:
 - **Open File...** (Ctrl+O) shows the system's file dialog and opens the chosen file, from any folder, in a tab of the current window; the project stays as it is. Files outside the project can also be given on the command line (see Command line).
 - Agents use `project.open {"path": "D:/work/api"}`, `project.recent` and `editor.open` with an absolute path; `project.open_dialog` and `file.open_dialog` show the system dialogs to the person at the screen. Recent projects are kept in `recent.json` in the user folder.
 
+**Many projects open at once.** What a project costs while it sits in the background is mostly its language server (gigabytes for a large project), not AIDE (tens of megabytes), so an instance nobody uses gives its servers back:
+
+- After 30 minutes without a key press, click, wheel turn or tool call, the instance stops its language servers; the status bar says so. A program that runs, a debug session or a working agent count as use. Problems already listed stay.
+- The next key press, click or tool call starts the servers again for the open files. `lsp.status` reports `"paused": true` meanwhile.
+- The time is a setting, per user or per project; `0` keeps the servers running:
+
+```toml
+[language_servers]
+idle_minutes = 10
+```
+
+Measured with the Rust compiler and Go's standard library open at the same time, 40 tabs each (Windows 11, no window):
+
+| | AIDE itself | Its language server |
+| --- | --- | --- |
+| Rust compiler, in use | 40 MB | rust-analyzer 3.6 GB |
+| Rust compiler, servers paused, tabs out of sight | 33 MB | none |
+| Go standard library, in use | 23 MB | gopls 2-3 GB |
+| Go standard library, tabs out of sight | 18 MB | gopls 2-3 GB until paused |
+
+Unused, each instance takes no processor time.
+
 ### Large projects and large files
 
 - The Project tree keeps each folder's children sorted in the file index and reuses its rows between frames, so expanding a folder costs the size of that folder, not of the project. Creating, renaming, deleting or pasting reads only what changed from disk.
@@ -235,7 +257,8 @@ Every project has its own AIDE window, and every window is its own process:
 - Only the lines in view are laid out, and of a very long line (over 10,000 characters, such as minified JSON) only the columns in view; such lines are drawn without colours.
 - Files over 4 MB are not parsed for syntax highlighting (a syntax tree costs about 30 times the file's size in memory, freed when the tab closes). Files over 2 MB keep completion, navigation and diagnostics but skip the language-server features that process the whole file after every edit: inlay hints, semantic highlighting and usage counts.
 - Files over 512 KB are parsed on a background thread: the file shows at once and is coloured when the parse arrives, and while you type the existing colours move with the text and the tree is brought up to date 120 ms after the last key. Agents' tools always see an exact tree.
-- Find in Files reads and matches on up to 8 threads, in batches that grow, so a search with few wanted results ends early; results keep the order of the files. Files over 2 MB and binary files are skipped.
+- A tab that has been out of sight for a minute gives up its syntax tree and gets it back when it is shown (or when an agent's tool reads the file); the text, carets and undo history stay.
+- Find in Files reads and matches on up to 32 threads (twice the cores), in batches that grow, so a search with few wanted results ends early; results keep the order of the files. Files over 2 MB and binary files are skipped. A search stops when a newer one starts. The first search after opening a large project reads every file from disk and can take a minute where a virus scanner checks each file; `search.find_in_files` gives up after 60 s with `"timed_out": true` and no matches.
 
 Measured on a checkout of the Rust compiler (65,500 files) on a desktop PC with Windows 11:
 
@@ -452,6 +475,9 @@ Alt+F12 opens a shell in the project folder. Type a command and press Enter; Up 
 The terminal is line based: output is streamed as text with escape sequences removed, so full-screen programs (editors, pagers) do not work in it. The default shell is PowerShell on Windows and `sh` elsewhere:
 
 ```toml
+[language_servers]
+idle_minutes = 30          # stop the language servers after this long without use; 0 = never
+
 [terminal]
 shell = ["bash"]        # any shell that reads commands from stdin
 ```
