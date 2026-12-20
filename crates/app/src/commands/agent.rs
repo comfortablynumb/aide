@@ -1,6 +1,5 @@
-use super::window::toggle_tool_window;
 use crate::agent::Speaker;
-use crate::ide::{Focus, Ide};
+use crate::ide::Ide;
 use aide_tools::{JsonSchema, Level, NoArgs, Outcome, Registry, ToolError, ToolSpec};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -29,7 +28,9 @@ fn status(ide: &Ide, first: usize) -> Value {
     let permission = agent.permission.as_ref().map(|permission| json!({ "title": permission.title, "options": permission.options }));
     let diff = |review: &crate::agent_review::PendingWrite| review.diff.iter().map(|line| format!("{:?} {}", line.kind, line.text)).collect::<Vec<_>>();
     let review = agent.reviews.front().map(|review| json!({ "path": review.path, "added": review.added, "removed": review.removed, "diff": diff(review) }));
-    json!({ "running": agent.is_running(), "ready": agent.is_ready(), "busy": agent.is_busy(), "permission": permission, "review": review, "transcript": entries })
+    let command = ide.agent_command();
+    let name = command.as_ref().map(|command| crate::agents::name_of(command));
+    json!({ "agent": name, "command": command, "running": agent.is_running(), "ready": agent.is_ready(), "busy": agent.is_busy(), "permission": permission, "review": review, "transcript": entries })
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -39,21 +40,56 @@ struct ReviewArgs {
 }
 
 fn register_window_tools(registry: &mut Registry<Ide>) {
-    let focus = ToolSpec::new("agent.focus", Level::Edit, "Shows the Agent tool window and puts the keyboard in its prompt.").command("Ask Agent");
+    let focus =
+        ToolSpec::new("agent.focus", Level::Edit, "Shows the Agent tab over the editor area and puts the keyboard in its message field.").command("Ask Agent");
     registry.add(focus, |ide: &mut Ide, _: NoArgs| {
-        ide.show_panel("agent");
+        ide.show_agent_page();
         Ok(())
     });
-    let toggle = ToolSpec::new("window.toggle_agent", Level::Edit, "Shows or hides the Agent tool window.").command("Toggle Agent Tool Window");
+    let toggle = ToolSpec::new("window.toggle_agent", Level::Edit, "Switches between the Agent tab and the files.").command("Toggle Agent Tab");
     registry.add(toggle, |ide: &mut Ide, _: NoArgs| {
-        toggle_tool_window(ide, "agent");
+        ide.toggle_agent_page();
         Ok(())
     });
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct SelectArgs {
+    /// Id from `agent.available`, e.g. `claude`, `codex`, `opencode`.
+    id: String,
+}
+
+/// The agents that can be started here, the known ones that are not
+/// installed, and the one in use.
+fn available(ide: &Ide) -> Value {
+    let current = ide.agent_command();
+    let choice = |choice: crate::agents::AgentChoice| json!({ "id": choice.id, "name": choice.name, "command": choice.command, "note": choice.note, "in_use": current.as_ref() == Some(&choice.command) });
+    let found: Vec<Value> = ide.agent_choices().into_iter().map(choice).collect();
+    json!({ "found": found, "not_found": ide.agents_not_found() })
+}
+
+fn register_choice_tools(registry: &mut Registry<Ide>) {
+    let list = "The coding agents found on this computer with the command that starts each, the known agents that are not installed, and the one in use.";
+    registry.add(ToolSpec::new("agent.available", Level::Read, list), |ide: &mut Ide, _: NoArgs| Ok(available(ide)));
+    let select =
+        "Talks to another agent from now on: stops the running one, keeps the choice in the user settings and starts it. Does not wait for it to be ready.";
+    registry
+        .add(ToolSpec::new("agent.select", Level::Execute, select), |ide: &mut Ide, args: SelectArgs| ide.select_agent(&args.id).map_err(ToolError::failed));
+    let choose =
+        ToolSpec::new("agent.choose", Level::Edit, "Opens the list of the coding agents found on this computer, to choose one.").command("Choose Agent...");
+    registry.add(choose, |ide: &mut Ide, _: NoArgs| {
+        super::open_popup(ide, crate::popup::PopupMode::Agents);
+        Ok(())
+    });
+    let restart =
+        ToolSpec::new("agent.restart", Level::Execute, "Stops the agent and starts it again with an empty conversation.").command("New Agent Session");
+    registry.add(restart, |ide: &mut Ide, _: NoArgs| ide.restart_agent().map_err(ToolError::failed));
+}
+
 pub fn register(registry: &mut Registry<Ide>) {
-    registry.toolset("agent", "The Agent tool window: talk to the external coding agent configured under [agent] in the settings.");
+    registry.toolset("agent", "The Agent tab: choose a coding agent found on this computer and talk to it.");
     register_window_tools(registry);
+    register_choice_tools(registry);
     let prompt = ToolSpec::new(
         "agent.prompt",
         Level::Execute,
@@ -86,11 +122,6 @@ pub fn register(registry: &mut Registry<Ide>) {
     let stop = ToolSpec::new("agent.stop", Level::Execute, "Stops the agent process.").command("Stop Agent");
     registry.add(stop, |ide: &mut Ide, _: NoArgs| {
         ide.stop_agent();
-
-        if ide.focus == Focus::Panel("agent".into()) {
-            ide.focus = Focus::Editor;
-        }
-
         Ok(())
     });
 }

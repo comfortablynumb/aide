@@ -58,7 +58,7 @@ impl Ide {
         let lines = diff_lines(&self.text_before_write(&path), &content);
         let (added, removed) = count_changes(&lines);
         self.agent.reviews.push_back(PendingWrite { request, path, content, diff: hunks(&lines, CONTEXT_LINES), added, removed });
-        self.dock.show("agent");
+        self.agent_wants_attention();
     }
 
     /// Accepts or rejects the oldest write under review.

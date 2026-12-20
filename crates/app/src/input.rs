@@ -197,7 +197,8 @@ impl Ide {
     pub(crate) fn close_popup(&mut self) {
         self.popup = None;
         self.search.editing_mask = false;
-        self.focus = Focus::Editor;
+        // A popup opened from the Agent page gives the keyboard back to it.
+        self.focus = if self.agent.page.shown { Focus::Panel("agent".into()) } else { Focus::Editor };
     }
 
     fn cycle_popup_mode(&mut self) {
@@ -213,11 +214,12 @@ impl Ide {
         crate::commands::refresh_popup(self);
     }
 
-    fn choose_popup_item(&mut self) {
+    pub(crate) fn choose_popup_item(&mut self) {
         let Some(action) = self.popup.as_ref().and_then(|popup| popup.chosen()).map(|item| item.action.clone()) else {
             return;
         };
         self.close_popup();
+        let opens_file = matches!(action, PopupAction::OpenFile(_) | PopupAction::Jump(_));
         let result = match action {
             PopupAction::OpenFile(path) => self.open_file(&path).map(|_| ()).map_err(|error| error.to_string()),
             PopupAction::RunCommand(id) => self.run_command(&id, Value::Null).map(|_| ()).map_err(|error| error.to_string()),
@@ -231,10 +233,14 @@ impl Ide {
                 Ok(())
             }
             PopupAction::Thread(id) => self.select_thread(id),
+            PopupAction::Agent(id) => self.select_agent(&id),
         };
 
-        if let Err(message) = result {
-            self.set_status(message);
+        match result {
+            Err(message) => self.set_status(message),
+            // The file that was asked for is shown, not kept behind the Agent page.
+            Ok(()) if opens_file => self.focus = Focus::Editor,
+            Ok(()) => {}
         }
     }
 }
@@ -287,7 +293,7 @@ impl Ide {
             return self.right_click(target, down.position);
         }
 
-        if down.button != MouseButton::Left || self.click_debug(&target, down.clicks) {
+        if down.button != MouseButton::Left || self.click_debug(&target, down.clicks) || self.click_agent(&target) {
             return;
         }
 
@@ -317,7 +323,7 @@ impl Ide {
             Some(Target::PrefRow(_) | Target::PrefStep { .. } | Target::PrefClose | Target::PrefArea | Target::PrefBackdrop) => {}
             Some(Target::PrefCategory(_) | Target::ModalTitle(_) | Target::MemoryMeter) => {}
             Some(Target::ShortcutRow(_) | Target::ShortcutFilter) => {}
-            Some(target) => debug_assert!(target.is_debug(), "a click on {target:?} does nothing"),
+            Some(target) => debug_assert!(target.is_debug() || target.is_agent(), "a click on {target:?} does nothing"),
         }
     }
 
@@ -469,6 +475,7 @@ impl Ide {
                 self.scroll_debug(crate::debug::DebugPane::Frames, delta)
             }
             Some(target) if target.is_debug() => self.scroll_debug(crate::debug::DebugPane::Tree, delta),
+            Some(target) if target.is_agent() => self.scroll_agent(delta),
             Some(Target::ShortcutRow(_) | Target::ShortcutFilter | Target::PrefArea | Target::PrefRow(_)) => self.scroll_shortcuts(delta),
             Some(Target::OtherPane) => {
                 if let Some((document, view)) = self.editors.split.and_then(|split| self.editors.pair_mut(split.other)) {

@@ -72,6 +72,13 @@ pub enum Target {
     DebugSplitter,
     DebugThread,
     DebugPane(crate::debug::DebugPane),
+    /// The Agent tab of the tab row, and on its page: the background, a
+    /// row that can be clicked, the message field, an agent to choose.
+    AgentTab,
+    AgentArea,
+    AgentRow(usize),
+    AgentInput,
+    AgentChoice(usize),
 }
 
 impl Target {
@@ -88,6 +95,11 @@ impl Target {
                 | Target::DebugThread
                 | Target::DebugPane(_)
         )
+    }
+
+    /// Whether the target is the Agent tab or a part of its page.
+    pub fn is_agent(&self) -> bool {
+        matches!(self, Target::AgentTab | Target::AgentArea | Target::AgentRow(_) | Target::AgentInput | Target::AgentChoice(_))
     }
 
     /// Whether the widget lights up under the mouse: buttons, tabs and
@@ -111,6 +123,8 @@ impl Target {
                 | Target::DebugSplitter
                 | Target::DebugArrow(_)
                 | Target::DebugPane(_)
+                | Target::AgentArea
+                | Target::AgentInput
         )
     }
 }

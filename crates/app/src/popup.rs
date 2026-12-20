@@ -17,6 +17,8 @@ pub enum PopupAction {
     DebugOffer(bool),
     /// Shows the frames of this thread of the paused program.
     Thread(i64),
+    /// Talk to this agent (its id among the choices).
+    Agent(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +65,8 @@ pub enum PopupMode {
     DebugOffer,
     /// The threads of the paused program.
     Threads,
+    /// The coding agents found on this computer.
+    Agents,
     /// A new value for the variable selected in the Debug tool window.
     SetValue,
     /// The condition of a breakpoint.
@@ -122,6 +126,7 @@ impl PopupMode {
             PopupMode::Breakpoints => ("Type to filter the breakpoints", "No breakpoint is set: click a line number to set one"),
             PopupMode::SetValue => ("New value", "Enter changes the variable in the paused program"),
             PopupMode::Threads => ("Type to filter the threads", "No thread has that name"),
+            PopupMode::Agents => ("Type to filter the agents", "No coding agent was found on this computer"),
             PopupMode::DebugOffer => ("Enter installs it in the Run tool window, then debugging starts", "Nothing to install"),
             _ => ("Type to search", "Nothing found"),
         }
@@ -150,6 +155,7 @@ impl Popup {
             PopupMode::Checkout => "Checkout Branch",
             PopupMode::QuickFix => "Context Actions",
             PopupMode::Threads => "Threads",
+            PopupMode::Agents => "Choose Agent",
             PopupMode::SetValue => "Set Value",
             PopupMode::BreakpointCondition => "Breakpoint Condition",
             PopupMode::Breakpoints => "Breakpoints",

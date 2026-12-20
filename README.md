@@ -13,7 +13,7 @@ aide my-project
 - [Problems and coverage](#problems-and-coverage)
 - [Version control](#version-control)
 - [Terminal](#terminal)
-- [The Agent tool window](#the-agent-tool-window)
+- [The Agent tab](#the-agent-tab)
 - [Plugins](#plugins)
 - [Settings](#settings)
 - [Architecture](#architecture)
@@ -36,7 +36,7 @@ aide my-project
 | Version control | Git: changed files, gutter change marks, branch in the status bar, diff, history, annotate, stage, commit, rollback, branches |
 | Terminal | A shell in a tool window: command line with history, streamed output, state kept between commands |
 | Debugger | Debug Adapter Protocol client (lldb-dap, gdb, Delve for Go): gutter breakpoints that follow edits, conditional and log breakpoints, stepping, run to cursor, threads and frames, a variables tree with changed values marked, watches, expression evaluation, set value, values shown in the code, program console |
-| Agents | Built-in MCP server exposing ~300 tools in 27 toolsets behind 5 meta-tools; an Agent tool window that hosts any Agent Client Protocol agent and shows its file changes as diffs to accept or reject |
+| Agents | Built-in MCP server exposing ~300 tools in 27 toolsets behind 5 meta-tools; an Agent tab the size of the editor that finds the coding agents installed (Claude, Codex, OpenCode, Gemini CLI, ...), hosts any Agent Client Protocol agent and shows its file changes as diffs to accept or reject |
 | Plugins | Sandboxed WebAssembly plugins with a capability manifest |
 | Keymaps | A default preset, plus VS Code and Emacs presets; every shortcut can be changed in Preferences |
 
@@ -120,7 +120,8 @@ Shortcuts below are the default preset. Every command is also in Find Action (Ct
 | Editor tab: context menu (Close, Close Other Tabs, Close All Tabs, ...) | right-click the tab |
 | Preferences | Ctrl+Alt+S, or the gear button at the right of the top bar |
 | Open Project (system folder dialog) / Open Recent Project / Open File (system file dialog) | Ctrl+Alt+O / Ctrl+Alt+Shift+O / Ctrl+O |
-| Tool windows: Project, Usages, Run, Debug, Problems, Agent, Git, Terminal | Alt+1, Alt+3, Alt+4, Alt+5, Alt+6, Alt+9, Alt+0, Alt+F12 |
+| Tool windows: Project, Usages, Run, Debug, Problems, Git, Terminal | Alt+1, Alt+3, Alt+4, Alt+5, Alt+6, Alt+0, Alt+F12 |
+| Agent tab | Alt+9 |
 
 ### Searching
 
@@ -488,21 +489,41 @@ shell = ["bash"]        # any shell that reads commands from stdin
 
 `terminal.run` waits for the command and returns its output; `terminal.send_input` answers a program that reads stdin.
 
-## The Agent tool window
+## The Agent tab
 
-AIDE hosts any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) over stdio. Configure its command, then press Alt+9 and type:
+The first tab of the tab row is always **Agent**: the conversation with a coding agent, over the whole editor area. Click it or press Alt+9; click a file tab or press Escape to return to the files. While the agent works the tab shows `…`, and when it waits for an answer while you are in a file it shows a dot and the status bar says so (the keyboard stays where you are typing).
+
+AIDE hosts any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) over stdio, and looks on the `PATH` for the ones it knows:
+
+| Agent | Found when | Started with |
+|---|---|---|
+| Claude | `claude-agent-acp`, or `claude` and `npx` | `claude-agent-acp`, else `npx -y @agentclientprotocol/claude-agent-acp` |
+| Codex | `codex-acp`, or `codex` and `npx` | `codex-acp`, else `npx -y @agentclientprotocol/codex-acp` |
+| Gemini CLI, GitHub Copilot, Qwen Code, Auggie, Cline | `gemini`, `copilot`, `qwen`, `auggie`, `cline` | `<program> --acp` |
+| OpenCode, Cursor, Goose, Kiro, Kimi | `opencode`, `cursor-agent`, `goose`, `kiro-cli`, `kimi` | `<program> acp` |
+| Mistral Vibe, Amp | `vibe-acp`, `amp-acp` | the program itself |
+
+Before a conversation the page lists the agents it found; click one to start it. The name in the page's header (or **Choose Agent...** in Find Action) opens the same list to switch at any time, **New session** starts the agent again with an empty conversation, and **Stop** ends it. The choice is saved as `[agent] command` in the user settings. Claude and Codex run through their protocol adapter; through `npx` the adapter is downloaded the first time, which the list says.
+
+Any other agent is set by hand, for a project (`.aide/settings.toml`) or for the user, and is listed with the others:
 
 ```toml
-# .aide/settings.toml or the user settings.toml
 [agent]
-command = ["opencode", "acp"]
+command = ["my-agent", "--acp"]
 ```
 
-The window shows the agent's messages, thoughts, plan and tool calls. When the agent asks for permission, press the option's number or click it. Escape cancels a running turn.
+Agents driving AIDE through MCP use `agent.available`, `agent.select {"id": "opencode"}`, `agent.restart`, `agent.prompt {"text": "..."}` and `agent.status`:
+
+```json
+{ "found": [{ "id": "opencode", "name": "OpenCode", "command": ["opencode", "acp"], "note": "runs opencode acp", "in_use": false }],
+  "not_found": ["Gemini CLI", "Goose"] }
+```
+
+The page shows the agent's messages, thoughts, plan and tool calls, wrapped to its width. When the agent asks for permission, press the option's number or click it. Escape cancels a running turn.
 
 The agent reads and writes files through the IDE: reads see unsaved editor text, writes to an open file are one undoable edit, and both are refused outside the open folder.
 
-Every file change the agent asks for is first shown in the window as a diff (`+` added, `-` removed lines, three lines of context; click a line to open it in the editor):
+Every file change the agent asks for is first shown on the page as a diff (`+` added, `-` removed lines, three lines of context; click a line to open it in the editor):
 
 ```
 Review change to c-demo/stats.c (+1 −1)
@@ -516,7 +537,7 @@ Review change to c-demo/stats.c (+1 −1)
 
 Press 1 to write it or 2 to refuse it (the agent is told the change was rejected). Agents driving AIDE through MCP use `agent.review` with `{ "accept": true }`. Set `review_edits = false` under `[agent]` to write changes without asking. AIDE also hands its own MCP server to the agent, so it can use every IDE tool.
 
-`samples/mock-agent/agent.py` is a scripted agent (no model, no network) for trying the window: `read c-demo/main.c`, `write notes.txt hello`.
+`samples/mock-agent/agent.py` is a scripted agent (no model, no network) for trying the page (the `samples` project is set up to use it): `read c-demo/main.c`, `write notes.txt hello`.
 
 ## Plugins
 

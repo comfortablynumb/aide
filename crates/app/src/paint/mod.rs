@@ -1,5 +1,6 @@
 //! Builds the display list of a frame from the IDE state.
 
+mod agent;
 mod assist;
 mod debug;
 mod editor;
@@ -63,7 +64,12 @@ impl Ide {
         laps.lap("paint.tree");
         painter.scene.set_layer(aide_ui::Layer::Base);
         tabs::paint(self, &mut painter);
-        editor::paint(self, &mut painter);
+
+        match self.agent.page.shown {
+            true => agent::paint(self, &mut painter),
+            false => editor::paint(self, &mut painter),
+        }
+
         laps.lap("paint.editor");
         painter.scene.set_layer(self.side_layer(aide_ui::DockSide::Bottom));
         panel::paint(self, &mut painter);
@@ -133,7 +139,7 @@ impl Ide {
 
         let visible = panel::visible_rows(panel, self.metrics.line);
         let end = self.panel_len(&active).saturating_sub(visible);
-        let follows = matches!(active.as_str(), "run" | "agent" | "terminal");
+        let follows = matches!(active.as_str(), "run" | "terminal");
         let state = self.panels.entry(active).or_default();
 
         if state.scroll >= end {
@@ -156,6 +162,8 @@ impl Ide {
     fn layout_editor(&mut self) {
         let mut area = self.geometry.dock.center;
         area.take_top(TAB_BAR_HEIGHT);
+        self.sync_agent_page();
+        self.layout_agent(area);
         self.editors.clamp_views();
         let split = self.editors.split;
         let (focused, other) = split_areas(area, split);

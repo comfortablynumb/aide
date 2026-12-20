@@ -2,7 +2,9 @@
 //! The binary in `main.rs` only wires services together and starts a host.
 
 mod agent;
+mod agent_page;
 mod agent_review;
+mod agents;
 mod assist;
 pub mod cli;
 mod close;

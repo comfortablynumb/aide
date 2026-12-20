@@ -33,6 +33,15 @@ pub fn truncate(text: &str, max: usize) -> String {
     cut
 }
 
+/// The name of a program without its folder and without the extension
+/// Windows gives programs: `C:/bin/npx.cmd` is `npx`.
+pub fn program_name(path: &str) -> String {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let lower = name.to_lowercase();
+    let extension = [".exe", ".cmd", ".bat"].into_iter().find(|extension| lower.ends_with(extension));
+    name[..name.len() - extension.map_or(0, str::len)].to_string()
+}
+
 /// Whether `word` stands in `text` as a whole identifier.
 pub fn contains_word(text: &str, word: &str) -> bool {
     let is_part = |letter: char| letter.is_alphanumeric() || letter == '_';
@@ -63,5 +72,12 @@ mod tests {
     fn truncates_long_text() {
         assert_eq!(truncate("abcdef", 4), "abc…");
         assert_eq!(truncate("abc", 4), "abc");
+    }
+
+    #[test]
+    fn program_names_lose_folder_and_extension() {
+        assert_eq!(program_name("C:/bin/npx.cmd"), "npx");
+        assert_eq!(program_name("C:\\tools\\Agent.EXE"), "Agent");
+        assert_eq!((program_name("/usr/bin/opencode"), program_name("python"), program_name("")), ("opencode".into(), "python".into(), String::new()));
     }
 }

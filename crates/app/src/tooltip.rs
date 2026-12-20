@@ -66,6 +66,10 @@ impl Ide {
                 format!("{} = {}\nRight-click for more actions", row.variable.name, crate::util::truncate(&row.variable.value, 300))
             }),
             Target::DebugThread => Some("Choose the thread whose frames are shown".to_string()),
+            Target::AgentTab => self.command_tip("agent.focus").map(|tip| format!("{tip}\nThe conversation with the coding agent, over the whole editor area")),
+            Target::AgentChoice(index) => {
+                self.agent_choices().get(*index).map(|choice| format!("Work with {}\nRuns: {}", choice.name, choice.command.join(" ")))
+            }
             _ => None,
         }
     }

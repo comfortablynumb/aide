@@ -42,7 +42,6 @@ impl Ide {
             "problems" => self.problem_rows().len(),
             "usages" => self.lsp.usages.len(),
             "debug" => self.debug_lines().len(),
-            "agent" => self.agent_rows().len(),
             "git" => self.git_lines().len(),
             "terminal" => self.terminal.lines.len() + 1,
             _ => 0,
@@ -56,7 +55,6 @@ impl Ide {
             "problems" => self.problem_rows().into_iter().skip(first).take(count).collect(),
             "usages" => self.lsp.usages.iter().skip(first).take(count).map(|usage| self.usage_line(usage)).collect(),
             "debug" => self.debug_lines().into_iter().skip(first).take(count).collect(),
-            "agent" => self.agent_rows().into_iter().skip(first).take(count).map(|(line, _)| line).collect(),
             "git" => self.git_lines().into_iter().skip(first).take(count).collect(),
             "terminal" => self.terminal_lines().into_iter().skip(first).take(count).collect(),
             _ => Vec::new(),
@@ -153,10 +151,6 @@ impl Ide {
             return;
         };
         let selected = self.panels.get(&window).and_then(|state| state.selected);
-
-        if let ("agent", Some(index)) = (window.as_str(), selected) {
-            return self.activate_agent_row(index);
-        }
 
         let location = selected.and_then(|index| self.panel_lines(&window, index, 1).pop()).and_then(|line| line.location);
 

@@ -1,5 +1,5 @@
-//! The Agent tool window: hosts an external coding agent over the Agent
-//! Client Protocol and shows the conversation.
+//! The agent session: hosts an external coding agent over the Agent
+//! Client Protocol and keeps the conversation (shown by `agent_page`).
 
 use crate::ide::{Focus, Ide};
 use crate::panels::{PanelLine, Tone};
@@ -70,6 +70,10 @@ pub struct AgentState {
     pub turns: u64,
     /// The IDE's own MCP server, offered to the agent.
     pub mcp_bridge: Option<McpServerSpec>,
+    /// The Agent page of the editor area.
+    pub page: crate::agent_page::AgentPage,
+    /// The agent chosen in this window; it wins over the settings.
+    pub chosen: Option<Vec<String>>,
     generation: u64,
     inbox: Receiver<(u64, StreamEvent)>,
     outbox: Arc<Mutex<Sender<(u64, StreamEvent)>>>,
@@ -88,6 +92,8 @@ impl Default for AgentState {
             queued: None,
             turns: 0,
             mcp_bridge: None,
+            page: Default::default(),
+            chosen: None,
             generation: 0,
             inbox,
             outbox: Arc::new(Mutex::new(outbox)),
@@ -138,7 +144,16 @@ impl AgentState {
     }
 }
 
-/// Splits text into rows of at most `width` characters, at spaces if possible.
+/// Takes the first `width` characters off a row that is too long for
+/// one line and returns them.
+fn cut_front(row: &mut String, width: usize) -> String {
+    let at = row.char_indices().nth(width.max(1)).map_or(row.len(), |(at, _)| at);
+    let rest = row.split_off(at);
+    std::mem::replace(row, rest)
+}
+
+/// Splits text into rows of at most `width` characters, at spaces if
+/// possible; a word longer than a row (a path) is cut.
 pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut rows = Vec::new();
 
@@ -151,6 +166,10 @@ pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
             }
 
             row.push_str(word);
+
+            while row.trim_end().chars().count() > width {
+                rows.push(cut_front(&mut row, width));
+            }
         }
 
         rows.push(row.trim_end().to_string());
@@ -159,7 +178,7 @@ pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     rows
 }
 
-fn entry_rows(entry: &Entry) -> Vec<PanelLine> {
+fn entry_rows(entry: &Entry, columns: usize) -> Vec<PanelLine> {
     let (prefix, tone) = match entry.speaker {
         Speaker::User => ("\u{203A} ", Tone::Link),
         Speaker::Agent => ("  ", Tone::Normal),
@@ -168,7 +187,7 @@ fn entry_rows(entry: &Entry) -> Vec<PanelLine> {
         Speaker::Info => ("", Tone::Dim),
         Speaker::Error => ("", Tone::Error),
     };
-    let rows = wrap(&entry.text, WRAP_COLUMNS - prefix.chars().count());
+    let rows = wrap(&entry.text, columns.saturating_sub(prefix.chars().count()).max(1));
     let indent = " ".repeat(prefix.chars().count());
     rows.into_iter()
         .enumerate()
@@ -177,17 +196,18 @@ fn entry_rows(entry: &Entry) -> Vec<PanelLine> {
 }
 
 impl Ide {
-    /// Rows of the Agent tool window and, for permission rows, the option
-    /// each one selects.
+    /// Rows of the conversation and, for permission rows, the option each
+    /// one selects; the last row is the prompt.
     pub(crate) fn agent_rows(&self) -> Vec<(PanelLine, Option<usize>)> {
         let agent = &self.agent;
         let plain = |text: String, tone: Tone| (PanelLine { text, tone, location: None }, None);
-        let mut rows: Vec<(PanelLine, Option<usize>)> = agent.transcript.iter().flat_map(entry_rows).map(|line| (line, None)).collect();
+        let columns = if agent.page.columns == 0 { WRAP_COLUMNS } else { agent.page.columns };
+        let mut rows: Vec<(PanelLine, Option<usize>)> = agent.transcript.iter().flat_map(|entry| entry_rows(entry, columns)).map(|line| (line, None)).collect();
 
         rows.extend(self.review_rows());
 
         if let Some(permission) = agent.permission.as_ref().filter(|_| agent.reviews.is_empty()) {
-            rows.push(plain(format!("Permission needed: {}", permission.title), Tone::Warning));
+            rows.extend(wrap(&format!("Permission needed: {}", permission.title), columns).into_iter().map(|row| plain(row, Tone::Warning)));
             let option = |(index, option): (usize, &PermissionOption)| {
                 (PanelLine { text: format!("  [{}] {}", index + 1, option.name), tone: Tone::Link, location: None }, Some(index))
             };
@@ -205,18 +225,21 @@ impl Ide {
         rows
     }
 
-    /// Starts the agent configured under `[agent] command` in the settings.
+    /// Starts the agent chosen in the Agent tab, or configured under
+    /// `[agent] command` in the settings.
     pub fn start_agent(&mut self) -> Result<(), String> {
         if self.agent.is_running() {
             return Ok(());
         }
 
-        let command = self.settings.project.agent.command.clone().or_else(|| self.settings.user.agent.command.clone());
+        let command = self.agent_command();
         let Some([program, args @ ..]) = command.as_deref() else {
-            return Err("no agent is configured: set `command` under [agent] in settings.toml, e.g. command = [\"opencode\", \"acp\"]".to_string());
+            return Err("no agent is chosen: pick one in the Agent tab, or set `command` under [agent] in settings.toml".to_string());
         };
         let root = self.workspace.as_ref().map(|workspace| workspace.root.clone()).ok_or("open a folder before starting the agent")?;
-        let mut spec = CommandSpec::new(program).args(args.iter().cloned());
+        // The full path lets Windows start launchers such as `npx.cmd`.
+        let found = self.services.processes.find_program(program).unwrap_or_else(|| program.clone());
+        let mut spec = CommandSpec::new(&found).args(args.iter().cloned());
         spec.cwd = Some(root.clone());
         let child = self.services.processes.spawn(&spec).map_err(|error| format!("could not start the agent: {error}"))?;
         let agent = &mut self.agent;
@@ -232,7 +255,7 @@ impl Ide {
         let stream = Arc::new(JsonStream::start_with(child, sink, Framing::Lines));
         let client = AgentClient::new(Box::new(StreamOutbox(stream.clone())), &root, agent.mcp_bridge.clone().into_iter().collect());
         agent.say(Speaker::Info, format!("Starting {}\u{2026}", spec.display()));
-        agent.active = Some(Active { client, stream, name: program.clone() });
+        agent.active = Some(Active { client, stream, name: crate::agents::name_of(command.as_deref().unwrap_or_default()) });
         Ok(())
     }
 
@@ -256,7 +279,6 @@ impl Ide {
 
         self.start_agent()?;
         self.agent.say(Speaker::User, text);
-        self.dock.show("agent");
         let sent = self.agent.active.as_mut().is_some_and(|active| active.client.prompt(text));
 
         if !sent {
@@ -342,7 +364,7 @@ impl Ide {
             }
             AcpEvent::Permission { request, title, options } => {
                 self.agent.permission = Some(PendingPermission { request, title, options });
-                self.dock.show("agent");
+                self.agent_wants_attention();
             }
             AcpEvent::ReadFile { request, path, line, limit } => {
                 let answer = self.agent_read(&path, line, limit).map(|content| json!({ "content": content }));
@@ -451,7 +473,7 @@ impl Ide {
             (_, Some(_)) if !self.agent.reviews.is_empty() && matches!(digit, Some(1 | 2)) => self.report(|ide| ide.agent_review(digit == Some(1))),
             (_, Some(_)) if self.agent.permission.is_some() && digit.is_some() => self.agent_permission(digit.map(|digit| digit - 1)),
             (Key::Escape, _) if self.agent.is_busy() => self.agent_cancel(),
-            (Key::Escape, _) => self.focus = Focus::Editor,
+            (Key::Escape, _) => self.hide_agent_page(),
             (Key::Enter, _) => self.agent_submit(),
             (Key::Backspace, _) => {
                 self.agent.input.pop();
@@ -465,6 +487,10 @@ impl Ide {
     }
 
     fn agent_submit(&mut self) {
+        if self.agent_command().is_none() {
+            return crate::commands::open_popup(self, crate::popup::PopupMode::Agents);
+        }
+
         let text = std::mem::take(&mut self.agent.input);
 
         if let Err(error) = self.agent_prompt(&text) {
@@ -576,7 +602,7 @@ mod tests {
     #[test]
     fn typing_in_the_panel_builds_and_sends_the_prompt() {
         let mut ide = ide();
-        ide.show_panel("agent");
+        ide.show_agent_page();
         let key = |key: Key, text: Option<&str>| KeyPress { key, modifiers: Default::default(), text: text.map(str::to_string) };
         assert!(ide.agent_key(&key(Key::Char('h'), Some("h"))));
         assert!(ide.agent_key(&key(Key::Char('i'), Some("i"))));
@@ -610,5 +636,12 @@ mod tests {
         ide.settings.project.agent.review_edits = Some(false);
         ide.agent_message(&json!({ "id": 62, "method": "fs/write_text_file", "params": { "sessionId": "s", "path": "/w/a.txt", "content": "now\n" } }));
         assert_eq!(ide.services.fs.read_to_string("/w/a.txt").unwrap(), "now\n");
+    }
+
+    #[test]
+    fn a_word_longer_than_a_row_is_cut() {
+        assert_eq!(wrap("see C:/a/very/long/path.txt now", 10), ["see", "C:/a/very/", "long/path.", "txt now"]);
+        assert_eq!(wrap("", 10), Vec::<String>::new());
+        assert_eq!(wrap("a\n\nb", 10), ["a", "", "b"]);
     }
 }

@@ -130,7 +130,6 @@ fn stripe_icon(id: &str) -> String {
         "problems" => "\u{26A0}".to_string(),
         "usages" => "\u{1F50E}".to_string(),
         "debug" => "\u{1F41E}".to_string(),
-        "agent" => "\u{2728}".to_string(),
         "terminal" => "\u{276F}".to_string(),
         "git" => "\u{2442}".to_string(),
         _ => id.chars().take(1).flat_map(char::to_uppercase).collect(),

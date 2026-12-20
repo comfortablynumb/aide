@@ -9,13 +9,12 @@ use serde::{Deserialize, Serialize};
 const FILE: &str = ".aide/session.json";
 
 /// Tool windows and the side each starts on.
-const TOOL_WINDOWS: [(&str, DockSide); 8] = [
+const TOOL_WINDOWS: [(&str, DockSide); 7] = [
     ("project", DockSide::Left),
     ("run", DockSide::Bottom),
     ("problems", DockSide::Bottom),
     ("usages", DockSide::Bottom),
     ("debug", DockSide::Bottom),
-    ("agent", DockSide::Bottom),
     ("git", DockSide::Bottom),
     ("terminal", DockSide::Bottom),
 ];
@@ -73,6 +72,8 @@ impl Ide {
         self.dock = stored.dock;
         // The debugger's console is a view of the Debug tool window now.
         self.dock.unregister("console");
+        // The agent has the first tab of the editor area.
+        self.dock.unregister("agent");
         register_tool_windows(&mut self.dock);
 
         for file in stored.files.iter().chain(&stored.active) {

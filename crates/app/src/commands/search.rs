@@ -57,6 +57,7 @@ impl From<PopupItem> for Found {
             PopupAction::OpenProject(path) => ("project", path),
             PopupAction::DebugOffer(accept) => ("debug-offer", accept.to_string()),
             PopupAction::Thread(id) => ("thread", id.to_string()),
+            PopupAction::Agent(id) => ("agent", id),
         };
         Self { label: item.label, detail: item.detail, kind, target }
     }
@@ -114,6 +115,7 @@ fn popup_items(ide: &Ide, mode: PopupMode, query: &str) -> Vec<PopupItem> {
         PopupMode::OpenProject => return ide.project_items(query),
         PopupMode::DebugOffer => return ide.debug_offer_items(),
         PopupMode::Threads => return ide.thread_items(query),
+        PopupMode::Agents => return ide.agent_items(query),
         PopupMode::Breakpoints => return ide.breakpoint_items(query),
         PopupMode::Symbols => return ide.symbol_items(query),
         PopupMode::QuickFix => return ide.quick_fix_items(query),
