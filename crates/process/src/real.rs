@@ -47,6 +47,15 @@ fn spawn_error(spec: &CommandSpec, error: std::io::Error) -> ProcessError {
     ProcessError::Spawn { program: spec.program.clone(), reason: error.to_string() }
 }
 
+/// The file names a program can have in a folder of the `PATH`, in the
+/// order they are tried. On Windows the names it can start come first:
+/// npm puts a shell script `npx` next to `npx.cmd`, and only the second
+/// is a program there.
+fn file_names(name: &str, windows: bool) -> Vec<String> {
+    let extensions: &[&str] = if windows { &[".exe", ".cmd", ".bat", ""] } else { &[""] };
+    extensions.iter().map(|extension| format!("{name}{extension}")).collect()
+}
+
 impl ProcessHost for RealProcessHost {
     fn spawn(&self, spec: &CommandSpec) -> Result<SharedChild, ProcessError> {
         let mut command = command(spec);
@@ -80,10 +89,10 @@ impl ProcessHost for RealProcessHost {
 
     fn find_program(&self, name: &str) -> Option<String> {
         let path = std::env::var_os("PATH")?;
-        let extensions: &[&str] = if cfg!(windows) { &["", ".exe", ".cmd", ".bat"] } else { &[""] };
+        let names = file_names(name, cfg!(windows));
 
         std::env::split_paths(&path)
-            .flat_map(|dir| extensions.iter().map(move |extension| dir.join(format!("{name}{extension}"))))
+            .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
             .find(|candidate| candidate.is_file())
             .map(|found| found.to_string_lossy().replace('\\', "/"))
     }
@@ -145,3 +154,14 @@ fn kill_tree(id: u32) {
 
 #[cfg(not(windows))]
 fn kill_tree(_: u32) {}
+
+#[cfg(test)]
+mod tests {
+    use super::file_names;
+
+    #[test]
+    fn windows_tries_the_names_it_can_start_before_the_bare_one() {
+        assert_eq!(file_names("npx", true), ["npx.exe", "npx.cmd", "npx.bat", "npx"]);
+        assert_eq!(file_names("npx", false), ["npx"]);
+    }
+}
