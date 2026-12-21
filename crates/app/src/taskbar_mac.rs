@@ -133,8 +133,8 @@ unsafe fn install() -> bool {
     let Some(mut builder) = ClassBuilder::new("AideDockTarget", class!(NSObject)) else {
         return false;
     };
-    builder.add_method(sel!(openProject:), open_project as extern "C" fn(&AnyObject, Sel, *mut AnyObject));
-    builder.add_class_method(sel!(shared), shared as extern "C" fn(&AnyClass, Sel) -> *mut AnyObject);
+    builder.add_method(sel!(openProject:), open_project as extern "C" fn(_, _, _));
+    builder.add_class_method(sel!(shared), shared as extern "C" fn(_, _) -> _);
     builder.register();
     let application: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
     let delegate: *mut AnyObject = msg_send![application, delegate];
