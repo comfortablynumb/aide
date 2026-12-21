@@ -10,6 +10,7 @@ aide my-project
 
 - [A quick tour](#a-quick-tour)
 - [Features](#features)
+- [Install](#install)
 - [Build and run](#build-and-run)
   - [Command line](#command-line)
 - [Using the IDE](#using-the-ide)
@@ -78,6 +79,35 @@ More screens: [the Open dialog](#several-projects), [Preferences](#preferences),
 | Agents | Built-in MCP server exposing ~300 tools in 27 toolsets behind 5 meta-tools; an Agent tab the size of the editor that finds the coding agents installed (Claude, Codex, OpenCode, Gemini CLI, ...), hosts any Agent Client Protocol agent and shows its file changes as diffs to accept or reject |
 | Plugins | Sandboxed WebAssembly plugins with a capability manifest |
 | Keymaps | A default preset, plus VS Code and Emacs presets; every shortcut can be changed in Preferences |
+
+## Install
+
+One command downloads the latest release for your system and installs it. The scripts are `install.ps1` and `install.sh` at the top of the repository; they fetch the release with the GitHub CLI (`gh`) when it is signed in, otherwise over HTTPS with the token in `GITHUB_TOKEN` (one of the two is needed while the repository is private).
+
+Windows (PowerShell), into `%LOCALAPPDATA%\Programs\aide`, added to your `PATH`:
+
+```powershell
+gh api repos/comfortablynumb/aide/contents/install.ps1 -H "Accept: application/vnd.github.raw" | Out-String | Invoke-Expression
+```
+
+Linux (x86_64) and macOS (Apple silicon), into `~/.local/bin`:
+
+```sh
+gh api repos/comfortablynumb/aide/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
+```
+
+From a checkout, with options:
+
+```
+.\install.ps1                         # latest release
+.\install.ps1 -Version v0.2.0         # that release
+.\install.ps1 -Dir C:\tools\aide -NoPath   # another folder, PATH left alone
+
+./install.sh
+AIDE_VERSION=v0.2.0 AIDE_DIR=/usr/local/bin ./install.sh
+```
+
+Running the command again replaces the installed program with the latest release. Close AIDE first on Windows: a running program cannot be replaced.
 
 ## Build and run
 
