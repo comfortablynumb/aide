@@ -31,9 +31,10 @@ fn buttons(saved: bool) -> Vec<FormButton> {
 
 /// The fields every configuration has, after those of its kind.
 fn common_fields(facts: &Facts, language: &str) -> Vec<Field> {
-    let labels = Scope::BOTH.map(Scope::label);
-    let scope = Field::choice(SCOPE, "Save for", &labels);
-    let about = "This project: kept in its .aide folder. All projects: kept in AIDE's user folder; a project's configuration of the same name is used instead";
+    let labels = [Scope::All, Scope::Project].map(Scope::label);
+    let scope = Field::choice(SCOPE, "Applies to", &labels).in_corner();
+    let about =
+        "All projects: kept in AIDE's user folder. This project: kept in its .aide folder, and used instead of one of the same name kept for all projects";
     vec![
         Field::text("cwd", "Working folder", "Folder to run in, relative to the project; empty: the project folder").offering(facts.folders(language)),
         Field::text("env", "Environment", "Extra variables, e.g. RUST_LOG=debug; PORT=8080"),
@@ -136,41 +137,64 @@ impl Ide {
         self.custom_configs_text(scope).and_then(|text| custom_entries(&text).ok()).unwrap_or_default()
     }
 
-    /// The list on the left: the kinds for the project's languages, the
-    /// other kinds, and what is saved for this project and for all.
+    /// The saved configurations as entries of the list, each saying
+    /// what it applies to: those for all projects, then this project's.
+    /// One for all projects that this project has its own of says so.
+    fn saved_side(&self) -> Vec<SideItem> {
+        let own: Vec<String> = self.saved_configs(Scope::Project).into_iter().map(|entry| entry.name).collect();
+        let detail = |scope: Scope, name: &String| match scope == Scope::All && own.contains(name) {
+            true => "all projects \u{00B7} replaced here".to_string(),
+            false => scope.label().to_string(),
+        };
+        let entries = |scope: Scope| self.saved_configs(scope).into_iter().map(move |entry| (scope, entry.name));
+        let item = |(scope, name): (Scope, String)| SideItem { key: saved_key(scope, &name), detail: detail(scope, &name), label: name, heading: false };
+        entries(Scope::All).chain(entries(Scope::Project)).map(item).collect()
+    }
+
+    /// The list on the left: the saved configurations, then the kinds a
+    /// new one can be, those for the project's languages first.
     fn run_form_side(&self) -> Vec<SideItem> {
         let detected = self.project_languages();
-        let heading = |label: String| SideItem { key: String::new(), label, heading: true };
+        let heading = |label: String| SideItem { key: String::new(), label, heading: true, detail: String::new() };
         let kinds = |language: &'static str| {
             let of_language = TEMPLATES.iter().filter(move |template| template.language == language);
-            of_language.map(|template: &Template| SideItem { key: format!("{NEW}{}", template.key), label: template.label.to_string(), heading: false })
+            let item = |template: &Template| SideItem {
+                key: format!("{NEW}{}", template.key),
+                label: template.label.to_string(),
+                heading: false,
+                detail: String::new(),
+            };
+            of_language.map(item)
         };
-        let mut side = Vec::new();
+        let saved = self.saved_side();
+        let mut side: Vec<SideItem> = (!saved.is_empty()).then(|| heading("Run configurations".to_string())).into_iter().chain(saved).collect();
         let others = run_templates::LANGUAGES.iter().filter(|language| !detected.contains(language));
 
         for (language, note) in detected.iter().map(|language| (language, " \u{2014} in this project")).chain(others.map(|language| (language, ""))) {
-            side.push(heading(format!("{language}{note}")));
+            side.push(heading(format!("New: {language}{note}")));
             side.extend(kinds(language));
-        }
-
-        for scope in Scope::BOTH {
-            let saved = self.saved_configs(scope);
-            side.extend((!saved.is_empty()).then(|| heading(format!("Saved \u{2014} {}", scope.label()))));
-            side.extend(saved.iter().map(|entry| SideItem { key: saved_key(scope, &entry.name), label: entry.name.clone(), heading: false }));
         }
 
         side
     }
 
-    /// Opens the dialog on the first kind of configuration, or on the
-    /// saved configuration called `name` (this project's before one
-    /// kept for all projects).
+    /// Opens the dialog on the saved configuration called `name` (this
+    /// project's before one kept for all projects); without a name on
+    /// the one the toolbar runs when it is a saved one, else on the
+    /// first entry of the list.
     pub fn open_run_form(&mut self, name: Option<&str>) -> Result<(), String> {
         self.workspace.as_ref().ok_or("open a project first: run configurations are kept in its .aide folder")?;
         let mut form = Form::new(FormKind::RunConfigs, "Run Configurations");
         form.side = self.run_form_side();
-        let wanted = |item: &&SideItem| name.is_none_or(|name| saved_of(&item.key).is_some_and(|(_, saved)| saved == name));
-        let at = form.side.iter().filter(|item| !item.heading).find(wanted).and_then(|item| form.side.iter().position(|other| other == item));
+        let current = self.run.current().map(|config| config.name.clone());
+        let entries = || form.side.iter().filter(|item| !item.heading);
+        // This project's entries come after those for all projects.
+        let called = |name: &str| entries().rfind(|item| saved_of(&item.key).is_some_and(|(_, saved)| saved == name));
+        let found = match name {
+            Some(name) => called(name),
+            None => current.and_then(|current| called(&current)).or_else(|| entries().next()),
+        };
+        let at = found.and_then(|item| form.side.iter().position(|other| other == item));
         self.show_form(form);
         self.choose_run_form_side(at.ok_or("there is no such run configuration")?);
         Ok(())
@@ -312,8 +336,8 @@ mod tests {
         ide.open_run_form(None).unwrap();
         let form = ide.modals.form.as_ref().unwrap();
         let labels: Vec<&str> = form.side.iter().map(|item| item.label.as_str()).collect();
-        assert_eq!(&labels[..5], ["Rust \u{2014} in this project", "Cargo run", "Cargo test", "Cargo command", "Go \u{2014} in this project"]);
-        assert!(labels.contains(&"C / C++") && labels.contains(&"Any project") && !labels.contains(&"Saved"));
+        assert_eq!(&labels[..5], ["New: Rust \u{2014} in this project", "Cargo run", "Cargo test", "Cargo command", "New: Go \u{2014} in this project"]);
+        assert!(labels.contains(&"New: C / C++") && labels.contains(&"New: Any project") && !labels.contains(&"Run configurations"));
         assert_eq!((form.side_selected, form.fields[0].key.as_str()), (1, "name"));
         assert!(form.error.is_empty(), "an untouched form shows no complaint");
         assert!(Ide::new(crate::services::test_services(MemoryFs::new())).open_run_form(None).is_err(), "a project is needed");
@@ -329,12 +353,13 @@ mod tests {
         let exe = std::env::consts::EXE_SUFFIX;
         assert_eq!(
             ide.modals.form.as_ref().unwrap().note,
-            format!("Runs: cargo build -p api  \u{2192}  target/debug/api{exe} --port 8080   \u{00B7}   saved for this project")
+            format!("Runs: cargo build -p api  \u{2192}  target/debug/api{exe} --port 8080   \u{00B7}   saved for all projects")
         );
         fill(&mut ide, "name", "Serve");
         ide.form_key(&KeyPress { key: Key::Enter, modifiers: Modifiers::NONE, text: None });
         assert!(ide.modals.form.is_none(), "saving closes the dialog");
-        let entry = &saved(&ide)[0];
+        assert!(ide.custom_configs_text(Scope::Project).is_none(), "a new configuration is kept for all projects");
+        let entry = &ide.saved_configs(Scope::All)[0];
         assert_eq!((entry.name.as_str(), entry.build.as_deref(), entry.env["PORT"].as_str()), ("Serve", Some("cargo build -p api"), "1"));
         assert_eq!(entry.program.as_deref(), Some(format!("target/debug/api{exe}").as_str()));
         assert_eq!(ide.run.selected.as_deref(), Some("Serve"));
@@ -412,13 +437,45 @@ mod tests {
         ide.tick();
         ide.open_run_form(Some("make lint")).unwrap();
         let form = ide.modals.form.as_ref().unwrap();
-        assert_eq!(form.side.iter().rfind(|item| item.heading).unwrap().label, "Saved \u{2014} all projects");
-        assert_eq!(form.value("scope"), "all projects");
+        assert_eq!(
+            (form.side[0].label.as_str(), form.side[1].label.as_str(), form.side[1].detail.as_str()),
+            ("Run configurations", "make lint", "all projects")
+        );
+        assert_eq!((form.side_selected, form.value("scope")), (1, "all projects".to_string()));
         assert!(form.note.ends_with("saved for all projects"), "{}", form.note);
         ide.modals.form.as_mut().unwrap().set("scope", "this project").unwrap();
         ide.click_form(Some(Target::FormButton(3)));
         assert_eq!((saved(&ide).len(), ide.saved_configs(Scope::All).len()), (1, 0), "it moved");
         assert_eq!((ide.run.selected.as_deref(), ide.status.as_str()), (Some("make lint"), "Moved run configuration make lint to this project"));
+    }
+
+    #[test]
+    fn saved_configurations_come_first_and_say_what_they_apply_to() {
+        let mut ide = ide();
+        ide.open_run_form(None).unwrap();
+        let scope = ide.modals.form.as_ref().unwrap().fields.iter().find(|field| field.key == "scope").cloned().unwrap();
+        assert!(scope.corner && scope.label == "Applies to", "the scope is the field at the top right");
+        assert_eq!(ide.modals.form.as_ref().unwrap().value("scope"), "all projects", "a new configuration is for all projects");
+
+        for (scope, command) in [(Scope::All, "make lint"), (Scope::All, "make docs"), (Scope::Project, "make lint --strict")] {
+            let name = command.split(" --").next().unwrap().to_string();
+            ide.add_run_config_in(scope, CustomConfig { name, command: command.into(), ..CustomConfig::default() }).unwrap();
+        }
+
+        ide.tick();
+        ide.select_run_config("make lint").unwrap();
+        ide.open_run_form(None).unwrap();
+        let form = ide.modals.form.as_ref().unwrap();
+        let shown: Vec<(&str, &str)> = form.side.iter().take(5).map(|item| (item.label.as_str(), item.detail.as_str())).collect();
+        let expected = [
+            ("Run configurations", ""),
+            ("make lint", "all projects \u{00B7} replaced here"),
+            ("make docs", "all projects"),
+            ("make lint", "this project"),
+            ("New: Rust \u{2014} in this project", ""),
+        ];
+        assert_eq!(shown, expected);
+        assert_eq!((form.side_selected, form.value("scope"), form.value("command")), (3, "this project".to_string(), "make lint --strict".to_string()));
     }
 
     #[test]

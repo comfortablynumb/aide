@@ -53,9 +53,9 @@ The screens below are AIDE on the `samples` folder of this repository (`aide sam
 
 ![Go to File listing the files that match main](docs/screens/search.png)
 
-**Configure a run with a form.** Kinds for the languages found in the project come first; fields offer what the project has. See [Run configurations of your own](#run-configurations-of-your-own).
+**Configure a run with a form.** Your configurations come first, each with the projects it applies to; then the kinds a new one can be, those of the project's languages first. Fields offer what the project has. See [Run configurations of your own](#run-configurations-of-your-own).
 
-![The Run Configurations dialog with the Cargo run form](docs/screens/run-configurations.png)
+![The Run Configurations dialog: saved configurations with what they apply to, the form of one, and Applies to at the top right](docs/screens/run-configurations.png)
 
 **Work with an agent.** The Agent tab lists the coding agents installed and hosts the one you choose. See [The Agent tab](#the-agent-tab).
 
@@ -296,7 +296,9 @@ Click a category, then a setting or its arrows to change it. With the keyboard: 
 
 ### Run configurations of your own
 
-The chooser in the top bar (Alt+Shift+F10) lists the detected configurations; yours come first. **Edit Run Configurations...** (the last rows of the chooser, or Find Action) opens a dialog with a form for each kind of configuration:
+Click the selector in the top bar: a list drops down with every run configuration by name, yours first, the one in use ticked. Choosing one makes it the one Run, Debug and Build use; nothing is started. After a line, **Edit Configurations...** opens the dialog (also **Edit Run Configurations...** in Find Action). Alt+Shift+F10 opens a searchable chooser instead, where Enter runs the configuration.
+
+The dialog lists your saved configurations first, each with what it applies to (**all projects**, **this project**, or **all projects · replaced here** when this project has its own of that name), then the kinds a new one can be:
 
 | Group | Kind | The form asks for | It makes |
 |---|---|---|---|
@@ -310,9 +312,9 @@ The chooser in the top bar (Alt+Shift+F10) lists the detected configurations; yo
 | C / C++ | Make target | target, make options, program to run, arguments | `make -j8 all`, then the program if one is named |
 | Any project | Command | command, kind, build first, program to debug | whatever you type |
 
-- The groups of the languages found in the project (a `Cargo.toml`, `go.mod`, `CMakeLists.txt` or `Makefile` anywhere in it) come first, marked "in this project"; the others follow, and **Saved** lists your configurations to change or delete.
-- Every form also has **Name** (empty: the command), **Working folder** (relative to the project), **Environment** (`RUST_LOG=debug; PORT=8080`) and **Save for**.
-- **Save for** chooses where the configuration is kept: **this project** (`.aide/run.toml`) or **all projects** (`run.toml` in AIDE's user folder, shown in every project). A project's configuration hides one of the same name kept for all projects, so a project can override it. Changing the choice on a saved configuration moves it. Folders of a configuration for all projects are relative to the project that is open.
+- It opens on the configuration in use when that is a saved one. Under **New**, the groups of the languages found in the project (a `Cargo.toml`, `go.mod`, `CMakeLists.txt` or `Makefile` anywhere in it) come first, marked "in this project"; the others follow.
+- Every form also has **Name** (empty: the command), **Working folder** (relative to the project), **Environment** (`RUST_LOG=debug; PORT=8080`).
+- **Applies to**, at the top right of the form, says where the configuration is kept: **all projects** (the default; `run.toml` in AIDE's user folder, shown in every project) or **this project** (`.aide/run.toml`). A project's configuration is used instead of one of the same name kept for all projects, so a project can override it. Changing the choice on a saved configuration moves it. Folders of a configuration for all projects are relative to the project that is open.
 - Fields marked ▾ list what the project has. Click the field or press Down, type to narrow the list, Enter or a click takes the entry; anything else can still be typed.
 
 | Field | Lists |
@@ -329,7 +331,7 @@ The chooser in the top bar (Alt+Shift+F10) lists the detected configurations; yo
 | Working folder | the folders that hold a project of the form's language |
 
   Taking a package or target also fills in the working folder it must run in (a Cargo workspace's root, the Go module, the folder of the Makefile).
-- The line under the form shows the command as you fill it in (`Runs: cargo build -p api  →  target/debug/api --port 8080`), or what is wrong in red. **Save** adds the configuration and selects it, **Save and Run** also starts it, **Delete** removes a saved one, **Edit run.toml** opens the file of the chosen "Save for".
+- The line under the form shows the command as you fill it in (`Runs: cargo build -p api  →  target/debug/api --port 8080`), or what is wrong in red. **Save** adds the configuration and selects it, **Save and Run** also starts it, **Delete** removes a saved one, **Edit run.toml** opens the file of the chosen "Applies to".
 - Keyboard: Up/Down or Tab move between the fields, Alt+Up/Down between the kinds, Left/Right or Space change a choice or switch, Ctrl+V pastes, Enter saves, Escape closes (first the list of a field, when it is open).
 
 A project's configurations live in its `.aide/run.toml` (those for all projects in `run.toml` of the user folder, in the same format):

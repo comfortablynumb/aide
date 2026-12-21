@@ -35,10 +35,14 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
             painter.fill(rect, painter.theme.selection);
         }
 
-        painter.ui_text(rect, rect.x + 14.0, item.label, painter.theme.text);
-        let keys = ide.menu_shortcut(item.command);
+        if item.checked {
+            painter.icon(Rect::new(rect.x + 2.0, rect.y, 22.0, rect.h), super::icons::Icon::Check, painter.theme.accent);
+        }
+
+        painter.ui_text(Rect::new(rect.x, rect.y, rect.w - 14.0, rect.h), rect.x + 26.0, &item.label, painter.theme.text);
+        let keys = item.command().map(|command| ide.menu_shortcut(command)).unwrap_or_default();
         painter.ui_text(rect, rect.right() - painter.ui_width(&keys) - 14.0, &keys, painter.theme.text_dim);
-        painter.widget(rect, Target::MenuRow(index), "menu-item", item.label);
+        painter.widget(rect, Target::MenuRow(index), "menu-item", &item.label);
         y += row;
     }
 

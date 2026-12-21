@@ -135,6 +135,15 @@ impl Ide {
         Ok(name)
     }
 
+    /// Makes the configuration `name` the one the toolbar runs.
+    pub fn select_run_config(&mut self, name: &str) -> Result<(), String> {
+        self.run.config(name).ok_or_else(|| format!("there is no run configuration called `{name}`"))?;
+        self.run.selected = Some(name.to_string());
+        self.set_status(format!("Run configuration: {name}"));
+        self.request_redraw();
+        Ok(())
+    }
+
     /// Starts the saved configuration `name` as the files have it now,
     /// without waiting for the configurations to be detected again.
     pub(crate) fn start_saved_config(&mut self, name: &str) -> Result<(), String> {

@@ -47,11 +47,14 @@ pub struct Field {
     pub control: Control,
     /// What a text field offers to choose from; anything may be typed.
     pub options: Vec<Suggestion>,
+    /// Drawn at the top right of the form instead of as a row: a choice
+    /// that is about the whole form.
+    pub corner: bool,
 }
 
 impl Field {
     pub fn text(key: &str, label: &str, hint: &str) -> Self {
-        Self { key: key.into(), label: label.into(), hint: hint.into(), control: Control::Text(String::new()), options: Vec::new() }
+        Self { key: key.into(), label: label.into(), hint: hint.into(), control: Control::Text(String::new()), options: Vec::new(), corner: false }
     }
 
     /// The same text field offering `options`.
@@ -81,6 +84,12 @@ impl Field {
         Self { control: Control::Heading, ..Self::text("", label, "") }
     }
 
+    /// The same field, drawn at the top right of the form.
+    pub fn in_corner(mut self) -> Self {
+        self.corner = true;
+        self
+    }
+
     /// The same field holding `value`.
     pub fn with(mut self, value: &str) -> Self {
         match &mut self.control {
@@ -100,6 +109,8 @@ pub struct SideItem {
     pub key: String,
     pub label: String,
     pub heading: bool,
+    /// Shown dimmed at the right of the entry: what it applies to.
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -485,7 +496,7 @@ mod tests {
         form.buttons = vec![FormButton { key: "cancel", label: "Cancel", primary: false }, FormButton { key: "save", label: "Save", primary: true }];
         form.side = ["Rust", "Cargo run", "Cargo test"]
             .into_iter()
-            .map(|label| SideItem { key: label.into(), label: label.into(), heading: label == "Rust" })
+            .map(|label| SideItem { detail: String::new(), key: label.into(), label: label.into(), heading: label == "Rust" })
             .collect();
         form.side_selected = 1;
         form

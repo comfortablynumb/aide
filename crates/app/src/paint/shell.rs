@@ -89,7 +89,7 @@ fn paint_config_chooser(ide: &Ide, painter: &mut Painter, toolbar: Rect, right: 
     painter.fill(chooser, painter.theme.hover);
     painter.fill(Rect::new(chooser.x - 9.0, toolbar.y + 10.0, 1.0, 20.0), painter.theme.separator);
     painter.ui_text_centered(chooser, &label, painter.theme.text);
-    painter.widget(chooser, Target::Command("run.select_configuration".into()), "run-configuration", &name);
+    painter.widget(chooser, Target::Command("run.configuration_menu".into()), "run-configuration", &name);
 }
 
 /// Draws the buttons of one side's tool windows from the top of a stripe.

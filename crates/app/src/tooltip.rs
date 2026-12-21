@@ -56,7 +56,7 @@ impl Ide {
             Target::TreeRow(path) => Some(format!("{path}\nRight-click for more actions")),
             Target::GutterRun(_) => Some("Run this function\nUses the Run tool window; Debug starts it under the debugger".to_string()),
             Target::Lens(_) => Some("List the usages of this function in the Usages tool window".to_string()),
-            Target::MenuRow(index) => self.menu.as_ref().and_then(|menu| menu.items.get(*index)).and_then(|item| self.command_tip(item.command)),
+            Target::MenuRow(index) => self.menu.as_ref().and_then(|menu| menu.items.get(*index)).and_then(|item| self.command_tip(item.command()?)),
             Target::SearchOption(option) => {
                 let (_, name, key) = option.describe();
                 Some(format!("{name} (Alt+{})", key.to_ascii_uppercase()))

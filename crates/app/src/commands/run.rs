@@ -37,6 +37,12 @@ fn register_commands(registry: &mut Registry<Ide>) {
         ide.stop_debug();
         Ok(())
     });
+    let menu = "Opens the list under the run configuration selector of the toolbar: every configuration by name, the one in use ticked, \
+                and Edit Configurations... at the end. Choosing one makes it the one Run, Debug and Build use.";
+    registry.add(ToolSpec::new("run.configuration_menu", Level::Edit, menu).command("Select Run Configuration..."), |ide: &mut Ide, _: NoArgs| {
+        ide.open_config_menu();
+        Ok(())
+    });
     let select = ToolSpec::new("run.select_configuration", Level::Edit, "Opens the run configuration chooser.").command("Run...");
     registry.add(select, |ide: &mut Ide, _: NoArgs| {
         super::open_popup(ide, PopupMode::Configs);

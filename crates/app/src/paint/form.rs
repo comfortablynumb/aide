@@ -18,12 +18,16 @@ const HEADING: f32 = 34.0;
 const FOOTER: f32 = 100.0;
 const LABEL: f32 = 170.0;
 const STEP: f32 = 24.0;
+/// Width of a choice drawn at the top right of a form.
+const CORNER: f32 = 200.0;
 const MARGIN: f32 = 18.0;
 const OPTION: f32 = 24.0;
 const OPTIONS_SHOWN: usize = 8;
 
 fn row_height(field: &Field) -> f32 {
-    if field.control == Control::Heading {
+    if field.corner {
+        0.0
+    } else if field.control == Control::Heading {
         HEADING
     } else {
         ROW
@@ -109,7 +113,10 @@ fn paint_side(painter: &mut Painter, side: Rect, form: &Form) {
             painter.fill(row, painter.theme.selection);
         }
 
-        painter.ui_text(row, row.x + MARGIN + 10.0, &item.label, painter.theme.text);
+        let detail_x = row.right() - painter.ui_width(&item.detail) - 10.0;
+        let name = Rect::new(row.x, row.y, (detail_x - row.x - 6.0).max(0.0), row.h);
+        painter.ui_text(name, row.x + MARGIN + 10.0, &item.label, painter.theme.text);
+        painter.ui_text(row, detail_x, &item.detail, painter.theme.text_dim);
         painter.widget(row, Target::FormSide(index), "category", &item.label);
     }
 }
@@ -119,7 +126,11 @@ fn paint_fields(painter: &mut Painter, mut area: Rect, form: &Form) -> Option<Re
     area.take_top(6.0);
     let mut typing = None;
 
-    for (index, field) in form.fields.iter().enumerate() {
+    if let Some((index, field)) = form.fields.iter().enumerate().find(|(_, field)| field.corner) {
+        paint_corner(painter, area.take_top(ROW), (index, field, form));
+    }
+
+    for (index, field) in form.fields.iter().enumerate().filter(|(_, field)| !field.corner) {
         let row = area.take_top(row_height(field));
         let focused = index == form.focus;
 
@@ -149,6 +160,24 @@ fn paint_fields(painter: &mut Painter, mut area: Rect, form: &Form) -> Option<Re
     }
 
     typing
+}
+
+/// A choice about the whole form, at the right end of a line of its own
+/// above the rows: its label, then the value between its arrows.
+fn paint_corner(painter: &mut Painter, line: Rect, (index, field, form): (usize, &Field, &Form)) {
+    let control = Rect::new(line.right() - MARGIN - CORNER, line.y + 4.0, CORNER, line.h - 8.0);
+    let label_x = control.x - painter.ui_width(&field.label) - 12.0;
+    painter.ui_text(line, label_x, &field.label, painter.theme.text_dim);
+    let whole = Rect::new(label_x - 8.0, line.y, line.right() - label_x + 8.0, line.h);
+
+    if index == form.focus {
+        painter.fill(Rect::new(whole.x, line.y + 4.0, 3.0, line.h - 8.0), painter.theme.accent);
+    }
+
+    // The row first: the arrows of the choice are clicked over it.
+    painter.widget(whole, Target::FormField(index), "field", &format!("{}: {}", field.label, form.value(&field.key)));
+    paint_control(painter, control, (index, field, index == form.focus));
+    painter.fill(Rect::new(line.x + MARGIN, line.bottom() - 1.0, line.w - MARGIN * 2.0, 1.0), painter.theme.separator);
 }
 
 /// The part of a row that holds its value.

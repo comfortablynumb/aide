@@ -8,11 +8,31 @@ use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuItem {
-    pub label: &'static str,
-    /// The command the row runs; it acts on the selection of the tree.
-    pub command: &'static str,
+    pub label: String,
+    pub action: MenuAction,
     /// Starts a new group: a line is drawn above the row.
     pub separated: bool,
+    /// Drawn with a tick: the one of several that is in use.
+    pub checked: bool,
+}
+
+/// What a row of a menu does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuAction {
+    /// Runs a command; it acts on what the menu was opened for.
+    Command(&'static str),
+    /// Makes a run configuration the one the toolbar runs.
+    SelectConfig(String),
+}
+
+impl MenuItem {
+    /// The command of the row, whose shortcut is shown beside it.
+    pub fn command(&self) -> Option<&'static str> {
+        match &self.action {
+            MenuAction::Command(command) => Some(command),
+            MenuAction::SelectConfig(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -82,7 +102,13 @@ const FRAME_MENU: [(&str, &str, bool); 1] = [("Copy Stack", "debug.copy_stack", 
 
 impl ContextMenu {
     fn new(origin: Point, rows: &[(&'static str, &'static str, bool)]) -> Self {
-        let items = rows.iter().map(|&(label, command, separated)| MenuItem { label, command, separated }).collect();
+        let item = |&(label, command, separated): &(&'static str, &'static str, bool)| MenuItem {
+            label: label.to_string(),
+            action: MenuAction::Command(command),
+            separated,
+            checked: false,
+        };
+        let items = rows.iter().map(item).collect();
         Self { origin, items, selected: None }
     }
 
@@ -148,6 +174,26 @@ impl Ide {
         }
     }
 
+    /// Opens the list under the run configuration selector: every
+    /// configuration by name, the one in use ticked, and after a line
+    /// the way to the dialog that changes them.
+    pub(crate) fn open_config_menu(&mut self) {
+        let selector = Target::Command("run.configuration_menu".into());
+        let under = self.scene.hits.iter().find(|hit| hit.target == selector).map(|hit| Point::new(hit.rect.x, hit.rect.bottom() + 2.0));
+        let current = self.run.current().map(|config| config.name.clone());
+        let row = |name: &String| MenuItem {
+            label: name.clone(),
+            action: MenuAction::SelectConfig(name.clone()),
+            separated: false,
+            checked: Some(name) == current.as_ref(),
+        };
+        let mut items: Vec<MenuItem> = self.run.configs.iter().map(|config| row(&config.name)).collect();
+        let edit = MenuAction::Command("run.edit_configurations");
+        items.push(MenuItem { label: "Edit Configurations...".to_string(), action: edit, separated: !items.is_empty(), checked: false });
+        self.menu = Some(ContextMenu { origin: under.unwrap_or(Point::new((self.size.x - 420.0).max(0.0), 40.0)), items, selected: None });
+        self.request_redraw();
+    }
+
     /// Opens the menu of an editor tab, which becomes the active tab.
     pub(crate) fn open_tab_menu(&mut self, origin: Point, index: usize) {
         self.activate_tab(index);
@@ -185,10 +231,15 @@ impl Ide {
     }
 
     fn run_menu_item(&mut self, index: usize) {
-        let command = self.menu.take().and_then(|menu| menu.items.get(index).map(|item| item.command));
+        let action = self.menu.take().and_then(|menu| menu.items.get(index).map(|item| item.action.clone()));
+        let done = match action {
+            Some(MenuAction::Command(command)) => self.run_command(command, Value::Null).map(|_| ()).map_err(|error| error.to_string()),
+            Some(MenuAction::SelectConfig(name)) => self.select_run_config(&name),
+            None => Ok(()),
+        };
 
-        if let Some(Err(error)) = command.map(|command| self.run_command(command, Value::Null)) {
-            self.set_status(error.to_string());
+        if let Err(error) = done {
+            self.set_status(error);
         }
     }
 
@@ -226,6 +277,28 @@ mod tests {
         assert!(ide.menu.is_none());
         assert_eq!(ide.popup.as_ref().map(|popup| popup.mode), Some(crate::popup::PopupMode::FindInFiles));
         assert_eq!(ide.search.scope.as_deref(), Some("/w/src"), "a file's menu searches its folder");
+    }
+
+    #[test]
+    fn the_selector_lists_the_configurations_by_name_and_ends_with_the_dialog() {
+        let fs = MemoryFs::new().with_file("/w/a.rs", "x").with_file(
+            "/w/.aide/run.toml",
+            "[[configuration]]\nname = \"Lint\"\ncommand = \"make lint\"\n\n[[configuration]]\nname = \"Docs\"\ncommand = \"make docs\"\n",
+        );
+        let mut ide = Ide::new(test_services(fs));
+        ide.open_folder("/w").unwrap();
+        ide.tick();
+        ide.open_config_menu();
+        let rows = |ide: &Ide| ide.menu.as_ref().unwrap().items.iter().map(|item| (item.label.clone(), item.checked, item.separated)).collect::<Vec<_>>();
+        assert_eq!(rows(&ide), [("Lint".into(), true, false), ("Docs".into(), false, false), ("Edit Configurations...".into(), false, true)]);
+
+        ide.click_menu(Some(Target::MenuRow(1)));
+        assert!(ide.menu.is_none() && ide.run.running.is_none(), "choosing selects; nothing is started");
+        assert_eq!((ide.run.selected.as_deref(), ide.status.as_str()), (Some("Docs"), "Run configuration: Docs"));
+        ide.open_config_menu();
+        assert_eq!(rows(&ide)[..2], [("Lint".into(), false, false), ("Docs".into(), true, false)]);
+        ide.click_menu(Some(Target::MenuRow(2)));
+        assert_eq!(ide.modals.form.as_ref().map(|form| form.title.as_str()), Some("Run Configurations"), "the last row opens the dialog");
     }
 
     #[test]
