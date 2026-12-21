@@ -173,7 +173,7 @@ impl Ide {
 
     /// The shortcut of a menu row's command, shown on its right.
     pub(crate) fn menu_shortcut(&self, command: &str) -> String {
-        self.keymap.keys_for(command).unwrap_or_default()
+        self.shown_keys(command).unwrap_or_default()
     }
 }
 

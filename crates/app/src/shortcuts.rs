@@ -115,6 +115,14 @@ impl Ide {
         Ok(message)
     }
 
+    /// The shortcut of `command` as it is shown to the person: with the
+    /// names a Mac gives the keys there. Tools and the keymap file keep
+    /// the spelling of [`aide_ui::Keymap::keys_for`].
+    pub(crate) fn shown_keys(&self, command: &str) -> Option<String> {
+        let keys = self.keymap.keys_for(command)?;
+        Some(if self.services.system.command_key() { aide_ui::mac_keys(&keys) } else { keys })
+    }
+
     /// Gives `command` back the shortcut of the preset.
     pub fn reset_shortcut(&mut self, command: &str) -> Result<String, String> {
         let title = self.command_title(command)?;
@@ -133,7 +141,7 @@ impl Ide {
         let row = |tool: &aide_tools::ToolInfo| ShortcutRow {
             command: tool.name.clone(),
             title: tool.title.clone().unwrap_or_default(),
-            keys: self.keymap.keys_for(&tool.name).unwrap_or_default(),
+            keys: self.shown_keys(&tool.name).unwrap_or_default(),
             custom: self.input.shortcuts.contains_key(&tool.name),
         };
         let matches = |row: &ShortcutRow| [&row.title, &row.keys, &row.command].iter().any(|text| text.to_lowercase().contains(&needle));
@@ -255,6 +263,21 @@ mod tests {
         let mut ide = Ide::new(test_services(MemoryFs::new().with_file("/w/a.rs", "fn main() {}\n")));
         ide.open_folder("/w").unwrap();
         ide
+    }
+
+    #[test]
+    fn a_mac_shows_shortcuts_with_its_own_key_names_and_stores_them_as_everywhere() {
+        let mut services = test_services(MemoryFs::new().with_file("/w/a.rs", "fn main() {}\n"));
+        services.system = std::sync::Arc::new(crate::services::TestSystem::mac());
+        let mut ide = Ide::new(services);
+        ide.open_folder("/w").unwrap();
+        assert_eq!(ide.shown_keys("run.build").as_deref(), Some("Cmd+F9"));
+        assert_eq!(ide.keymap.keys_for("run.build").as_deref(), Some("Ctrl+F9"), "tools and the keymap file keep one spelling");
+        let row = ide.shortcut_rows("build p").remove(0);
+        assert_eq!(row.keys, "Cmd+F9");
+        ide.set_shortcut("run.build", "Ctrl+Alt+B").unwrap();
+        assert_eq!(ide.shown_keys("run.build").as_deref(), Some("Cmd+Option+B"));
+        assert_eq!(resolve(&ide, "ctrl+alt+b", "editor"), Resolution::Command("run.build".into()));
     }
 
     fn press(key: Key, modifiers: Modifiers, text: Option<&str>) -> KeyPress {

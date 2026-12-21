@@ -187,7 +187,7 @@ fn command_entries(ide: &Ide) -> Vec<(String, String, String)> {
     ide.registry
         .commands()
         .map(|info| {
-            let keys = ide.keymap.keys_for(&info.name).unwrap_or_default();
+            let keys = ide.shown_keys(&info.name).unwrap_or_default();
             (info.title.clone().unwrap_or_default(), keys, info.name.clone())
         })
         .chain(ide.plugins.commands())

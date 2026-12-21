@@ -43,6 +43,10 @@ impl System for RealSystem {
         std::env::var(name).ok()
     }
 
+    fn command_key(&self) -> bool {
+        cfg!(target_os = "macos")
+    }
+
     fn open_instance(&self, folder: &str) -> Result<(), String> {
         use std::process::{Command, Stdio};
         let program = std::env::current_exe().map_err(|error| error.to_string())?;

@@ -173,7 +173,7 @@ The `samples/` folder holds a small Rust, Go and C project, a sample plugin and 
 
 Shortcuts below are the default preset. Every command is also in Find Action (Ctrl+Shift+A), which shows its shortcut.
 
-On a Mac press **Cmd** where a shortcut says Ctrl (Cmd+C, Cmd+V, Cmd+A, Cmd+S, Cmd+Z ...); Control works too, which matters for the shortcuts macOS keeps for itself, such as Cmd+Q. Option is Alt for shortcuts and otherwise types the third character of a key (`@`, `[`, `{` on many layouts). The shortcuts are shown with `Cmd+` and `Option+` there.
+On a Mac press **Cmd** where a shortcut says Ctrl (Cmd+C, Cmd+V, Cmd+A, Cmd+S, Cmd+Z ...); Control works too, which matters for the shortcuts macOS keeps for itself, such as Cmd+Q. Option is Alt for shortcuts and otherwise types the third character of a key (`@`, `[`, `{` on many layouts). The shortcuts are shown with `Cmd+` and `Option+` there; `keymap.toml` and the tools for agents spell them `ctrl` and `alt` on every system, so a keymap file works everywhere.
 
 | Task | Shortcut |
 |---|---|

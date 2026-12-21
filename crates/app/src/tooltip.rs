@@ -16,7 +16,7 @@ impl Ide {
     fn command_tip(&self, command: &str) -> Option<String> {
         let tool = self.registry.get(command)?;
         let title = tool.title.clone().unwrap_or_else(|| tool.name.clone());
-        let heading = match self.keymap.keys_for(command) {
+        let heading = match self.shown_keys(command) {
             Some(keys) => format!("{title} ({keys})"),
             None => title.clone(),
         };

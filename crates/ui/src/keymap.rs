@@ -212,13 +212,11 @@ fn describe(strokes: &[Stroke]) -> String {
     strokes.iter().map(describe_stroke).collect::<Vec<_>>().join(" ")
 }
 
-/// How the modifiers are called on this system: (Ctrl, Alt). On a Mac
-/// Command stands for the Ctrl of the keymaps, and Alt is Option.
-pub fn modifier_names(mac: bool) -> (&'static str, &'static str) {
-    match mac {
-        true => ("Cmd+", "Option+"),
-        false => ("Ctrl+", "Alt+"),
-    }
+/// A shortcut text as a Mac names its keys: Command stands for the Ctrl
+/// of the keymaps there, and Alt is Option. Keymap files and tools keep
+/// the one spelling with Ctrl and Alt on every system.
+pub fn mac_keys(keys: &str) -> String {
+    keys.replace("Ctrl+", "Cmd+").replace("Alt+", "Option+")
 }
 
 fn describe_stroke(stroke: &Stroke) -> String {
@@ -226,9 +224,8 @@ fn describe_stroke(stroke: &Stroke) -> String {
         return "Shift Shift".to_string();
     };
     let mut text = String::new();
-    let (ctrl, alt) = modifier_names(cfg!(target_os = "macos"));
 
-    for (held, name) in [(modifiers.ctrl, ctrl), (modifiers.alt, alt), (modifiers.shift, "Shift+"), (modifiers.meta, "Meta+")] {
+    for (held, name) in [(modifiers.ctrl, "Ctrl+"), (modifiers.alt, "Alt+"), (modifiers.shift, "Shift+"), (modifiers.meta, "Meta+")] {
         if held {
             text.push_str(name);
         }
@@ -298,5 +295,12 @@ mod tests {
         assert_eq!(keymap.resolve(&[stroke("ctrl+x"), stroke("ctrl+s")], &[]), Resolution::Command("file.save".into()));
         assert_eq!(keymap.resolve(&[stroke("ctrl+y")], &[]), Resolution::Unbound);
         assert_eq!(keymap.keys_for("file.save").unwrap(), "Ctrl+X Ctrl+S");
+    }
+
+    #[test]
+    fn a_mac_names_the_keys_its_own_way() {
+        assert_eq!(mac_keys("Ctrl+Alt+B"), "Cmd+Option+B");
+        assert_eq!(mac_keys("Shift+F10"), "Shift+F10");
+        assert_eq!(mac_keys("Shift Shift"), "Shift Shift");
     }
 }

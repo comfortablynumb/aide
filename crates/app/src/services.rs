@@ -68,6 +68,11 @@ pub trait System: Send + Sync {
     fn pick(&self, what: Pick) -> Result<Option<String>, String>;
     /// An environment variable of the process.
     fn env(&self, name: &str) -> Option<String>;
+    /// Whether shortcuts are pressed with Command, as on a Mac, where
+    /// they are shown as `Cmd+` and `Option+`.
+    fn command_key(&self) -> bool {
+        false
+    }
 }
 
 /// A [`System`] for tests: a settable memory reading, and a record of the
@@ -81,12 +86,19 @@ pub(crate) struct TestSystem {
     pub picked: std::sync::Mutex<Option<Result<Option<String>, String>>>,
     /// Environment variables the tests set.
     pub env: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
+    /// Whether the system is a Mac, where shortcuts use Command.
+    pub command_key: bool,
 }
 
 #[cfg(test)]
 impl TestSystem {
     pub fn with_memory(bytes: u64) -> Self {
         Self { memory: std::sync::Mutex::new(Some(bytes)), ..Default::default() }
+    }
+
+    /// A Mac: shortcuts use Command.
+    pub fn mac() -> Self {
+        Self { command_key: true, ..Default::default() }
     }
 
     pub fn set_memory(&self, bytes: u64) {
@@ -111,6 +123,10 @@ impl System for TestSystem {
 
     fn env(&self, name: &str) -> Option<String> {
         self.env.lock().unwrap().get(name).cloned()
+    }
+
+    fn command_key(&self) -> bool {
+        self.command_key
     }
 }
 
