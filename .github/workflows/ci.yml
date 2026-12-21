@@ -41,3 +41,9 @@ jobs:
         run: cargo build --workspace --all-targets --locked
       - name: Test
         run: cargo test --workspace --locked
+      - name: Build the macOS application bundle
+        if: runner.os == 'macOS'
+        run: |
+          bin/macos-app.sh target/debug/aide v0.0.0 target/bundle
+          codesign --verify --deep target/bundle/AIDE.app
+          target/bundle/AIDE.app/Contents/MacOS/aide --help > /dev/null

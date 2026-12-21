@@ -91,7 +91,7 @@ Windows (PowerShell), into `%LOCALAPPDATA%\Programs\aide`, added to your `PATH`:
 irm https://raw.githubusercontent.com/comfortablynumb/aide/main/install.ps1 | iex
 ```
 
-Linux (x86_64) and macOS (Apple silicon), into `~/.local/bin`:
+Linux (x86_64) and macOS (Apple silicon), into `~/.local/bin`. On macOS the application itself goes to `~/Applications/AIDE.app` and `~/.local/bin/aide` starts it:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/comfortablynumb/aide/main/install.sh | sh
@@ -375,6 +375,7 @@ Every project has its own AIDE window, and every window is its own process:
 - **Open Project...** (Ctrl+Alt+O, or Find Action) shows the operating system's own folder dialog: Explorer's on Windows, Finder's on macOS, and the desktop's on Linux (through `zenity` or `kdialog`; without either, the popup below opens instead).
 - **Open Recent Project...** (Ctrl+Alt+Shift+O) lists recent projects in a popup; type a path to list the folders that match it (`D:/work/a` offers `D:/work/api`, `D:/work/app`). Tab continues inside the selected folder, Enter opens it.
 - A window that has no project yet opens the folder itself; otherwise a new window starts for it. Running `aide <folder>` again does the same from a shell.
+- **Pinning on macOS**: AIDE is installed as an application, `AIDE.app`. Start it from `~/Applications`, Spotlight or with `aide`, then choose **Options › Keep in Dock** on its icon: the icon stays whichever window you close. (A release before 0.4.2 installed a bare program, whose icon left the Dock with its window: run the install command again.) Started from the Dock, AIDE takes the `PATH` your shell sets up, so `cargo`, `go` and the language servers are found. The Dock menu also has **New Window**.
 - **Projects on the taskbar and the Dock**: right-click the AIDE button of the Windows taskbar (also when it is pinned and nothing runs) or the AIDE icon in the macOS Dock. **Open projects** lists the project of every running window; a click brings that window to the front. **Recent projects** lists up to ten others; a click opens one. Each entry shows the folder name and, as a tooltip, its path. Linux desktops have no such list.
 - A project is open in one window only: starting `aide <folder>` for a project that already has a window brings that window to the front instead (`aide D:/work/api` twice gives one window). The running windows are kept in `instances.json` of the user folder; headless instances are not listed and never handed over to.
 - The window title is `<folder> – AIDE`. On Windows all AIDE windows share one taskbar button (one application id), so the taskbar lists every open project to pick from; Linux desktops group them by program. On macOS each window is a separate process and gets its own Dock icon — AIDE does not yet run as one multi-window application there.

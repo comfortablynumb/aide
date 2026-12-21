@@ -5,6 +5,10 @@
 #   AIDE_VERSION=v0.2.0 ./install.sh     that release
 #   AIDE_DIR=/usr/local/bin ./install.sh another folder
 #
+# On macOS the application goes to ~/Applications/AIDE.app (another folder:
+# AIDE_APP_DIR=/Applications) and `aide` in the folder above starts it.
+# Running the script again replaces both with the newer release.
+#
 # Needs curl and tar. The release is fetched with curl; with the GitHub CLI
 # (`gh`) when it is installed and signed in, and with the token in
 # GITHUB_TOKEN if there is one (both only spare GitHub's limit on anonymous
@@ -14,6 +18,7 @@ set -eu
 REPO="comfortablynumb/aide"
 VERSION="${AIDE_VERSION:-latest}"
 DIR="${AIDE_DIR:-$HOME/.local/bin}"
+APP_DIR="${AIDE_APP_DIR:-$HOME/Applications}"
 
 platform() {
     case "$(uname -s)-$(uname -m)" in
@@ -75,18 +80,39 @@ else
     save_with_curl "$TEMP"
 fi
 
+# Puts the application bundle $1 in place of the installed one, and a
+# command that starts it in the folder for commands.
+install_app() {
+    mkdir -p "$APP_DIR" "$DIR"
+    rm -rf "$APP_DIR/AIDE.app"
+    cp -R "$1" "$APP_DIR/AIDE.app"
+    rm -f "$DIR/aide"
+    printf '#!/bin/sh\nexec "%s/AIDE.app/Contents/MacOS/aide" "$@"\n' "$APP_DIR" > "$DIR/aide"
+    chmod +x "$DIR/aide"
+    echo "Installed AIDE to $APP_DIR/AIDE.app (command: $DIR/aide)"
+    echo "Open it from there or with 'aide'; keep its icon in the Dock to pin it."
+}
+
+install_binary() {
+    mkdir -p "$DIR"
+    rm -f "$DIR/aide"
+    cp "$1" "$DIR/aide"
+    chmod +x "$DIR/aide"
+    echo "Installed AIDE to $DIR/aide"
+}
+
 tar -xzf "$TEMP"/aide-*-"$PLATFORM".tar.gz -C "$TEMP"
+APP=$(find "$TEMP" -type d -name AIDE.app | head -n 1)
 BINARY=$(find "$TEMP" -type f -name aide | head -n 1)
 
-if [ -z "$BINARY" ]; then
+if [ -n "$APP" ]; then
+    install_app "$APP"
+elif [ -n "$BINARY" ]; then
+    install_binary "$BINARY"
+else
     echo "the archive holds no aide binary" >&2
     exit 1
 fi
-
-mkdir -p "$DIR"
-cp "$BINARY" "$DIR/aide"
-chmod +x "$DIR/aide"
-echo "Installed AIDE to $DIR/aide"
 
 case ":$PATH:" in
     *":$DIR:"*) ;;

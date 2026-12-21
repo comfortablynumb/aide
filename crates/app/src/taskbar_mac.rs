@@ -52,7 +52,10 @@ unsafe fn add_row(menu: *mut AnyObject, target: *mut AnyObject, (title, folder):
     if let Some(folder) = folder {
         let _: () = msg_send![item, setTarget: target];
         let _: () = msg_send![item, setRepresentedObject: text(folder)];
-        let _: () = msg_send![item, setToolTip: text(folder)];
+
+        if !folder.is_empty() {
+            let _: () = msg_send![item, setToolTip: text(folder)];
+        }
     } else {
         let _: () = msg_send![item, setEnabled: false];
     }
@@ -80,6 +83,9 @@ unsafe fn build_menu(lists: &ProjectLists, target: *mut AnyObject) -> *mut AnyOb
             add_row(menu, target, (aide_workspace::file_name_of(folder), Some(folder)));
         }
     }
+
+    // No folder: a window without a project, to open one from.
+    add_row(menu, target, ("New Window", Some("")));
 
     msg_send![menu, autorelease]
 }
@@ -110,7 +116,13 @@ extern "C" fn open_project(_target: &AnyObject, _selector: Sel, sender: *mut Any
 
     if let Some((folder, program)) = folder.zip(std::env::current_exe().ok()) {
         use std::process::{Command, Stdio};
-        let _ = Command::new(program).arg(folder).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        let mut command = Command::new(program);
+
+        if !folder.is_empty() {
+            command.arg(folder);
+        }
+
+        let _ = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
     }
 }
 

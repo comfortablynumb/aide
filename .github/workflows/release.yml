@@ -33,7 +33,14 @@ jobs:
         run: |
           package="aide-${GITHUB_REF_NAME}-${{ matrix.name }}"
           mkdir "$package"
-          cp "target/release/${{ matrix.binary }}" README.md "$package/"
+          cp README.md "$package/"
+
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            # The application bundle; the binary is inside it.
+            bin/macos-app.sh "target/release/${{ matrix.binary }}" "$GITHUB_REF_NAME" "$package"
+          else
+            cp "target/release/${{ matrix.binary }}" "$package/"
+          fi
 
           if [ "$RUNNER_OS" = "Windows" ]; then
             7z a "$package.zip" "$package"
