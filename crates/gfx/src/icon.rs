@@ -47,6 +47,35 @@ pub(crate) fn in_taskbar(attributes: WindowAttributes, _icon: Option<Icon>) -> W
     attributes
 }
 
+/// Shows `png` as the icon of the application in the Dock and the
+/// application switcher. A program started from a plain file, not from an
+/// application bundle, has no icon there otherwise. Call it on the main
+/// thread once the application has started.
+#[cfg(target_os = "macos")]
+pub(crate) fn show_in_dock(png: &[u8]) {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    // SAFETY: plain messages to AppKit on the main thread. `NSData` copies
+    // the bytes, a picture that cannot be read comes back as nil and is
+    // left alone, and the application keeps the image it is given.
+    unsafe {
+        let data: *mut AnyObject = msg_send![class!(NSData), dataWithBytes: png.as_ptr().cast::<std::ffi::c_void>(), length: png.len()];
+        let image: *mut AnyObject = msg_send![class!(NSImage), alloc];
+        let image: *mut AnyObject = msg_send![image, initWithData: data];
+
+        if image.is_null() {
+            return;
+        }
+
+        let application: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let _: () = msg_send![application, setApplicationIconImage: image];
+    }
+}
+
+/// Elsewhere the icon of the window is the icon of the application.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn show_in_dock(_png: &[u8]) {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

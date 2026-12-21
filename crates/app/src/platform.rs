@@ -78,9 +78,36 @@ fn memory_bytes() -> Option<u64> {
     statm.split_whitespace().nth(1)?.parse::<u64>().ok().map(|pages| pages * PAGE)
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+/// The resident size, from the task information of the process.
+#[cfg(target_os = "macos")]
+fn memory_bytes() -> Option<u64> {
+    extern "C" {
+        fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, buffer: *mut std::ffi::c_void, size: i32) -> i32;
+    }
+    const PROC_PIDTASKINFO: i32 = 4;
+    let mut info = [0u64; TASK_INFO_WORDS];
+    let size = std::mem::size_of_val(&info) as i32;
+    // SAFETY: `info` is `size` bytes of plain numbers, as large as the
+    // `proc_taskinfo` the call fills in for our own process.
+    let written = unsafe { proc_pidinfo(std::process::id() as i32, PROC_PIDTASKINFO, 0, info.as_mut_ptr().cast(), size) };
+    resident_bytes(&info, written)
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn memory_bytes() -> Option<u64> {
     None
+}
+
+/// Size of the macOS `proc_taskinfo` in 8-byte words: six 64-bit numbers
+/// (virtual size, resident size, four times) and twelve 32-bit counters.
+#[cfg(any(target_os = "macos", test))]
+const TASK_INFO_WORDS: usize = 12;
+
+/// The resident size in a `proc_taskinfo`, its second number, when the
+/// system filled all of it in (`written` bytes).
+#[cfg(any(target_os = "macos", test))]
+fn resident_bytes(info: &[u64; TASK_INFO_WORDS], written: i32) -> Option<u64> {
+    (written as usize == std::mem::size_of_val(info)).then_some(info[1]).filter(|bytes| *bytes > 0)
 }
 
 /// Tells Windows that every AIDE window belongs to one application, so
@@ -134,4 +161,20 @@ pub fn random_token() -> Result<String, String> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|error| format!("no secure randomness: {error}"))?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_resident_size_is_read_from_a_complete_answer_only() {
+        let mut info = [0u64; TASK_INFO_WORDS];
+        info[0] = 400 << 20;
+        info[1] = 90 << 20;
+        assert_eq!(resident_bytes(&info, 96), Some(90 << 20));
+        assert_eq!(resident_bytes(&info, 0), None, "the call failed");
+        assert_eq!(resident_bytes(&info, 48), None, "an answer of another shape");
+        assert_eq!(resident_bytes(&[0; TASK_INFO_WORDS], 96), None);
+    }
 }

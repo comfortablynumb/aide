@@ -5,6 +5,7 @@ mod assist;
 mod debug;
 mod editor;
 mod form;
+mod icons;
 mod menu;
 mod painter;
 mod panel;

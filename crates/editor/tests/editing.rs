@@ -204,3 +204,17 @@ fn highlights_survive_edits() {
     assert!(doc.syntax_issues(5).is_empty());
     assert_eq!(doc.take_changes().len(), 1);
 }
+
+#[test]
+fn a_data_file_is_coloured_without_a_grammar() {
+    use aide_editor::display_line;
+    let config = DocumentConfig { path: Some("/w/package.json".into()), ..DocumentConfig::default() };
+    let doc = Document::new("{\n\t\"name\": \"aide\", \"size\": 3\n}\n", config);
+    assert_eq!(doc.language.as_deref(), Some("json"));
+    let runs: Vec<(String, String)> = display_line(&doc, 1).runs.into_iter().map(|run| (run.text, run.scope)).collect();
+    let expected =
+        [("    ", ""), ("\"name\"", "property"), (": ", ""), ("\"aide\"", "string"), (", ", ""), ("\"size\"", "property"), (": ", ""), ("3", "number")];
+    assert_eq!(runs, expected.map(|(text, scope)| (text.to_string(), scope.to_string())));
+    let plain = Document::new("a: 1\n", DocumentConfig { path: Some("/w/notes.txt".into()), ..DocumentConfig::default() });
+    assert_eq!((plain.language.clone(), display_line(&plain, 0).runs.len()), (None, 1));
+}

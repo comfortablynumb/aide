@@ -138,10 +138,21 @@ impl WindowApp for WindowHost {
     }
 }
 
+/// The large picture of the application that macOS shows in the Dock.
+#[cfg(target_os = "macos")]
+fn dock_png() -> Option<&'static [u8]> {
+    Some(include_bytes!("../../../assets/aide.png").as_slice())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn dock_png() -> Option<&'static [u8]> {
+    None
+}
+
 /// Opens the IDE window and blocks until it closes.
 pub fn run_windowed(host: WindowHost, size: Point) -> Result<(), GfxError> {
     let icon_png = Some(include_bytes!("../../../assets/aide-64.png").as_slice());
-    run_window(WindowConfig { title: "AIDE".to_string(), width: f64::from(size.x), height: f64::from(size.y), icon_png }, host)
+    run_window(WindowConfig { title: "AIDE".to_string(), width: f64::from(size.x), height: f64::from(size.y), icon_png, dock_png: dock_png() }, host)
 }
 
 /// Runs the IDE without a window; frames are rendered only for screenshots.

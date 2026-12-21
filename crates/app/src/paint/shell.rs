@@ -1,5 +1,6 @@
 //! Window chrome: toolbar, tool window stripes, splitters and status bar.
 
+use super::icons::Icon;
 use super::painter::Painter;
 use crate::ide::{Focus, Ide};
 use crate::target::Target;
@@ -44,21 +45,21 @@ fn paint_toolbar(ide: &Ide, painter: &mut Painter, toolbar: Rect) {
     painter.scene.node("toolbar", &title, toolbar);
     // Beside the name: open another project, or a file.
     let open = Rect::new(badge.right() + 8.0 + painter.ui_width(&title) + 8.0, toolbar.y + 6.0, 28.0, 28.0);
-    painter.ui_text_centered(open, "\u{1F4C2}", painter.theme.text_dim);
+    painter.icon(open, Icon::OpenFolder, painter.theme.text_dim);
     painter.widget(open, Target::Command("project.open_menu".into()), "button", "Open a project or a file");
     let mut x = toolbar.right() - 16.0;
     let running = ide.run.running.is_some() || ide.debug.is_active();
     let stop_color = if running { painter.theme.error } else { painter.theme.gutter_text };
     let buttons = [
-        ("\u{2699}", "settings.preferences", "Preferences", painter.theme.text_dim),
-        ("\u{1F50D}", "search.everywhere", "Search Everywhere", painter.theme.text_dim),
-        ("\u{25A0}", "run.stop", "Stop", stop_color),
-        ("\u{1F528}", "run.build", "Build Project", painter.theme.warning),
-        ("\u{1F41E}", "debug.start", "Debug", painter.theme.success),
-        ("\u{25B6}", "run.run", "Run", painter.theme.success),
+        (Icon::Settings, "settings.preferences", "Preferences", painter.theme.text_dim),
+        (Icon::Search, "search.everywhere", "Search Everywhere", painter.theme.text_dim),
+        (Icon::Stop, "run.stop", "Stop", stop_color),
+        (Icon::Build, "run.build", "Build Project", painter.theme.warning),
+        (Icon::Debug, "debug.start", "Debug", painter.theme.success),
+        (Icon::Run, "run.run", "Run", painter.theme.success),
     ];
 
-    for (glyph, command, label, color) in buttons {
+    for (icon, command, label, color) in buttons {
         // Preferences, search and the run group each stand apart.
         if matches!(command, "search.everywhere" | "run.stop") {
             x -= 9.0;
@@ -68,7 +69,7 @@ fn paint_toolbar(ide: &Ide, painter: &mut Painter, toolbar: Rect) {
 
         x -= 30.0;
         let button = Rect::new(x, toolbar.y + 6.0, 28.0, 28.0);
-        painter.ui_text_centered(button, glyph, color);
+        painter.icon(button, icon, color);
         painter.widget(button, Target::Command(command.into()), "button", label);
     }
 
@@ -110,7 +111,7 @@ fn paint_bottom_toggle(ide: &Ide, painter: &mut Painter, stripe: Rect) {
     }
 
     let color = if open { aide_ui::Color::rgb(255, 255, 255) } else { painter.theme.text_dim };
-    painter.ui_text_centered(button, "\u{2582}", color);
+    painter.icon(button, Icon::BottomPanel, color);
     painter.widget(button, Target::Command("window.toggle_bottom".into()), "button", "Toggle bottom tool windows");
 }
 
@@ -122,22 +123,28 @@ fn paint_stripe_button(ide: &Ide, painter: &mut Painter, button: Rect, id: &str)
     }
 
     let color = if visible { aide_ui::Color::rgb(255, 255, 255) } else { painter.theme.text_dim };
-    painter.ui_text_centered(button, &stripe_icon(id), color);
+
+    match stripe_icon(id) {
+        Some(icon) => painter.icon(button, icon, color),
+        None => painter.ui_text_centered(button, &id.chars().take(1).flat_map(char::to_uppercase).collect::<String>(), color),
+    }
+
     painter.widget(button, Target::Stripe(id.to_string()), "tool-window-button", id);
 }
 
-/// A symbol for the known tool windows, the initial letter for others.
-fn stripe_icon(id: &str) -> String {
-    match id {
-        "project" => "\u{1F4C1}".to_string(),
-        "run" => "\u{25B6}".to_string(),
-        "problems" => "\u{26A0}".to_string(),
-        "usages" => "\u{1F50E}".to_string(),
-        "debug" => "\u{1F41E}".to_string(),
-        "terminal" => "\u{276F}".to_string(),
-        "git" => "\u{2442}".to_string(),
-        _ => id.chars().take(1).flat_map(char::to_uppercase).collect(),
-    }
+/// The icon of a known tool window; the others show their initial letter.
+fn stripe_icon(id: &str) -> Option<Icon> {
+    let icon = match id {
+        "project" => Icon::Folder,
+        "run" => Icon::Run,
+        "problems" => Icon::Problems,
+        "usages" => Icon::Search,
+        "debug" => Icon::Debug,
+        "terminal" => Icon::Terminal,
+        "git" => Icon::Branch,
+        _ => return None,
+    };
+    Some(icon)
 }
 
 fn paint_splitter(painter: &mut Painter, side: DockSide, panel: Rect) {

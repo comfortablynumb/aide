@@ -14,7 +14,7 @@ aide my-project
 - [Build and run](#build-and-run)
   - [Command line](#command-line)
 - [Using the IDE](#using-the-ide)
-  - [Searching](#searching) · [Project tree](#project-tree) · [Completion](#completion) · [Editor tabs](#editor-tabs) · [Preferences](#preferences)
+  - [Highlighting](#highlighting) · [Searching](#searching) · [Project tree](#project-tree) · [Completion](#completion) · [Editor tabs](#editor-tabs) · [Preferences](#preferences)
   - [Run configurations of your own](#run-configurations-of-your-own) · [Mouse feedback, tooltips and moving dialogs](#mouse-feedback-tooltips-and-moving-dialogs)
   - [Several projects](#several-projects) · [Large projects and large files](#large-projects-and-large-files) · [The Debug tool window](#the-debug-tool-window)
 - [Agents: the MCP server](#agents-the-mcp-server)
@@ -67,7 +67,7 @@ More screens: [the Open dialog](#several-projects), [Preferences](#preferences),
 
 | Area | What you get |
 |---|---|
-| Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line comments, move/duplicate lines, incremental tree-sitter highlighting, split panes |
+| Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line comments, move/duplicate lines, incremental tree-sitter highlighting for Rust, Go and C, built-in highlighting for JSON, TOML and YAML, split panes |
 | Navigation | Search Everywhere (Shift Shift), Go to File, Find Action, Go to Symbol (project-wide, through the language server), File Structure, Go to Line, Find in file / in files (text or regex) |
 | Code insight | Completion, quick documentation, parameter info, inlay hints (parameter names and inferred types), semantic highlighting (parameters, macros, type names, enum members), usage counts after function declarations, quick fixes (Alt+Enter), go to definition, find usages, rename, reformat — through the language server (clangd, rust-analyzer, gopls) |
 | Validation | Three layers in one Problems window: tree-sitter syntax errors as you type, language server diagnostics, compiler output of the last build |
@@ -173,6 +173,8 @@ The `samples/` folder holds a small Rust, Go and C project, a sample plugin and 
 
 Shortcuts below are the default preset. Every command is also in Find Action (Ctrl+Shift+A), which shows its shortcut.
 
+On a Mac press **Cmd** where a shortcut says Ctrl (Cmd+C, Cmd+V, Cmd+A, Cmd+S, Cmd+Z ...); Control works too, which matters for the shortcuts macOS keeps for itself, such as Cmd+Q. Option is Alt for shortcuts and otherwise types the third character of a key (`@`, `[`, `{` on many layouts). The shortcuts are shown with `Cmd+` and `Option+` there.
+
 | Task | Shortcut |
 |---|---|
 | Search Everywhere / Go to File / Find Action | Shift Shift / Ctrl+Shift+N / Ctrl+Shift+A |
@@ -194,6 +196,18 @@ Shortcuts below are the default preset. Every command is also in Find Action (Ct
 | Open Project (system folder dialog) / Open Recent Project / Open File (system file dialog) | Ctrl+Alt+O / Ctrl+Alt+Shift+O / Ctrl+O |
 | Tool windows: Project, Usages, Run, Debug, Problems, Git, Terminal | Alt+1, Alt+3, Alt+4, Alt+5, Alt+6, Alt+0, Alt+F12 |
 | Agent tab | Alt+9 |
+
+### Highlighting
+
+Rust, Go and C are highlighted from a syntax tree (tree-sitter), with or without a language server. JSON (`.json`, `.jsonc`, `.json5`), TOML (`.toml`, `Cargo.lock`) and YAML (`.yaml`, `.yml`) are highlighted line by line with nothing else needed: keys, strings, numbers, `true`/`false`/`null`, TOML tables and comments. Other files show as plain text.
+
+```
+{ "name": "aide", "size": 3, "ok": true }      key  string  number  constant
+[workspace.package]                             table
+version = "0.2.1"   # release                   key  string  comment
+```
+
+The icons of the buttons are drawn by AIDE itself, so they look the same on every system whatever fonts it has.
 
 ### Searching
 
@@ -342,7 +356,7 @@ program = "target/debug/api"        # the executable Debug starts, with the comm
 - A control lightens under the mouse and darkens while the button is held on it.
 - Resting the mouse on a control for half a second shows a tooltip: toolbar buttons show the command's name, shortcut and description (e.g. `Close Tab (Ctrl+F4)` and what it does), tabs and tree rows their full path, tool window buttons, search options (`Match case (Alt+C)`) and Preferences rows what they are for. A click or a key press hides it.
 - The Preferences, Run Configurations and Open dialogs and every popup (Search Everywhere, Find in Files, Go to Line, ...) open in a window of their own with the system's title bar: move it anywhere, also outside the AIDE window or onto another screen. It belongs to the AIDE window (no taskbar button, stays above it), Escape or its close button closes it, and a click in the main window closes it too. Without a window on screen (`--headless`, `--screenshot`) and in `ui.screenshot`, they are drawn inside the IDE window, where the UI tools click and drag them (`ui.drag` on the title row moves them).
-- The right end of the status bar shows the memory AIDE uses right now (e.g. `184 MB`), refreshed every two seconds. It is the working set on Windows and the resident set on Linux; other systems show nothing.
+- The right end of the status bar shows the memory AIDE uses right now (e.g. `184 MB`), refreshed every two seconds. It is the working set on Windows and the resident set on Linux and macOS.
 
 ### Several projects
 

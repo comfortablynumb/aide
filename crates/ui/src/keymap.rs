@@ -212,13 +212,23 @@ fn describe(strokes: &[Stroke]) -> String {
     strokes.iter().map(describe_stroke).collect::<Vec<_>>().join(" ")
 }
 
+/// How the modifiers are called on this system: (Ctrl, Alt). On a Mac
+/// Command stands for the Ctrl of the keymaps, and Alt is Option.
+pub fn modifier_names(mac: bool) -> (&'static str, &'static str) {
+    match mac {
+        true => ("Cmd+", "Option+"),
+        false => ("Ctrl+", "Alt+"),
+    }
+}
+
 fn describe_stroke(stroke: &Stroke) -> String {
     let Stroke::Key { key, modifiers } = stroke else {
         return "Shift Shift".to_string();
     };
     let mut text = String::new();
+    let (ctrl, alt) = modifier_names(cfg!(target_os = "macos"));
 
-    for (held, name) in [(modifiers.ctrl, "Ctrl+"), (modifiers.alt, "Alt+"), (modifiers.shift, "Shift+"), (modifiers.meta, "Meta+")] {
+    for (held, name) in [(modifiers.ctrl, ctrl), (modifiers.alt, alt), (modifiers.shift, "Shift+"), (modifiers.meta, "Meta+")] {
         if held {
             text.push_str(name);
         }

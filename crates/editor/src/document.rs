@@ -1,5 +1,5 @@
 use crate::reparse::Reparse;
-use aide_syntax::{highlight_range, syntax_errors, Grammar, HighlightSpan, SyntaxIssue, Tree};
+use aide_syntax::{highlight_range, syntax_errors, Grammar, HighlightSpan, Lexical, SyntaxIssue, Tree};
 use aide_text::{Buffer, Change, EditSelections, Rope, SelectionSet, TextError, Transaction};
 use aide_workspace::EditorSettings;
 use std::ops::Range;
@@ -28,6 +28,9 @@ pub struct Document {
     pub settings: EditorSettings,
     pub(crate) buffer: Buffer,
     pub(crate) grammar: Option<Arc<Grammar>>,
+    /// The format of a data file coloured line by line, when there is no
+    /// grammar for it.
+    pub(crate) lexical: Option<Lexical>,
     pub(crate) tree: Option<Tree>,
     pub(crate) reparse: Reparse,
     pub(crate) syntax_version: u64,
@@ -38,8 +41,11 @@ impl Document {
     pub fn new(text: &str, config: DocumentConfig) -> Self {
         let buffer = Buffer::from_text(text);
         let grammar = config.grammar.filter(|_| text.len() <= SYNTAX_SIZE_LIMIT);
-        let (path, language, settings) = (config.path, config.language, config.settings);
-        let mut document = Self { path, language, settings, buffer, grammar, tree: None, reparse: Reparse::default(), syntax_version: 0, outbox: Vec::new() };
+        let lexical = config.path.as_deref().filter(|_| grammar.is_none()).and_then(Lexical::for_path);
+        let language = config.language.or(lexical.map(|lexical| lexical.name().to_string()));
+        let (path, settings) = (config.path, config.settings);
+        let mut document =
+            Self { path, language, settings, buffer, grammar, lexical, tree: None, reparse: Reparse::default(), syntax_version: 0, outbox: Vec::new() };
         document.first_parse();
         document
     }
@@ -59,6 +65,10 @@ impl Document {
 
     pub fn grammar(&self) -> Option<&Arc<Grammar>> {
         self.grammar.as_ref()
+    }
+
+    pub fn lexical(&self) -> Option<Lexical> {
+        self.lexical
     }
 
     pub fn tree(&self) -> Option<&Tree> {

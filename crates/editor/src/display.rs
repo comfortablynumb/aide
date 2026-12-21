@@ -55,27 +55,35 @@ pub fn display_line(document: &Document, line: usize) -> DisplayLine {
 pub fn display_line_prefix(document: &Document, line: usize, max_chars: usize) -> DisplayLine {
     let rope = document.rope();
     let text = rope.line_prefix(line, max_chars);
-    let line_byte = rope.line_to_byte(line);
-    let spans = document.highlights(line_byte..line_byte + text.len());
     let tab_width = document.settings.indent_width.max(1);
     let mut builder = RunBuilder { runs: Vec::new(), visual: 0, tab_width };
     let mut cursor = 0;
 
-    for span in spans {
-        let start = span.byte_range.start.saturating_sub(line_byte).min(text.len());
-        let end = span.byte_range.end.saturating_sub(line_byte).min(text.len());
-
-        if start < cursor || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+    for (range, scope) in scoped_parts(document, line, &text) {
+        if range.start < cursor || !text.is_char_boundary(range.start) || !text.is_char_boundary(range.end) {
             continue;
         }
 
-        builder.push(&text[cursor..start], "");
-        builder.push(&text[start..end], document.scope_name(span.scope));
-        cursor = end;
+        builder.push(&text[cursor..range.start], "");
+        builder.push(&text[range.clone()], scope);
+        cursor = range.end;
     }
 
     builder.push(&text[cursor..], "");
     DisplayLine { line, runs: builder.runs }
+}
+
+/// The highlighted parts of `text`, the start of `line`, as byte ranges
+/// in it: from the syntax tree, or for a data file from the line itself.
+fn scoped_parts<'a>(document: &'a Document, line: usize, text: &str) -> Vec<(std::ops::Range<usize>, &'a str)> {
+    if let Some(lexical) = document.lexical() {
+        return aide_syntax::lex_line(lexical, text).into_iter().map(|span| (span.range, span.scope)).collect();
+    }
+
+    let line_byte = document.rope().line_to_byte(line);
+    let within = |byte: usize| byte.saturating_sub(line_byte).min(text.len());
+    let spans = document.highlights(line_byte..line_byte + text.len());
+    spans.into_iter().map(|span| (within(span.byte_range.start)..within(span.byte_range.end), document.scope_name(span.scope))).collect()
 }
 
 struct RunBuilder {

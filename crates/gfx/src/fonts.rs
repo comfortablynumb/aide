@@ -12,7 +12,8 @@ const MONO_FILES: &[&str] = &[
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
 ];
 const UI_FILES: &[&str] = &["C:/Windows/Fonts/segoeui.ttf", "/System/Library/Fonts/Helvetica.ttc", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"];
-const FALLBACK_FILES: &[&str] = &["C:/Windows/Fonts/seguisym.ttf", "C:/Windows/Fonts/consolab.ttf"];
+/// Fonts asked for the symbols the others lack.
+const FALLBACK_FILES: &[&str] = &["C:/Windows/Fonts/seguisym.ttf", "C:/Windows/Fonts/consolab.ttf", "/System/Library/Fonts/Apple Symbols.ttf"];
 const MAX_WIDTH_ENTRIES: usize = 4096;
 
 /// Font database and shaping state. Only a handful of font files are loaded

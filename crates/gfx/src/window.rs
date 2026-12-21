@@ -30,6 +30,9 @@ pub struct WindowConfig {
     /// The window's icon as a PNG file, shown in the title bar and the
     /// taskbar where the system has them.
     pub icon_png: Option<&'static [u8]>,
+    /// A large picture of the application as a PNG file, for the Dock of
+    /// macOS; the other systems use `icon_png`.
+    pub dock_png: Option<&'static [u8]>,
 }
 
 /// The display list of one frame.
@@ -154,6 +157,11 @@ impl WindowState {
         let attributes = Window::default_attributes().with_inner_size(LogicalSize::new(config.width, config.height)).with_title(&config.title);
         let attributes = crate::icon::in_taskbar(attributes.with_window_icon(icon.clone()), icon);
         let window = Arc::new(event_loop.create_window(attributes).map_err(|error| GfxError::Window(error.to_string()))?);
+
+        if let Some(png) = config.dock_png {
+            crate::icon::show_in_dock(png);
+        }
+
         let (gpu, surface) = crate::gpu::open_first(|backends| {
             let mut descriptor = wgpu::InstanceDescriptor::new_with_display_handle(Box::new(event_loop.owned_display_handle()));
             descriptor.backends = backends;

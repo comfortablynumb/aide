@@ -1,15 +1,41 @@
 use aide_ui::{Key, KeyPress, Modifiers};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+
+/// Whether shortcuts are pressed with Command, as on a Mac.
+const MAC: bool = cfg!(target_os = "macos");
 
 pub(crate) fn modifiers(state: ModifiersState) -> Modifiers {
-    Modifiers { ctrl: state.control_key(), shift: state.shift_key(), alt: state.alt_key(), meta: state.super_key() }
+    neutral(Modifiers { ctrl: state.control_key(), shift: state.shift_key(), alt: state.alt_key(), meta: state.super_key() }, MAC)
+}
+
+/// The modifiers as the keymaps name them. They are written with Ctrl;
+/// on a Mac Command stands for it (Cmd+C copies), and Control still does.
+fn neutral(held: Modifiers, mac: bool) -> Modifiers {
+    match mac {
+        true => Modifiers { ctrl: held.ctrl || held.meta, meta: false, ..held },
+        false => held,
+    }
+}
+
+/// Whether a key pressed with `modifiers` types its text instead of
+/// being a shortcut only. Ctrl+Alt together is AltGr on Windows layouts,
+/// and on a Mac Option types the third character of a key (`@`, `[`, `{`
+/// on many layouts).
+fn types_text(modifiers: Modifiers, mac: bool) -> bool {
+    let altgr = modifiers.ctrl && modifiers.alt && !mac;
+    let option = mac && modifiers.alt && !modifiers.ctrl;
+    altgr || option || !(modifiers.ctrl || modifiers.alt || modifiers.meta)
 }
 
 /// Translates a winit key-down into the platform-neutral form.
 pub(crate) fn key_press(event: &KeyEvent, state: ModifiersState) -> Option<KeyPress> {
     let modifiers = modifiers(state);
-    let key = match &event.logical_key {
+    // On a Mac Option changes the character of a key; a shortcut written
+    // as Alt+J is looked up by the key itself.
+    let pressed = if MAC && modifiers.alt { event.key_without_modifiers() } else { event.logical_key.clone() };
+    let key = match &pressed {
         WinitKey::Named(named) => named_key(*named)?,
         WinitKey::Character(text) => Key::Char(text.chars().next()?.to_lowercase().next()?),
         _ => return None,
@@ -18,12 +44,9 @@ pub(crate) fn key_press(event: &KeyEvent, state: ModifiersState) -> Option<KeyPr
     Some(KeyPress { key, modifiers, text })
 }
 
-/// Text the key types. Ctrl+Alt together is AltGr on Windows layouts, so it
-/// still types; Ctrl or Alt alone is a shortcut.
+/// Text the key types, when [`types_text`] says it does.
 fn typed_text(event: &KeyEvent, modifiers: Modifiers) -> Option<String> {
-    let altgr = modifiers.ctrl && modifiers.alt;
-
-    if (modifiers.ctrl || modifiers.alt || modifiers.meta) && !altgr {
+    if !types_text(modifiers, MAC) {
         return None;
     }
 
@@ -68,4 +91,30 @@ fn named_key(named: NamedKey) -> Option<Key> {
         _ => return None,
     };
     Some(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COMMAND: Modifiers = Modifiers { ctrl: false, shift: false, alt: false, meta: true };
+
+    #[test]
+    fn command_is_the_shortcut_key_on_a_mac_only() {
+        assert_eq!(neutral(COMMAND, true), Modifiers::CTRL, "Cmd+C is the Ctrl+C of the keymaps");
+        assert_eq!(neutral(Modifiers::CTRL, true), Modifiers::CTRL, "Control keeps working");
+        assert_eq!(neutral(Modifiers { shift: true, ..COMMAND }, true), Modifiers { shift: true, ..Modifiers::CTRL });
+        assert_eq!(neutral(COMMAND, false), COMMAND, "elsewhere that key is its own modifier");
+    }
+
+    #[test]
+    fn a_key_types_unless_it_is_pressed_as_a_shortcut() {
+        let altgr = Modifiers { alt: true, ..Modifiers::CTRL };
+        assert!(types_text(Modifiers::NONE, false) && types_text(Modifiers::SHIFT, true));
+        assert!(!types_text(Modifiers::CTRL, false) && !types_text(Modifiers::CTRL, true));
+        assert!(!types_text(Modifiers::ALT, false), "Alt is for shortcuts on Windows and Linux");
+        assert!(types_text(Modifiers::ALT, true), "Option types the third character of a key on a Mac");
+        assert!(types_text(altgr, false), "AltGr");
+        assert!(!types_text(altgr, true) && !types_text(COMMAND, false));
+    }
 }
