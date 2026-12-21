@@ -489,6 +489,7 @@ impl Ide {
         laps.lap("tick.lsp_events");
         self.drain_debug_events();
         self.drain_agent_events();
+        self.drain_agent_terminal();
         self.drain_find_results();
         laps.lap("tick.debug_agent_find");
         self.drain_vcs();

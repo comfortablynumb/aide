@@ -1,3 +1,4 @@
+use crate::pty::{PtySize, SharedPty};
 use serde::Serialize;
 use std::io::{Read, Write};
 use std::sync::Arc;
@@ -90,6 +91,9 @@ pub trait ProcessHost: Send + Sync {
     fn spawn_serving(&self, spec: &CommandSpec) -> Result<SharedChild, ProcessError>;
     /// Runs a program to completion and collects its output.
     fn capture(&self, spec: &CommandSpec) -> Result<Captured, ProcessError>;
+    /// Starts a program in a pseudo-terminal of the given size, as a
+    /// terminal window would.
+    fn spawn_pty(&self, spec: &CommandSpec, size: PtySize) -> Result<SharedPty, ProcessError>;
     /// Full path of a program on the search path, if it is installed.
     fn find_program(&self, name: &str) -> Option<String>;
 }

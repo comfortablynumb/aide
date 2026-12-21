@@ -28,9 +28,10 @@ fn status(ide: &Ide, first: usize) -> Value {
     let permission = agent.permission.as_ref().map(|permission| json!({ "title": permission.title, "options": permission.options }));
     let diff = |review: &crate::agent_review::PendingWrite| review.diff.iter().map(|line| format!("{:?} {}", line.kind, line.text)).collect::<Vec<_>>();
     let review = agent.reviews.front().map(|review| json!({ "path": review.path, "added": review.added, "removed": review.removed, "diff": diff(review) }));
-    let command = ide.agent_command();
-    let name = command.as_ref().map(|command| crate::agents::name_of(command));
-    json!({ "agent": name, "command": command, "running": agent.is_running(), "ready": agent.is_ready(), "busy": agent.is_busy(), "permission": permission, "review": review, "transcript": entries })
+    let run = ide.agent_run();
+    let name = run.as_ref().map(|run| crate::agents::name_of(&run.command));
+    let (command, terminal) = (run.as_ref().map(|run| &run.command), run.as_ref().is_some_and(|run| run.terminal));
+    json!({ "agent": name, "command": command, "terminal": terminal, "running": agent.is_running(), "ready": agent.is_ready(), "busy": agent.is_busy(), "permission": permission, "review": review, "transcript": entries })
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -55,15 +56,17 @@ fn register_window_tools(registry: &mut Registry<Ide>) {
 
 #[derive(Deserialize, JsonSchema)]
 struct SelectArgs {
-    /// Id from `agent.available`, e.g. `claude`, `codex`, `opencode`.
+    /// Id from `agent.available`, e.g. `claude`, `codex`, `opencode`; with
+    /// `-terminal` at its end (`claude-terminal`) the agent's own program
+    /// runs in a terminal.
     id: String,
 }
 
 /// The agents that can be started here, the known ones that are not
 /// installed, and the one in use.
 fn available(ide: &Ide) -> Value {
-    let current = ide.agent_command();
-    let choice = |choice: crate::agents::AgentChoice| json!({ "id": choice.id, "name": choice.name, "command": choice.command, "note": choice.note, "in_use": current.as_ref() == Some(&choice.command) });
+    let current = ide.agent_run();
+    let choice = |choice: crate::agents::AgentChoice| json!({ "id": choice.id, "name": choice.name, "terminal": choice.terminal, "command": choice.command, "note": choice.note, "in_use": current == Some(choice.run()) });
     let found: Vec<Value> = ide.agent_choices().into_iter().map(choice).collect();
     json!({ "found": found, "not_found": ide.agents_not_found() })
 }
@@ -86,10 +89,43 @@ fn register_choice_tools(registry: &mut Registry<Ide>) {
     registry.add(restart, |ide: &mut Ide, _: NoArgs| ide.restart_agent().map_err(ToolError::failed));
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct SendArgs {
+    /// What to type. With `raw`, control characters and escape sequences
+    /// are sent as they are (`\r` is the Enter key, `\u001b` Escape).
+    text: String,
+    /// Send the text byte for byte instead of as a paste (default false).
+    #[serde(default)]
+    raw: bool,
+}
+
+/// What the terminal of the Agent tab shows.
+fn terminal_screen(ide: &Ide) -> Result<Value, ToolError> {
+    let session = ide.agent.term.session.as_ref().ok_or_else(|| ToolError::failed("no agent runs in a terminal"))?;
+    let screen = &session.screen;
+    let (rows, columns) = screen.size();
+    let cursor = screen.cursor().map(|(row, column)| json!({ "line": row + 1, "column": column + 1 }));
+    let exit = session.exited.map(|code| json!({ "code": code }));
+    Ok(
+        json!({ "agent": session.name, "title": screen.title(), "rows": rows, "columns": columns, "cursor": cursor, "history": screen.history_len(), "ended": exit, "lines": screen.text() }),
+    )
+}
+
+fn register_terminal_tools(registry: &mut Registry<Ide>) {
+    let send = "Types into the terminal of the Agent tab, where the agent's own program runs: as a paste, or with `raw` byte for byte (keys such as Enter).";
+    registry.add(ToolSpec::new("agent.terminal_send", Level::Execute, send), |ide: &mut Ide, args: SendArgs| {
+        let sent = if args.raw { ide.agent_terminal_send(&args.text) } else { ide.agent_terminal_paste(&args.text) };
+        sent.map_err(ToolError::failed)
+    });
+    let screen = "The text on the terminal of the Agent tab, its size, cursor and title, and whether the program has ended.";
+    registry.add(ToolSpec::new("agent.terminal_screen", Level::Read, screen), |ide: &mut Ide, _: NoArgs| terminal_screen(ide));
+}
+
 pub fn register(registry: &mut Registry<Ide>) {
-    registry.toolset("agent", "The Agent tab: choose a coding agent found on this computer and talk to it.");
+    registry.toolset("agent", "The Agent tab: choose a coding agent found on this computer and talk to it, or run its own program in a terminal.");
     register_window_tools(registry);
     register_choice_tools(registry);
+    register_terminal_tools(registry);
     let prompt = ToolSpec::new(
         "agent.prompt",
         Level::Execute,

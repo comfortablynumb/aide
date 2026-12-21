@@ -22,4 +22,4 @@ pub use gpu::Gpu;
 pub use offscreen::Offscreen;
 pub use readback::encode_png;
 pub use renderer::{FrameContent, FrameInfo, RenderStages, SceneRenderer, TARGET_FORMAT};
-pub use window::{run_window, Frame, FrameTimes, Waker, WindowApp, WindowConfig};
+pub use window::{run_window, Frame, FrameTimes, Pointer, Waker, WindowApp, WindowConfig};

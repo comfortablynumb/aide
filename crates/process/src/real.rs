@@ -1,3 +1,4 @@
+use crate::pty::{PtySize, SharedPty};
 use crate::socket::SocketChild;
 use crate::spec::{Captured, Child, CommandSpec, ProcessError, ProcessHost, SharedChild};
 use std::io::{Read, Write};
@@ -100,6 +101,21 @@ impl ProcessHost for RealProcessHost {
         })
     }
 
+    #[cfg(windows)]
+    fn spawn_pty(&self, spec: &CommandSpec, size: PtySize) -> Result<SharedPty, ProcessError> {
+        // In the system's own spelling: the command line is read by the
+        // program itself, and `cmd.exe` takes a `/` for an option.
+        let program = resolve(&in_folder(&spec.program, spec.cwd.as_deref(), true)).replace('/', "\\");
+        let pty = crate::pty_win::spawn(spec, &program, size).map_err(|error| spawn_error(spec, error))?;
+        Ok(Arc::new(pty))
+    }
+
+    #[cfg(unix)]
+    fn spawn_pty(&self, spec: &CommandSpec, size: PtySize) -> Result<SharedPty, ProcessError> {
+        let pty = crate::pty_unix::spawn(command(spec), size).map_err(|error| spawn_error(spec, error))?;
+        Ok(Arc::new(pty))
+    }
+
     fn find_program(&self, name: &str) -> Option<String> {
         let path = std::env::var_os("PATH")?;
         let names = file_names(name, cfg!(windows));
@@ -158,7 +174,7 @@ impl Child for RealChild {
 
 /// Build tools start the real program as a grandchild; take the tree down.
 #[cfg(windows)]
-fn kill_tree(id: u32) {
+pub(crate) fn kill_tree(id: u32) {
     let mut command = Command::new("taskkill");
     command.args(["/PID", &id.to_string(), "/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null());
     hide_console(&mut command);

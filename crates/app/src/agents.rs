@@ -1,5 +1,6 @@
-//! The coding agents AIDE knows how to start in Agent Client Protocol
-//! mode, and which of them are installed on this computer.
+//! The coding agents AIDE knows how to start, in Agent Client Protocol
+//! mode or as their own program in a terminal, and which of them are
+//! installed on this computer.
 
 /// How an agent is started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,33 +19,53 @@ pub struct KnownAgent {
     pub id: &'static str,
     pub name: &'static str,
     launch: Launch,
+    /// The program whose own interface runs in a terminal, if it has one.
+    cli: Option<&'static str>,
 }
 
 const fn native(id: &'static str, name: &'static str, program: &'static str, args: &'static [&'static str]) -> KnownAgent {
-    KnownAgent { id, name, launch: Launch::Native { program, args } }
+    KnownAgent { id, name, launch: Launch::Native { program, args }, cli: None }
+}
+
+const fn adapted(id: &'static str, name: &'static str, needs: &'static str, adapter: (&'static str, &'static str)) -> KnownAgent {
+    KnownAgent { id, name, launch: Launch::Adapter { needs, adapter: adapter.0, package: adapter.1 }, cli: Some(needs) }
+}
+
+impl KnownAgent {
+    /// The agent's own interface is started with `program`.
+    const fn cli(mut self, program: &'static str) -> Self {
+        self.cli = Some(program);
+        self
+    }
 }
 
 /// Every agent AIDE looks for, in the order they are offered.
 pub const KNOWN: [KnownAgent; 14] = [
-    KnownAgent {
-        id: "claude",
-        name: "Claude",
-        launch: Launch::Adapter { needs: "claude", adapter: "claude-agent-acp", package: "@agentclientprotocol/claude-agent-acp" },
-    },
-    KnownAgent { id: "codex", name: "Codex", launch: Launch::Adapter { needs: "codex", adapter: "codex-acp", package: "@agentclientprotocol/codex-acp" } },
-    native("gemini", "Gemini CLI", "gemini", &["--acp"]),
-    native("opencode", "OpenCode", "opencode", &["acp"]),
-    native("copilot", "GitHub Copilot", "copilot", &["--acp"]),
-    native("cursor", "Cursor", "cursor-agent", &["acp"]),
+    adapted("claude", "Claude", "claude", ("claude-agent-acp", "@agentclientprotocol/claude-agent-acp")),
+    adapted("codex", "Codex", "codex", ("codex-acp", "@agentclientprotocol/codex-acp")),
+    native("gemini", "Gemini CLI", "gemini", &["--acp"]).cli("gemini"),
+    native("opencode", "OpenCode", "opencode", &["acp"]).cli("opencode"),
+    native("copilot", "GitHub Copilot", "copilot", &["--acp"]).cli("copilot"),
+    native("cursor", "Cursor", "cursor-agent", &["acp"]).cli("cursor-agent"),
     native("goose", "Goose", "goose", &["acp"]),
-    native("qwen", "Qwen Code", "qwen", &["--acp"]),
+    native("qwen", "Qwen Code", "qwen", &["--acp"]).cli("qwen"),
     native("kiro", "Kiro", "kiro-cli", &["acp"]),
-    native("auggie", "Auggie", "auggie", &["--acp"]),
+    native("auggie", "Auggie", "auggie", &["--acp"]).cli("auggie"),
     native("cline", "Cline", "cline", &["--acp"]),
     native("kimi", "Kimi", "kimi", &["acp"]),
-    native("vibe", "Mistral Vibe", "vibe-acp", &[]),
-    native("amp", "Amp", "amp-acp", &[]),
+    native("vibe", "Mistral Vibe", "vibe-acp", &[]).cli("vibe"),
+    native("amp", "Amp", "amp-acp", &[]).cli("amp"),
 ];
+
+/// A command that starts an agent, and how it is talked to.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AgentRun {
+    /// Program and arguments.
+    pub command: Vec<String>,
+    /// The program's own interface runs in a terminal in the Agent tab;
+    /// false when it speaks the Agent Client Protocol.
+    pub terminal: bool,
+}
 
 /// An agent found on this computer and the command that starts it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +76,19 @@ pub struct AgentChoice {
     pub command: Vec<String>,
     /// How it runs, for the person choosing.
     pub note: String,
+    /// Its own interface runs in a terminal.
+    pub terminal: bool,
+}
+
+impl AgentChoice {
+    pub fn run(&self) -> AgentRun {
+        AgentRun { command: self.command.clone(), terminal: self.terminal }
+    }
+
+    /// The name with the way it runs, as lists show it.
+    pub fn title(&self) -> String {
+        format!("{} \u{2014} {}", self.name, if self.terminal { "terminal" } else { "ACP" })
+    }
 }
 
 impl KnownAgent {
@@ -79,10 +113,26 @@ impl KnownAgent {
     }
 }
 
-/// The known agents that can be started here.
+/// The known agents that can be started here in protocol mode.
 pub fn detect(installed: &dyn Fn(&str) -> bool) -> Vec<AgentChoice> {
-    let choice =
-        |agent: &KnownAgent| agent.command(installed).map(|(command, note)| AgentChoice { id: agent.id.into(), name: agent.name.into(), command, note });
+    let choice = |agent: &KnownAgent| {
+        agent.command(installed).map(|(command, note)| AgentChoice { id: agent.id.into(), name: agent.name.into(), command, note, terminal: false })
+    };
+    KNOWN.iter().filter_map(choice).collect()
+}
+
+/// The known agents whose own program is installed and can run in a
+/// terminal. Their ids end in `-terminal`.
+pub fn detect_terminal(installed: &dyn Fn(&str) -> bool) -> Vec<AgentChoice> {
+    let choice = |agent: &KnownAgent| {
+        agent.cli.filter(|cli| installed(cli)).map(|cli| AgentChoice {
+            id: format!("{}-terminal", agent.id),
+            name: agent.name.into(),
+            command: vec![cli.to_string()],
+            note: format!("runs {cli} itself, with all its commands and options"),
+            terminal: true,
+        })
+    };
     KNOWN.iter().filter_map(choice).collect()
 }
 
@@ -95,10 +145,11 @@ pub fn missing(installed: &dyn Fn(&str) -> bool) -> Vec<&'static str> {
 /// starts, or its program.
 pub fn name_of(command: &[String]) -> String {
     let program = command.first().map(|program| crate::util::program_name(program)).unwrap_or_default();
-    let starts = |agent: &&KnownAgent| match agent.launch {
+    let speaks = |agent: &KnownAgent| match agent.launch {
         Launch::Native { program: own, .. } => own == program,
         Launch::Adapter { adapter, package, .. } => adapter == program || command.iter().any(|word| word.starts_with(package)),
     };
+    let starts = |agent: &&KnownAgent| speaks(agent) || agent.cli == Some(program.as_str());
     KNOWN.iter().find(starts).map_or(program, |agent| agent.name.to_string())
 }
 
@@ -127,6 +178,16 @@ mod tests {
         assert_eq!(detect(&found(&["claude", "claude-agent-acp", "npx"]))[0].command, ["claude-agent-acp"], "an installed adapter is preferred");
         assert!(detect(&found(&["claude"])).is_empty(), "without npx or the adapter Claude cannot be started");
         assert!(missing(&found(&["claude"])).contains(&"Claude"));
+    }
+
+    #[test]
+    fn agents_with_an_interface_of_their_own_are_offered_in_a_terminal() {
+        let choices = detect_terminal(&found(&["claude", "codex", "goose", "vibe-acp"]));
+        let ids: Vec<&str> = choices.iter().map(|choice| choice.id.as_str()).collect();
+        assert_eq!(ids, ["claude-terminal", "codex-terminal"], "no adapter is needed, and Goose is only known in protocol mode");
+        assert_eq!((choices[0].command.join(" ").as_str(), choices[0].terminal, choices[0].title().as_str()), ("claude", true, "Claude \u{2014} terminal"));
+        let command = |words: &[&str]| words.iter().map(|word| word.to_string()).collect::<Vec<_>>();
+        assert_eq!((name_of(&command(&["claude", "--model", "x"])), name_of(&command(&["C:/bin/codex.exe"]))), ("Claude".to_string(), "Codex".to_string()));
     }
 
     #[test]

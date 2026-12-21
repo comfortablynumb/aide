@@ -15,6 +15,7 @@ pub fn register(registry: &mut Registry<Ide>) {
     add(registry, "window.toggle_undocked", "Tool Window: Toggle Undocked Mode", |ide| toggle_side_mode(ide, |area| &mut area.overlay));
     add(registry, "window.toggle_auto_hide", "Tool Window: Toggle Auto-Hide", |ide| toggle_side_mode(ide, |area| &mut area.auto_hide));
     add(registry, "window.toggle_bottom", "Toggle Bottom Tool Windows", toggle_bottom);
+    add(registry, "window.maximize_bottom", "Tool Window: Maximize or Restore the Bottom Tool Window", maximize_bottom);
     add(registry, "window.toggle_project", "Toggle Project Tool Window", |ide| toggle_tool_window(ide, "project"));
     add(registry, "window.show_project", "Select in Project Tree", show_project);
     add(registry, "settings.preferences", "Preferences...", Ide::open_preferences);
@@ -81,6 +82,17 @@ fn toggle_bottom(ide: &mut Ide) {
     }
 }
 
+/// Makes the bottom tool window as tall as the window allows, or
+/// gives it back the height it had; one that is hidden is shown.
+fn maximize_bottom(ide: &mut Ide) {
+    if ide.dock.area(aide_ui::DockSide::Bottom).visible().is_none() {
+        toggle_bottom(ide);
+    }
+
+    let maximized = ide.dock.toggle_maximized();
+    ide.set_status(if maximized { "Bottom tool window maximized" } else { "Bottom tool window restored" });
+}
+
 pub(crate) fn toggle_tool_window(ide: &mut Ide, id: &str) {
     ide.dock.toggle(id);
     ide.focus = match (ide.dock.is_visible(id), id) {
@@ -109,4 +121,48 @@ pub(crate) fn activate_tree_path(ide: &mut Ide, path: &str) -> Result<(), ToolEr
     }
 
     ide.open_file(path).map(|_| ()).map_err(super::fail)
+}
+
+#[cfg(test)]
+mod resize_tests {
+    use crate::ide::Ide;
+    use crate::services::test_services;
+    use crate::target::Target;
+    use aide_ui::{DockSide, InputEvent, Modifiers, MouseButton, Point};
+    use aide_workspace::MemoryFs;
+
+    fn down(position: Point, clicks: u8) -> InputEvent {
+        InputEvent::MouseDown { position, button: MouseButton::Left, clicks, modifiers: Modifiers::NONE }
+    }
+
+    #[test]
+    fn the_bottom_tool_window_is_dragged_taller_and_maximized() {
+        let mut ide = Ide::new(test_services(MemoryFs::new().with_file("/w/a.rs", "fn a() {}\n")));
+        ide.open_folder("/w").unwrap();
+        ide.run_command("window.toggle_bottom", serde_json::Value::Null).unwrap();
+        ide.paint();
+        let panel = ide.geometry.dock.bottom.unwrap();
+        let edge = Point::new(panel.x + 200.0, panel.y + 1.0);
+        assert_eq!(ide.scene.hit_test(edge).map(|hit| hit.target.clone()), Some(Target::Splitter(DockSide::Bottom)), "the edge is above the header");
+        ide.handle_input(InputEvent::MouseMove { position: edge });
+        assert_eq!(ide.pointer_shape(), aide_gfx::Pointer::ResizeRows);
+        ide.handle_input(down(edge, 1));
+        ide.handle_input(InputEvent::MouseMove { position: Point::new(edge.x, panel.y - 120.0) });
+        ide.handle_input(InputEvent::MouseUp { position: Point::new(edge.x, panel.y - 120.0), button: MouseButton::Left });
+        ide.paint();
+        let taller = ide.geometry.dock.bottom.unwrap();
+        assert_eq!((taller.h - panel.h).round(), 120.0, "the edge follows the mouse");
+        assert_eq!(ide.pointer_shape(), aide_gfx::Pointer::ResizeRows, "the edge is where the mouse let go of it");
+        ide.handle_input(InputEvent::MouseMove { position: Point::new(edge.x, taller.y + 60.0) });
+        assert_eq!(ide.pointer_shape(), aide_gfx::Pointer::Arrow);
+
+        ide.handle_input(down(Point::new(edge.x, taller.y + 1.0), 2));
+        ide.paint();
+        let whole = ide.geometry.dock.bottom.unwrap();
+        assert!(ide.dock.area(DockSide::Bottom).maximized && whole.h > taller.h && ide.geometry.dock.center.h < 40.0);
+        assert!(ide.scene.nodes.iter().any(|node| node.label == "Restore the height of the tool window"));
+        ide.run_command("window.maximize_bottom", serde_json::Value::Null).unwrap();
+        ide.paint();
+        assert_eq!(ide.geometry.dock.bottom.unwrap().h, taller.h, "its own height is back");
+    }
 }

@@ -1,3 +1,4 @@
+use crate::pty::{Pty, PtySize, SharedPty};
 use crate::spec::{Captured, Child, CommandSpec, ProcessError, ProcessHost, SharedChild};
 use std::io::{Cursor, Read, Write};
 use std::sync::{Arc, Mutex};
@@ -28,6 +29,8 @@ pub struct MockProcessHost {
     rules: Mutex<Vec<Rule>>,
     programs: Mutex<Vec<String>>,
     pub runs: Mutex<Vec<CommandSpec>>,
+    /// The pseudo-terminals started, oldest first.
+    pub ptys: Arc<Mutex<Vec<Arc<MockPty>>>>,
 }
 
 impl MockProcessHost {
@@ -75,6 +78,12 @@ impl ProcessHost for MockProcessHost {
         Ok(Captured { status: Some(run.status), stdout: run.stdout, stderr: run.stderr })
     }
 
+    fn spawn_pty(&self, spec: &CommandSpec, size: PtySize) -> Result<SharedPty, ProcessError> {
+        let pty = Arc::new(MockPty { child: MockChild::new(self.lookup(spec)?), sizes: Mutex::new(vec![size]) });
+        self.ptys.lock().unwrap().push(pty.clone());
+        Ok(pty)
+    }
+
     fn find_program(&self, name: &str) -> Option<String> {
         self.programs.lock().unwrap().iter().find(|program| *program == name).map(|program| format!("/usr/bin/{program}"))
     }
@@ -96,6 +105,47 @@ impl MockChild {
 
     pub fn was_killed(&self) -> bool {
         *self.killed.lock().unwrap()
+    }
+}
+
+/// A finished program in a pseudo-terminal: replays the scripted
+/// standard output as what it drew, records what was typed and the
+/// sizes it was given.
+pub struct MockPty {
+    child: MockChild,
+    pub sizes: Mutex<Vec<PtySize>>,
+}
+
+impl MockPty {
+    /// What was typed into the terminal.
+    pub fn typed(&self) -> String {
+        String::from_utf8_lossy(&self.child.stdin.lock().unwrap()).into_owned()
+    }
+
+    pub fn was_killed(&self) -> bool {
+        self.child.was_killed()
+    }
+}
+
+impl Pty for MockPty {
+    fn take_output(&self) -> Option<Box<dyn Read + Send>> {
+        self.child.take_stdout()
+    }
+
+    fn take_input(&self) -> Option<Box<dyn Write + Send>> {
+        self.child.take_stdin()
+    }
+
+    fn resize(&self, size: PtySize) {
+        self.sizes.lock().unwrap().push(size);
+    }
+
+    fn kill(&self) {
+        self.child.kill();
+    }
+
+    fn wait(&self) -> Option<i32> {
+        self.child.wait()
     }
 }
 

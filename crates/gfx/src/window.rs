@@ -42,6 +42,17 @@ pub struct Frame<'a> {
     pub clear: Color,
 }
 
+/// The shape of the mouse pointer over the window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Pointer {
+    #[default]
+    Arrow,
+    /// Over an edge that is dragged up and down.
+    ResizeRows,
+    /// Over an edge that is dragged left and right.
+    ResizeColumns,
+}
+
 /// What the window loop needs from the application.
 /// How long a frame took, in microseconds: building its content in the
 /// app, then drawing and presenting it.
@@ -57,6 +68,11 @@ pub struct FrameTimes {
 }
 
 pub trait WindowApp {
+    /// The shape the mouse pointer has over what was painted last.
+    fn pointer(&self) -> Pointer {
+        Pointer::Arrow
+    }
+
     /// Called once, when the window exists and background work may start.
     /// The measurer shares the renderer's fonts and stays valid for the run.
     fn start(&mut self, waker: Waker, measurer: Rc<dyn TextMeasurer>);
@@ -106,6 +122,22 @@ pub fn run_window<A: WindowApp>(config: WindowConfig, app: A) -> Result<(), GfxE
     }
 }
 
+impl WindowState {
+    /// Gives the mouse pointer the shape the app asks for.
+    fn show_pointer(&mut self, pointer: Pointer) {
+        use winit::window::CursorIcon;
+
+        if pointer != self.pointer {
+            self.pointer = pointer;
+            self.window.set_cursor(match pointer {
+                Pointer::Arrow => CursorIcon::Default,
+                Pointer::ResizeRows => CursorIcon::NsResize,
+                Pointer::ResizeColumns => CursorIcon::EwResize,
+            });
+        }
+    }
+}
+
 pub(crate) struct Runner<A: WindowApp> {
     config: WindowConfig,
     pub(crate) app: A,
@@ -126,6 +158,8 @@ pub(crate) struct WindowState {
     fonts: SharedFonts,
     pub(crate) modifiers: ModifiersState,
     cursor: Point,
+    /// The shape the mouse pointer was given last.
+    pointer: Pointer,
     clicks: ClickTracker,
     shift_alone: bool,
     title: String,
@@ -184,6 +218,7 @@ impl WindowState {
             fonts,
             modifiers: ModifiersState::empty(),
             cursor: Point::default(),
+            pointer: Pointer::Arrow,
             clicks: ClickTracker::default(),
             shift_alone: false,
             title: config.title.clone(),
@@ -302,6 +337,7 @@ impl<A: WindowApp> Runner<A> {
             present_us: micros(drawn, shown),
         };
         let png = wants_capture.then(|| capture(state, &content, info));
+        state.show_pointer(self.app.pointer());
         self.app.frame_presented(times);
 
         if let Some(png) = png {

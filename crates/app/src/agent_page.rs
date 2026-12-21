@@ -3,7 +3,7 @@
 //! of the agent to talk to.
 
 use crate::agent::Speaker;
-use crate::agents::{self, AgentChoice};
+use crate::agents::{self, AgentChoice, AgentRun};
 use crate::ide::{Focus, Ide};
 use crate::panels::PanelLine;
 use crate::popup::{PopupAction, PopupItem};
@@ -28,6 +28,8 @@ pub struct AgentRects {
     pub body: Rect,
     /// The message field.
     pub input: Rect,
+    /// The terminal, when the agent's own program runs in one.
+    pub term: Rect,
 }
 
 impl AgentRects {
@@ -41,7 +43,7 @@ impl AgentRects {
         let input_height = (INPUT_LINES as f32 * line + 16.0).min(rest.h / 2.0);
         let input = Rect::new(x, rest.bottom() - input_height - 14.0, width, input_height);
         let body = Rect::new(x, rest.y + 8.0, width, (input.y - rest.y - 20.0).max(0.0));
-        Self { area, header, body, input }
+        Self { area, header, body, input, term: crate::agent_term::terminal_rect(area, header) }
     }
 }
 
@@ -158,20 +160,36 @@ impl Ide {
         if !page.detached {
             page.scroll = end;
         }
+
+        self.layout_agent_terminal();
     }
 
     pub(crate) fn scroll_agent(&mut self, delta: isize) {
+        if self.scroll_agent_terminal(delta) {
+            return;
+        }
+
         let page = &mut self.agent.page;
         page.scroll = (page.scroll as isize + delta).max(0) as usize;
         page.detached = true;
         self.request_redraw();
     }
 
-    /// The command that starts the agent: the one chosen in this window,
-    /// else the project's, else the user's.
+    /// The agent of the settings files: the project's, else the user's.
+    fn configured_agent(&self) -> Option<AgentRun> {
+        let run = |agent: &aide_workspace::AgentSettings| agent.command.clone().map(|command| AgentRun { command, terminal: agent.terminal.unwrap_or(false) });
+        run(&self.settings.project.agent).or_else(|| run(&self.settings.user.agent))
+    }
+
+    /// How the agent is started: as chosen in this window, else as the
+    /// settings say.
+    pub fn agent_run(&self) -> Option<AgentRun> {
+        self.agent.chosen.clone().or_else(|| self.configured_agent())
+    }
+
+    /// The command that starts the agent.
     pub fn agent_command(&self) -> Option<Vec<String>> {
-        let settings = &self.settings;
-        self.agent.chosen.clone().or_else(|| settings.project.agent.command.clone()).or_else(|| settings.user.agent.command.clone())
+        self.agent_run().map(|run| run.command)
     }
 
     /// Name of the agent in use, or what to do when there is none.
@@ -180,16 +198,18 @@ impl Ide {
     }
 
     /// The agents that can be started here: the known ones found on this
-    /// computer, then the one the settings name if it is another.
+    /// computer, in a terminal and then through the protocol, then the
+    /// one the settings name if it is another.
     pub fn agent_choices(&self) -> Vec<AgentChoice> {
         let processes = self.services.processes.clone();
-        let mut choices = agents::detect(&|program| processes.find_program(program).is_some());
-        let settings = &self.settings;
-        let configured = settings.project.agent.command.clone().or_else(|| settings.user.agent.command.clone());
+        let installed = |program: &str| processes.find_program(program).is_some();
+        let mut choices = agents::detect_terminal(&installed);
+        choices.extend(agents::detect(&installed));
 
-        if let Some(command) = configured.filter(|command| choices.iter().all(|choice| choice.command != *command)) {
-            let name = agents::name_of(&command);
-            choices.push(AgentChoice { id: "settings".into(), name, note: format!("from settings.toml: {}", command.join(" ")), command });
+        if let Some(run) = self.configured_agent().filter(|run| choices.iter().all(|choice| choice.run() != *run)) {
+            let name = agents::name_of(&run.command);
+            let note = format!("from settings.toml: {}", run.command.join(" "));
+            choices.push(AgentChoice { id: "settings".into(), name, note, command: run.command, terminal: run.terminal });
         }
 
         choices
@@ -206,14 +226,18 @@ impl Ide {
     pub fn select_agent(&mut self, id: &str) -> Result<(), String> {
         let choice = self.agent_choices().into_iter().find(|choice| choice.id == id).ok_or_else(|| format!("no agent `{id}` was found on this computer"))?;
         self.stop_agent();
-        self.agent.chosen = Some(choice.command.clone());
+        self.agent.chosen = Some(choice.run());
 
         if choice.id != "settings" {
             self.settings.user.agent.command = Some(choice.command.clone());
+            self.settings.user.agent.terminal = choice.terminal.then_some(true);
             self.save_user_settings()?;
         }
 
-        self.agent.say(Speaker::Info, format!("Using {} ({})", choice.name, choice.note));
+        if !choice.terminal {
+            self.agent.say(Speaker::Info, format!("Using {} ({})", choice.name, choice.note));
+        }
+
         self.show_agent_page();
         self.start_agent()
     }
@@ -256,13 +280,13 @@ impl Ide {
     /// The rows of the "Choose Agent" list.
     pub(crate) fn agent_items(&self, query: &str) -> Vec<PopupItem> {
         let wanted = query.to_lowercase();
-        let current = self.agent_command();
+        let current = self.agent_run();
         let item = |choice: AgentChoice| PopupItem {
-            label: if current.as_ref() == Some(&choice.command) { format!("{} (in use)", choice.name) } else { choice.name.clone() },
+            label: if current == Some(choice.run()) { format!("{} (in use)", choice.title()) } else { choice.title() },
             detail: choice.note.clone(),
             action: PopupAction::Agent(choice.id),
         };
-        self.agent_choices().into_iter().filter(|choice| choice.name.to_lowercase().contains(&wanted)).map(item).collect()
+        self.agent_choices().into_iter().filter(|choice| choice.title().to_lowercase().contains(&wanted)).map(item).collect()
     }
 }
 
@@ -288,8 +312,8 @@ mod tests {
     #[test]
     fn installed_agents_are_offered_and_the_chosen_one_is_started_and_remembered() {
         let mut ide = with_agents();
-        let names: Vec<String> = ide.agent_choices().into_iter().map(|choice| choice.name).collect();
-        assert_eq!(names, ["Claude", "OpenCode"]);
+        let names: Vec<String> = ide.agent_choices().into_iter().map(|choice| choice.title()).collect();
+        assert_eq!(names, ["Claude \u{2014} terminal", "OpenCode \u{2014} terminal", "Claude \u{2014} ACP", "OpenCode \u{2014} ACP"]);
         assert!(ide.agents_not_found().contains(&"Gemini CLI") && !ide.agents_not_found().contains(&"Claude"));
         assert_eq!(ide.agent_name(), "Choose an agent");
         ide.select_agent("opencode").unwrap();
@@ -297,7 +321,8 @@ mod tests {
         assert_eq!((ide.agent_name().as_str(), ide.agent_command().unwrap().join(" ").as_str()), ("OpenCode", "opencode acp"));
         let saved = ide.services.fs.read_to_string("/user/settings.toml").unwrap();
         assert!(saved.contains("opencode") && saved.contains("acp"));
-        assert_eq!(ide.agent_items("open")[0].label, "OpenCode (in use)");
+        let labels: Vec<String> = ide.agent_items("open").into_iter().map(|item| item.label).collect();
+        assert_eq!(labels, ["OpenCode \u{2014} terminal", "OpenCode \u{2014} ACP (in use)"]);
         assert!(ide.select_agent("gemini").is_err());
     }
 
@@ -307,7 +332,7 @@ mod tests {
         let mut ide = Ide::new(test_services_with(fs, MockProcessHost::new().installed("opencode")));
         ide.open_folder("/w").unwrap();
         let choices = ide.agent_choices();
-        assert_eq!((choices[1].id.as_str(), choices[1].name.as_str()), ("settings", "python"));
+        assert_eq!((choices[2].id.as_str(), choices[2].name.as_str(), choices[2].terminal), ("settings", "python", false));
         assert_eq!(ide.agent_name(), "python");
     }
 

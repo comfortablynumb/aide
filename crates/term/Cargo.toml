@@ -1,0 +1,9 @@
+[package]
+name = "aide-term"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aide-ui = { path = "../ui" }
+vte = "0.14"

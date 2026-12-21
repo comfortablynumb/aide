@@ -4,6 +4,7 @@
 mod agent;
 mod agent_page;
 mod agent_review;
+mod agent_term;
 mod agents;
 mod assist;
 pub mod cli;

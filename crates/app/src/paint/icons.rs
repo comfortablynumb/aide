@@ -28,6 +28,8 @@ pub enum Icon {
     /// The arrow of a closed and of an open row of a tree.
     ChevronRight,
     ChevronDown,
+    /// Points up: makes a tool window as tall as it can be.
+    ChevronUp,
 }
 
 /// A row of an icon: `#` is drawn.
@@ -345,6 +347,25 @@ const CHEVRON_DOWN: Rows = [
     "................",
 ];
 
+const CHEVRON_UP: Rows = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    ".......#........",
+    "......###.......",
+    ".....#####......",
+    "....#######.....",
+    "...#########....",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+
 impl Icon {
     fn rows(self) -> &'static Rows {
         match self {
@@ -364,6 +385,7 @@ impl Icon {
             Icon::File => &FILE,
             Icon::ChevronRight => &CHEVRON_RIGHT,
             Icon::ChevronDown => &CHEVRON_DOWN,
+            Icon::ChevronUp => &CHEVRON_UP,
         }
     }
 
@@ -406,7 +428,8 @@ impl Painter<'_> {
 mod tests {
     use super::*;
 
-    const ALL_ICONS: [Icon; 16] = [
+    const ALL_ICONS: [Icon; 17] = [
+        Icon::ChevronUp,
         Icon::File,
         Icon::ChevronRight,
         Icon::ChevronDown,

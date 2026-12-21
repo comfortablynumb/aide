@@ -83,6 +83,7 @@ dependencies = [
  "aide-process",
  "aide-runner",
  "aide-syntax",
+ "aide-term",
  "aide-text",
  "aide-tools",
  "aide-ui",
@@ -200,9 +201,11 @@ dependencies = [
 name = "aide-process"
 version = "0.5.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -228,6 +231,14 @@ dependencies = [
  "tree-sitter-c",
  "tree-sitter-go",
  "tree-sitter-rust",
+]
+
+[[package]]
+name = "aide-term"
+version = "0.5.0"
+dependencies = [
+ "aide-ui",
+ "vte",
 ]
 
 [[package]]
@@ -2726,6 +2737,16 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vte"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "231fdcd7ef3037e8330d8e17e61011a2c244126acc0a982f4040ac3f9f0bc077"
+dependencies = [
+ "arrayvec",
+ "memchr",
+]
 
 [[package]]
 name = "walkdir"

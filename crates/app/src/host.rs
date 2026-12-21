@@ -86,6 +86,10 @@ impl WindowApp for WindowHost {
         Frame { rects: &self.ide.scene.rects, texts: &self.ide.scene.texts, clear: self.ide.theme.editor_bg }
     }
 
+    fn pointer(&self) -> aide_gfx::Pointer {
+        self.ide.pointer_shape()
+    }
+
     fn frame_presented(&mut self, times: FrameTimes) {
         self.ide.frame_presented(times);
     }

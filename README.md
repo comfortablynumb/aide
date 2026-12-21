@@ -77,7 +77,7 @@ More screens: [the Open dialog](#several-projects), [Preferences](#preferences),
 | Version control | Git: a tree of changes with staging checkboxes beside a diff of the selected file, commit from the window, log of commits, gutter change marks, branch in the status bar, history, annotate, rollback, branches |
 | Terminal | A shell in a tool window: command line with history, streamed output, state kept between commands |
 | Debugger | Debug Adapter Protocol client (lldb-dap, gdb, Delve for Go): gutter breakpoints that follow edits, conditional and log breakpoints, stepping, run to cursor, threads and frames, a variables tree with changed values marked, watches, expression evaluation, set value, values shown in the code, program console |
-| Agents | Built-in MCP server exposing ~300 tools in 27 toolsets behind 5 meta-tools; an Agent tab the size of the editor that finds the coding agents installed (Claude, Codex, OpenCode, Gemini CLI, ...), hosts any Agent Client Protocol agent and shows its file changes as diffs to accept or reject |
+| Agents | Built-in MCP server exposing ~300 tools in 27 toolsets behind 5 meta-tools; an Agent tab the size of the editor that finds the coding agents installed (Claude, Codex, OpenCode, Gemini CLI, ...) and either runs the agent's own program in a terminal, with everything its interface offers, or hosts it through the Agent Client Protocol and shows its file changes as diffs to accept or reject |
 | Plugins | Sandboxed WebAssembly plugins with a capability manifest |
 | Keymaps | A default preset, plus VS Code and Emacs presets; every shortcut can be changed in Preferences |
 
@@ -737,7 +737,7 @@ and drive the window itself: `vcs.select_change` selects a file in the tree, `vc
 
 Alt+F12 opens a shell in the project folder. Type a command and press Enter; Up and Down recall earlier commands, Ctrl+C stops the shell and what it runs, Escape returns to the editor. The shell stays alive, so `cd` and variables persist.
 
-The terminal is line based: output is streamed as text with escape sequences removed, so full-screen programs (editors, pagers) do not work in it. The default shell is PowerShell on Windows and `sh` elsewhere:
+The terminal is line based: output is streamed as text with escape sequences removed, so full-screen programs (editors, pagers) do not work in it (coding agents get a real terminal in [the Agent tab](#the-agents-own-program-in-a-terminal)). The default shell is PowerShell on Windows and `sh` elsewhere:
 
 ```toml
 [language_servers]
@@ -757,7 +757,12 @@ shell = ["bash"]        # any shell that reads commands from stdin
 
 The first tab of the tab row is always **Agent**: the conversation with a coding agent, over the whole editor area. Click it or press Alt+9; click a file tab or press Escape to return to the files. While the agent works the tab shows `…`, and when it waits for an answer while you are in a file it shows a dot and the status bar says so (the keyboard stays where you are typing).
 
-AIDE hosts any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) over stdio, and looks on the `PATH` for the ones it knows:
+An agent can work in the tab in two ways, and the list of agents offers both for each agent it finds:
+
+- **Terminal** — the agent's own program (`claude`, `codex`, ...) runs in a terminal that fills the tab, exactly as in a terminal window: its slash commands, modes, settings, login and every option of its command line are there. See [The agent's own program in a terminal](#the-agents-own-program-in-a-terminal).
+- **ACP** — AIDE talks to the agent through the [Agent Client Protocol](https://agentclientprotocol.com) and draws the conversation itself: messages, plan and tool calls, permissions to answer with a key, and every file change as a diff to accept or reject.
+
+For ACP, AIDE hosts any agent that speaks the protocol over stdio, and looks on the `PATH` for the ones it knows:
 
 | Agent | Found when | Started with |
 |---|---|---|
@@ -767,7 +772,7 @@ AIDE hosts any agent that speaks the [Agent Client Protocol](https://agentclient
 | OpenCode, Cursor, Goose, Kiro, Kimi | `opencode`, `cursor-agent`, `goose`, `kiro-cli`, `kimi` | `<program> acp` |
 | Mistral Vibe, Amp | `vibe-acp`, `amp-acp` | the program itself |
 
-Before a conversation the page lists the agents it found; click one to start it. The name in the page's header (or **Choose Agent...** in Find Action) opens the same list to switch at any time, **New session** starts the agent again with an empty conversation, and **Stop** ends it. The choice is saved as `[agent] command` in the user settings. Claude and Codex run through their protocol adapter; through `npx` the adapter is downloaded the first time, which the list says.
+Before a conversation the page lists the agents it found, each as `Name — terminal` and `Name — ACP`; click one to start it. The name in the page's header (or **Choose Agent...** in Find Action) opens the same list to switch at any time, **New session** starts the agent again with an empty conversation, and **Stop** ends it. The choice is saved as `[agent] command` in the user settings (with `terminal = true` for a terminal). In ACP mode Claude and Codex run through their protocol adapter; through `npx` the adapter is downloaded the first time, which the list says.
 
 Any other agent is set by hand, for a project (`.aide/settings.toml`) or for the user, and is listed with the others:
 
@@ -776,12 +781,49 @@ Any other agent is set by hand, for a project (`.aide/settings.toml`) or for the
 command = ["my-agent", "--acp"]
 ```
 
-Agents driving AIDE through MCP use `agent.available`, `agent.select {"id": "opencode"}`, `agent.restart`, `agent.prompt {"text": "..."}` and `agent.status`:
+Agents driving AIDE through MCP use `agent.available`, `agent.select {"id": "opencode"}` (`"opencode-terminal"` for the terminal), `agent.restart`, `agent.prompt {"text": "..."}` and `agent.status`:
 
 ```json
-{ "found": [{ "id": "opencode", "name": "OpenCode", "command": ["opencode", "acp"], "note": "runs opencode acp", "in_use": false }],
+{ "found": [{ "id": "opencode-terminal", "name": "OpenCode", "terminal": true, "command": ["opencode"], "note": "runs opencode itself, with all its commands and options", "in_use": false },
+            { "id": "opencode", "name": "OpenCode", "terminal": false, "command": ["opencode", "acp"], "note": "runs opencode acp", "in_use": false }],
   "not_found": ["Gemini CLI", "Goose"] }
 ```
+
+### The agent's own program in a terminal
+
+![Claude Code running in the terminal of the Agent tab](docs/screens/agent-terminal.png)
+
+Choose `Claude — terminal`, `Codex — terminal` (or Gemini CLI, OpenCode, GitHub Copilot, Cursor, Qwen Code, Auggie, Mistral Vibe, Amp — whichever program is on the `PATH`) and the program starts in the project folder, in a terminal the size of the tab. It is the program itself, in a real pseudo-terminal (ConPTY on Windows, a pty elsewhere), so what you know from a terminal window works: colours, the full-screen interface, menus, slash commands, pasting.
+
+To pass options, or to run a program AIDE does not know, write the command yourself:
+
+```toml
+[agent]
+command = ["claude", "--model", "opus", "--continue"]
+terminal = true
+```
+
+| Key or action | What it does |
+|---|---|
+| Any key, Ctrl+letter, Alt+letter, Escape, arrows, Tab, Enter | Goes to the program. Shift+Enter and Alt+Enter send Escape then Enter, which Claude Code and others read as a new line without submitting |
+| Ctrl+Shift+V, Shift+Insert, Cmd+V | Pastes the clipboard (as a bracketed paste when the program asks for it) |
+| Ctrl+Shift+..., Cmd+..., function keys | Stay with the IDE: Find Action (Ctrl+Shift+A), Find in Files, Run, Debug |
+| Mouse wheel | Scrolls back through up to 5000 lines that left the screen; typing returns to the end |
+| Click a file tab | Returns to the files; the program keeps running, and the Agent tab brings it back |
+| **New session**, **Stop** in the header | Start the program again, or end it. When the program ends by itself its last screen stays, and Enter starts it again |
+
+In this mode the agent works on the files itself, as it does in any terminal: changes are not shown as diffs to accept first, and `agent.prompt` is not available. Open files without unsaved changes show what the agent wrote as soon as you return to them (they are read again from disk while the program is writing to its terminal); a file with unsaved changes keeps your text. Tools can still type and read the screen:
+
+```json
+{ "tool": "agent.terminal_send", "arguments": { "text": "/help\r", "raw": true } }
+{ "tool": "agent.terminal_screen", "arguments": {} }
+```
+
+`agent.terminal_send` pastes its text, or with `raw` sends it byte for byte (`\r` is Enter, `\u001b` Escape); `agent.terminal_screen` returns the lines on screen, the cursor, the title and whether the program has ended.
+
+The terminal understands what such programs use: cursor movement, 16, 256 and true colours, bold/dim/italic/underline/inverse (bold is drawn in the regular weight), erasing and inserting, scrolling regions, the alternate screen, wide characters, window titles, and the questions programs ask (cursor position, terminal type, text and background colour, so that programs pick a light or dark look to match the theme). It does not report the mouse to the program, and text cannot be selected in it with the mouse yet.
+
+### The conversation through ACP
 
 The page shows the agent's messages, thoughts, plan and tool calls, wrapped to its width. When the agent asks for permission, press the option's number or click it. Escape cancels a running turn.
 
@@ -865,6 +907,11 @@ code_vision = true           # "N usages" after function declarations; click to 
 indent_style = "tabs"
 format_on_save = true
 
+[agent]
+command = ["claude"]        # the coding agent of the Agent tab
+terminal = true             # run its own program in a terminal; false or absent: Agent Client Protocol
+review_edits = true         # ACP: show file changes as diffs to accept
+
 [debug]
 adapter = ["gdb", "--interpreter=dap"]  # replaces auto-detection
 # An adapter that serves DAP on TCP gets its address in place of {address}:
@@ -894,7 +941,8 @@ A Cargo workspace; each crate has one job and depends on traits, so everything i
 | `workspace` | Paths, `FileSystem` trait, file index, fuzzy matching, settings, `.editorconfig` |
 | `editor` | Documents, views, editing actions |
 | `lang`, `lang-rust`, `lang-go`, `lang-c` | Language bundles: grammar, entry points, language server |
-| `process` | `ProcessHost` trait, child processes, JSON streams, TCP-served programs |
+| `process` | `ProcessHost` trait, child processes, pseudo-terminals, JSON streams, TCP-served programs |
+| `term` | Terminal emulation: screen, colours, history, key encoding (no I/O) |
 | `runner` | Run configuration discovery, build/test output parsers |
 | `lsp`, `dap`, `acp` | Protocol clients as transport-free state machines |
 | `vcs` | Git output parsers and command lines |
@@ -908,7 +956,7 @@ One tool registry feeds the command palette, the keymaps and the MCP server. The
 
 ## Tool windows
 
-Tool windows dock on the left, right or bottom; drag a panel edge to resize it. The left bar has a button per side tool window and, at its bottom, one button that opens or closes the bottom tool windows (**Toggle Bottom Tool Windows**); which bottom window shows is chosen with its tabs. Two modes apply to the side whose window has the keyboard (the bottom side when the editor has it), both in Find Action:
+Tool windows dock on the left, right or bottom; drag a panel edge to resize it: the edge lights up and the pointer becomes a resize arrow when the mouse is on it. The bottom tool windows can take the whole height of the editor area: double-click their top edge, click the ▲ button on the right of their tabs, or run **Tool Window: Maximize or Restore the Bottom Tool Window** from Find Action (tool `window.maximize_bottom`); the same again, or dragging the edge, restores the height. The left bar has a button per side tool window and, at its bottom, one button that opens or closes the bottom tool windows (**Toggle Bottom Tool Windows**); which bottom window shows is chosen with its tabs. Two modes apply to the side whose window has the keyboard (the bottom side when the editor has it), both in Find Action:
 
 - **Tool Window: Toggle Undocked Mode** — the panel floats over the editor instead of taking room from it.
 - **Tool Window: Toggle Auto-Hide** — the panel closes when the keyboard returns to the editor (click in the code or press Escape).
@@ -955,7 +1003,7 @@ git push origin v0.2.0
 
 ## What is not included
 
-- A terminal emulator: the Terminal tool window is line based (no cursor addressing, no full-screen programs).
+- A terminal emulator in the Terminal tool window: it is line based (no cursor addressing, no full-screen programs). The Agent tab has one, for coding agents; it does not report the mouse to the program and has no text selection.
 - Merge conflict resolution, interactive rebase and a side-by-side diff viewer; diffs are shown as unified text.
 - More than two editor panes, and horizontal splits.
 - A WASI component model for plugins: plugins are core WebAssembly modules with the ABI above.

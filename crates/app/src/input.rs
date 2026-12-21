@@ -328,7 +328,7 @@ impl Ide {
             Some(Target::Command(command)) => self.run_bound(&command),
             Some(Target::OpenProject(folder)) => self.open_recent_project(&folder),
             Some(Target::PopupRow(index)) => self.click_popup_row(index),
-            Some(Target::Splitter(side)) => self.input.dragging = Some(Target::Splitter(side)),
+            Some(Target::Splitter(side)) => self.click_splitter(side, down.clicks),
             Some(Target::PanelRow { window, index }) => self.click_panel_row(&window, index),
             Some(Target::PanelArea(window)) => self.focus = Focus::Panel(window),
             Some(Target::SearchOption(option)) => self.search.toggle(option),
@@ -338,6 +338,15 @@ impl Ide {
             Some(Target::PrefCategory(_) | Target::ModalTitle(_) | Target::MemoryMeter) => {}
             Some(Target::ShortcutRow(_) | Target::ShortcutFilter) => {}
             Some(target) => debug_assert!(target.is_debug() || target.is_git() || target.is_agent() || target.is_form(), "a click on {target:?} does nothing"),
+        }
+    }
+
+    /// The edge of a tool window is dragged to resize it; a double click
+    /// on the bottom one maximizes the tool window.
+    fn click_splitter(&mut self, side: DockSide, clicks: u8) {
+        match (side, clicks >= 2) {
+            (DockSide::Bottom, true) => self.run_bound("window.maximize_bottom"),
+            _ => self.input.dragging = Some(Target::Splitter(side)),
         }
     }
 
@@ -463,6 +472,18 @@ impl Ide {
         self.input.dragging = None;
         self.input.pressed = None;
         self.modals.end_drag();
+    }
+
+    /// The shape of the mouse pointer: arrows over an edge that is, or
+    /// can be, dragged to resize what it borders.
+    pub(crate) fn pointer_shape(&self) -> aide_gfx::Pointer {
+        use aide_gfx::Pointer;
+
+        match self.input.dragging.as_ref().or(self.input.hot.as_ref()) {
+            Some(Target::Splitter(DockSide::Bottom)) => Pointer::ResizeRows,
+            Some(Target::Splitter(_) | Target::DebugSplitter | Target::GitSplitter) => Pointer::ResizeColumns,
+            _ => Pointer::Arrow,
+        }
     }
 
     fn drag_splitter(&mut self, side: DockSide, position: Point) {

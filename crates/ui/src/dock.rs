@@ -7,6 +7,8 @@ const TOOLBAR_HEIGHT: f32 = 40.0;
 const STATUS_HEIGHT: f32 = 24.0;
 const MIN_PANEL: f32 = 120.0;
 const MIN_CENTER: f32 = 200.0;
+/// What a maximized bottom panel leaves of the editor: its tab bar.
+const TABS_HEIGHT: f32 = 34.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -35,11 +37,14 @@ pub struct DockArea {
     /// Hides when the keyboard goes back to the editor.
     #[serde(default)]
     pub auto_hide: bool,
+    /// Takes all the room there is instead of its own size (bottom).
+    #[serde(default)]
+    pub maximized: bool,
 }
 
 impl DockArea {
     fn new(size: f32) -> Self {
-        Self { windows: Vec::new(), active: None, size, open: false, overlay: false, auto_hide: false }
+        Self { windows: Vec::new(), active: None, size, open: false, overlay: false, auto_hide: false, maximized: false }
     }
 
     /// The window currently visible in this area, if any.
@@ -206,8 +211,19 @@ impl DockLayout {
         }
     }
 
+    /// Gives the panel of `side` a size of its own, which ends its
+    /// being maximized.
     pub fn resize(&mut self, side: DockSide, size: f32) {
-        self.area_mut(side).size = size.max(MIN_PANEL);
+        let area = self.area_mut(side);
+        area.size = size.max(MIN_PANEL);
+        area.maximized = false;
+    }
+
+    /// Makes the bottom panel as tall as the window allows, or gives it
+    /// its own height back. Returns whether it is maximized now.
+    pub fn toggle_maximized(&mut self) -> bool {
+        self.bottom.maximized = !self.bottom.maximized;
+        self.bottom.maximized
     }
 
     /// Hides every tool window with one command and restores them exactly.
@@ -239,7 +255,9 @@ impl DockLayout {
         let status_bar = rest.take_bottom(STATUS_HEIGHT);
         let left_stripe = rest.take_left(STRIPE_WIDTH);
         let right_stripe = rest.take_right(STRIPE_WIDTH);
-        let bottom_size = self.bottom.size.min((rest.h - MIN_CENTER).max(MIN_PANEL));
+        // Maximized, the bottom panel leaves the editor only its tabs.
+        let (limit, wanted) = if self.bottom.maximized { (rest.h - TABS_HEIGHT, f32::MAX) } else { (rest.h - MIN_CENTER, self.bottom.size) };
+        let bottom_size = wanted.min(limit.max(MIN_PANEL));
         let bottom = self.bottom.visible().map(|_| take(&mut rest, &self.bottom, |rest| rest.take_bottom(bottom_size)));
         let side_limit = ((rest.w - MIN_CENTER) / 2.0).max(MIN_PANEL);
         let left = self.left.visible().map(|_| take(&mut rest, &self.left, |rest| rest.take_left(self.left.size.min(side_limit))));
@@ -263,6 +281,23 @@ mod tests {
         layout
     }
 
+    #[test]
+    fn the_bottom_panel_is_maximized_until_it_is_resized() {
+        let mut layout = layout();
+        layout.show("run");
+        let window = Rect::new(0.0, 0.0, 1200.0, 800.0);
+        let own = layout.compute(window).bottom.unwrap().h;
+        assert!(layout.toggle_maximized());
+        let rects = layout.compute(window);
+        assert_eq!((rects.bottom.unwrap().h, rects.center.h), (800.0 - TOOLBAR_HEIGHT - STATUS_HEIGHT - TABS_HEIGHT, TABS_HEIGHT));
+        assert!(!layout.toggle_maximized());
+        assert_eq!(layout.compute(window).bottom.unwrap().h, own, "its own height is kept");
+        layout.toggle_maximized();
+        layout.resize(DockSide::Bottom, 300.0);
+        assert_eq!((layout.area(DockSide::Bottom).maximized, layout.compute(window).bottom.unwrap().h), (false, 300.0));
+        layout.resize(DockSide::Bottom, 5000.0);
+        assert_eq!(layout.compute(window).center.h, MIN_CENTER, "dragging leaves room for the editor");
+    }
     #[test]
     fn toggling_shows_one_window_per_side() {
         let mut layout = layout();

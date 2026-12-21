@@ -7,7 +7,8 @@ use crate::target::Target;
 use aide_text::RopeExt;
 use aide_ui::{DockSide, Layer, Rect, STRIPE_WIDTH};
 
-const SPLITTER: f32 = 5.0;
+/// How wide the strip is that the mouse resizes a panel by.
+const SPLITTER: f32 = 8.0;
 
 pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
     let dock = ide.geometry.dock;
@@ -25,7 +26,6 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
         if let Some(panel) = dock.panel(side) {
             painter.scene.set_layer(ide.side_layer(side));
             painter.fill(panel, painter.theme.panel_bg);
-            paint_splitter(painter, side, panel);
             painter.scene.set_layer(Layer::Base);
         }
     }
@@ -147,14 +147,31 @@ fn stripe_icon(id: &str) -> Option<Icon> {
     Some(icon)
 }
 
-fn paint_splitter(painter: &mut Painter, side: DockSide, panel: Rect) {
-    let (line, grip) = match side {
-        DockSide::Left => (Rect::new(panel.right() - 1.0, panel.y, 1.0, panel.h), Rect::new(panel.right() - SPLITTER, panel.y, SPLITTER, panel.h)),
-        DockSide::Right => (Rect::new(panel.x, panel.y, 1.0, panel.h), Rect::new(panel.x, panel.y, SPLITTER, panel.h)),
-        DockSide::Bottom => (Rect::new(panel.x, panel.y, panel.w, 1.0), Rect::new(panel.x, panel.y, panel.w, SPLITTER)),
-    };
-    painter.fill(line, painter.theme.border);
-    painter.scene.hit(grip, Target::Splitter(side));
+/// The edges the docked panels are resized by, drawn after what the
+/// panels hold so that the mouse reaches them: a line, in the accent
+/// colour and thicker while the mouse is on it or drags it.
+pub(super) fn paint_splitters(ide: &Ide, painter: &mut Painter) {
+    for side in DockSide::ALL {
+        let Some(panel) = ide.geometry.dock.panel(side) else {
+            continue;
+        };
+        let across = |at: f32, thick: f32| match side {
+            DockSide::Left => Rect::new(panel.right() - at - thick, panel.y, thick, panel.h),
+            DockSide::Right => Rect::new(panel.x + at, panel.y, thick, panel.h),
+            DockSide::Bottom => Rect::new(panel.x, panel.y + at, panel.w, thick),
+        };
+        let target = Target::Splitter(side);
+        let active = painter.hot == Some(&target) || ide.input.dragging.as_ref() == Some(&target);
+        painter.scene.set_layer(ide.side_layer(side));
+
+        match active {
+            true => painter.fill(across(0.0, 3.0), painter.theme.accent),
+            false => painter.fill(across(0.0, 1.0), painter.theme.border),
+        }
+
+        painter.scene.hit(across(-SPLITTER / 2.0, SPLITTER), target);
+        painter.scene.set_layer(Layer::Base);
+    }
 }
 
 /// Draws the memory reading at the right end of the status bar and

@@ -1,6 +1,7 @@
 //! Builds the display list of a frame from the IDE state.
 
 mod agent;
+mod agent_term;
 mod assist;
 mod debug;
 mod editor;
@@ -82,6 +83,7 @@ impl Ide {
         panel::paint(self, &mut painter);
         laps.lap("paint.panel");
         painter.scene.set_layer(aide_ui::Layer::Base);
+        shell::paint_splitters(self, &mut painter);
         self.paint_floating(&mut painter);
         laps.lap("paint.floating");
         self.scene = scene;

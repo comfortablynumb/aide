@@ -17,6 +17,10 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
     painter.scene.hit(rects.area, Target::AgentArea);
     paint_header(ide, painter, rects.header);
 
+    if let Some(session) = &ide.agent.term.session {
+        return super::agent_term::paint(ide, painter, session);
+    }
+
     match ide.agent.transcript.is_empty() && !ide.agent.is_running() {
         true => paint_choices(ide, painter, rects.body),
         false => paint_conversation(ide, painter, rects.body),
@@ -42,7 +46,9 @@ fn paint_header(ide: &Ide, painter: &mut Painter, header: Rect) {
     let mut x = header.x + PADDING;
     x += header_button(painter, Point::new(x, header.y), header.h, (&name, "agent.choose", theme.text)) + PADDING;
     let agent = &ide.agent;
+    let terminal = agent.term.session.as_ref().map(|session| session.status());
     let (status, color) = match (agent.is_running(), agent.is_ready(), agent.is_busy()) {
+        _ if terminal.is_some() => (terminal.as_deref().unwrap_or_default(), if agent.is_running() { theme.success } else { theme.text_dim }),
         (false, _, _) => ("not started", theme.text_dim),
         (true, false, _) => ("starting\u{2026}", theme.warning),
         (true, true, true) => ("working\u{2026}", theme.warning),
@@ -53,7 +59,7 @@ fn paint_header(ide: &Ide, painter: &mut Painter, header: Rect) {
     let buttons = [("\u{21BB} New session", "agent.restart", theme.text), ("\u{25A0} Stop", "agent.stop", theme.error)];
     let mut right = header.right() - PADDING;
 
-    for button in buttons.into_iter().rev().filter(|_| agent.is_running()) {
+    for button in buttons.into_iter().rev().filter(|_| agent.is_running() || terminal.is_some()) {
         right -= painter.ui_width(button.0) + 2.0 * PADDING;
         header_button(painter, Point::new(right, header.y), header.h, button);
     }
@@ -108,16 +114,16 @@ fn paint_choices(ide: &Ide, painter: &mut Painter, body: Rect) {
 
     for (index, choice) in choices.iter().enumerate() {
         let place = Rect::new(body.x, y, body.w, row);
-        painter.ui_text(place, body.x + PADDING, &choice.name, painter.theme.accent);
-        painter.ui_text(place, body.x + PADDING + 150.0, &choice.note, painter.theme.text_dim);
-        painter.widget(place, Target::AgentChoice(index), "agent-choice", &choice.name);
+        painter.ui_text(place, body.x + PADDING, &choice.title(), painter.theme.accent);
+        painter.ui_text(place, body.x + PADDING + 210.0, &choice.note, painter.theme.text_dim);
+        painter.widget(place, Target::AgentChoice(index), "agent-choice", &choice.title());
         y += row;
     }
 
     y += row * 0.5;
     let width = ((body.w / painter.metrics.cell) as usize).max(20);
     let others = format!("Not found here: {}.", ide.agents_not_found().join(", "));
-    let custom = "Any other agent that speaks the Agent Client Protocol: set `command` under [agent] in settings.toml.";
+    let custom = "Any other agent, or other options: set `command` under [agent] in settings.toml, with `terminal = true` to run it in a terminal.";
 
     for line in wrap(&others, width).into_iter().chain(wrap(custom, width)) {
         text(painter, y, &line, painter.theme.text_dim);

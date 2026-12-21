@@ -28,6 +28,7 @@ schemars = "1"
 getrandom = "0.3"
 aide-agent = { path = "../agent" }
 aide-process = { path = "../process" }
+aide-term = { path = "../term" }
 aide-runner = { path = "../runner" }
 aide-lsp = { path = "../lsp" }
 aide-dap = { path = "../dap" }

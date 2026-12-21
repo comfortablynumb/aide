@@ -168,9 +168,13 @@ pub struct LanguageServerSettings {
 /// The `[agent]` section of a settings file.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct AgentSettings {
-    /// Command and arguments of an Agent Client Protocol agent.
+    /// Command and arguments of the coding agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<Vec<String>>,
+    /// The command is the agent's own program, to run in a terminal in
+    /// the Agent tab (default false: it speaks the protocol).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<bool>,
     /// Show the agent's file changes as diffs to accept or reject
     /// (default true); false writes them at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]

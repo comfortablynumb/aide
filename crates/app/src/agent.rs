@@ -73,7 +73,9 @@ pub struct AgentState {
     /// The Agent page of the editor area.
     pub page: crate::agent_page::AgentPage,
     /// The agent chosen in this window; it wins over the settings.
-    pub chosen: Option<Vec<String>>,
+    pub chosen: Option<crate::agents::AgentRun>,
+    /// The agent's own program in a terminal, instead of a conversation.
+    pub term: crate::agent_term::TermState,
     generation: u64,
     inbox: Receiver<(u64, StreamEvent)>,
     outbox: Arc<Mutex<Sender<(u64, StreamEvent)>>>,
@@ -94,6 +96,7 @@ impl Default for AgentState {
             mcp_bridge: None,
             page: Default::default(),
             chosen: None,
+            term: Default::default(),
             generation: 0,
             inbox,
             outbox: Arc::new(Mutex::new(outbox)),
@@ -103,7 +106,7 @@ impl Default for AgentState {
 
 impl AgentState {
     pub fn is_running(&self) -> bool {
-        self.active.is_some()
+        self.active.is_some() || self.term.is_running()
     }
 
     pub fn is_ready(&self) -> bool {
@@ -232,7 +235,13 @@ impl Ide {
             return Ok(());
         }
 
-        let command = self.agent_command();
+        let run = self.agent_run();
+
+        if let Some(run) = run.as_ref().filter(|run| run.terminal) {
+            return self.start_agent_terminal(&run.command);
+        }
+
+        let command = run.map(|run| run.command);
         let Some([program, args @ ..]) = command.as_deref() else {
             return Err("no agent is chosen: pick one in the Agent tab, or set `command` under [agent] in settings.toml".to_string());
         };
@@ -260,6 +269,8 @@ impl Ide {
     }
 
     pub fn stop_agent(&mut self) {
+        self.stop_agent_terminal();
+
         if let Some(active) = self.agent.active.take() {
             active.stream.kill();
             self.agent.permission = None;
@@ -272,6 +283,10 @@ impl Ide {
     /// Sends a message to the agent, starting it first if needed.
     pub fn agent_prompt(&mut self, text: &str) -> Result<(), String> {
         let text = text.trim();
+
+        if self.agent_run().is_some_and(|run| run.terminal) {
+            return Err("the agent runs in a terminal: type in the Agent tab, or send text with the tool agent.terminal_send".to_string());
+        }
 
         if text.is_empty() || self.agent.is_busy() {
             return Err(if text.is_empty() { "the message is empty" } else { "the agent is still working on the previous message" }.to_string());
@@ -463,7 +478,15 @@ impl Ide {
 
     /// Keys of the focused Agent tool window; false when not handled.
     pub(crate) fn agent_key(&mut self, press: &KeyPress) -> bool {
-        if self.focus != Focus::Panel("agent".into()) || press.modifiers.is_command() {
+        if self.focus != Focus::Panel("agent".into()) {
+            return false;
+        }
+
+        if self.agent.term.session.is_some() {
+            return self.agent_terminal_key(press);
+        }
+
+        if press.modifiers.is_command() {
             return false;
         }
 

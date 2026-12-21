@@ -1,3 +1,4 @@
+use super::icons::Icon;
 use super::painter::Painter;
 use crate::ide::{Focus, Ide};
 use crate::panels::{PanelLine, Tone};
@@ -99,6 +100,11 @@ fn paint_header(ide: &Ide, painter: &mut Painter, header: Rect, active: &str) {
         x += width + 24.0;
     }
 
+    let maximized = ide.dock.area(DockSide::Bottom).maximized;
+    let grow = Rect::new(header.right() - 64.0, header.y, 28.0, header.h);
+    painter.icon(grow, if maximized { Icon::ChevronDown } else { Icon::ChevronUp }, painter.theme.text_dim);
+    let label = if maximized { "Restore the height of the tool window" } else { "Maximize the tool window" };
+    painter.widget(grow, Target::Command("window.maximize_bottom".into()), "button", label);
     let hide = Rect::new(header.right() - 34.0, header.y, 28.0, header.h);
     painter.ui_text_centered(hide, "\u{2014}", painter.theme.text_dim);
     painter.widget(hide, Target::Stripe(active.to_string()), "button", "Hide tool window");

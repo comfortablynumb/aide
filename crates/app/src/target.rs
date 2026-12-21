@@ -143,8 +143,9 @@ impl Target {
         part || matches!(self, Target::FormClose | Target::FormArea | Target::FormBackdrop)
     }
 
-    /// Whether the widget lights up under the mouse: buttons, tabs and
-    /// rows do; text areas and backgrounds do not.
+    /// Whether the widget lights up under the mouse: buttons, tabs,
+    /// rows and the edges panels are resized by do; text areas and
+    /// backgrounds do not.
     pub fn highlights(&self) -> bool {
         !matches!(
             self,
@@ -153,7 +154,6 @@ impl Target {
                 | Target::Gutter(_)
                 | Target::TreeArea
                 | Target::PopupArea
-                | Target::Splitter(_)
                 | Target::PanelArea(_)
                 | Target::MenuArea
                 | Target::PrefArea
@@ -163,13 +163,11 @@ impl Target {
                 | Target::ModalTitle(_)
                 | Target::SearchField { .. }
                 | Target::DebugInput
-                | Target::DebugSplitter
                 | Target::DebugArrow(_)
                 | Target::DebugPane(_)
                 | Target::AgentArea
                 | Target::AgentInput
                 | Target::GitMessage
-                | Target::GitSplitter
                 | Target::GitArrow(_)
                 | Target::GitPane(_)
         )
