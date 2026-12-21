@@ -45,6 +45,7 @@ mod rest;
 mod run;
 mod run_custom;
 mod run_form;
+mod run_options;
 mod run_templates;
 mod save;
 mod search_form;

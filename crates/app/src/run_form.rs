@@ -1,16 +1,20 @@
 //! The Run Configurations dialog: a form per kind of configuration
 //! (Cargo, Go, CMake, Make, any command), the kinds of the languages
 //! found in the project first, and the saved configurations to change
-//! or delete. What is saved goes to `.aide/run.toml`.
+//! or delete. A configuration is saved for this project
+//! (`.aide/run.toml`) or for all projects (`run.toml` in the user folder).
 
 use crate::form::{Field, Form, FormButton, FormEvent, FormKind, SideItem};
 use crate::ide::Ide;
+use crate::run_custom::Scope;
+use crate::run_options::Facts;
 use crate::run_templates::{self, Template, TEMPLATES};
-use aide_runner::{custom_entries, rewrite_custom, CustomConfig, CustomKind};
+use aide_runner::{custom_entries, CustomConfig, CustomKind};
 use std::collections::BTreeMap;
 
 const SAVED: &str = "saved:";
 const NEW: &str = "new:";
+const SCOPE: &str = "scope";
 
 fn buttons(saved: bool) -> Vec<FormButton> {
     let button = |key, label, primary| FormButton { key, label, primary };
@@ -26,11 +30,25 @@ fn buttons(saved: bool) -> Vec<FormButton> {
 }
 
 /// The fields every configuration has, after those of its kind.
-fn common_fields() -> Vec<Field> {
+fn common_fields(facts: &Facts, language: &str) -> Vec<Field> {
+    let labels = Scope::BOTH.map(Scope::label);
+    let scope = Field::choice(SCOPE, "Save for", &labels);
+    let about = "This project: kept in its .aide folder. All projects: kept in AIDE's user folder; a project's configuration of the same name is used instead";
     vec![
-        Field::text("cwd", "Working folder", "Folder to run in, relative to the project; empty: the project folder"),
+        Field::text("cwd", "Working folder", "Folder to run in, relative to the project; empty: the project folder").offering(facts.folders(language)),
         Field::text("env", "Environment", "Extra variables, e.g. RUST_LOG=debug; PORT=8080"),
+        Field { hint: about.to_string(), ..scope },
     ]
+}
+
+/// The list entry of a saved configuration: where it is kept and its name.
+fn saved_key(scope: Scope, name: &str) -> String {
+    format!("{SAVED}{}:{name}", if scope == Scope::All { "a" } else { "p" })
+}
+
+fn saved_of(key: &str) -> Option<(Scope, &str)> {
+    let (scope, name) = key.strip_prefix(SAVED)?.split_once(':')?;
+    Some((if scope == "a" { Scope::All } else { Scope::Project }, name))
 }
 
 /// `KEY=value; OTHER=value` as a map.
@@ -56,9 +74,9 @@ fn kind_name(kind: CustomKind) -> &'static str {
 }
 
 /// The form that changes a saved configuration.
-fn saved_fields(entry: &CustomConfig) -> Vec<Field> {
-    let mut fields = run_templates::command_fields();
-    fields.extend(common_fields());
+fn saved_fields(facts: &Facts, (scope, entry): (Scope, &CustomConfig)) -> Vec<Field> {
+    let mut fields = run_templates::command_fields(facts);
+    fields.extend(common_fields(facts, "Any project"));
     let values = [
         ("name", entry.name.clone()),
         ("command", entry.command.clone()),
@@ -67,6 +85,7 @@ fn saved_fields(entry: &CustomConfig) -> Vec<Field> {
         ("program", entry.program.clone().unwrap_or_default()),
         ("cwd", entry.cwd.clone().unwrap_or_default()),
         ("env", show_env(&entry.env)),
+        (SCOPE, scope.label().to_string()),
     ];
     let value = |field: &Field| values.iter().find(|(key, _)| *key == field.key).map(|(_, value)| value.clone()).unwrap_or_default();
     let filled = |field: Field| {
@@ -92,12 +111,13 @@ fn entry_of(form: &Form) -> Result<CustomConfig, String> {
     }
 }
 
-/// The line under the form: what would run, or what is missing.
+/// The line under the form: what would run and where it is kept, or
+/// what is missing.
 fn preview(form: &Form) -> (String, String) {
     match entry_of(form) {
         Ok(entry) => {
             let before = entry.build.as_ref().map(|build| format!("{build}  \u{2192}  ")).unwrap_or_default();
-            (format!("Runs: {before}{}", entry.command), String::new())
+            (format!("Runs: {before}{}   \u{00B7}   saved for {}", entry.command, form.value(SCOPE)), String::new())
         }
         Err(error) => (String::new(), error),
     }
@@ -112,12 +132,12 @@ impl Ide {
         found.into_iter().filter(|(_, found)| *found).map(|(language, _)| language).collect()
     }
 
-    fn saved_configs(&self) -> Vec<CustomConfig> {
-        self.custom_configs_text().and_then(|text| custom_entries(&text).ok()).unwrap_or_default()
+    pub(crate) fn saved_configs(&self, scope: Scope) -> Vec<CustomConfig> {
+        self.custom_configs_text(scope).and_then(|text| custom_entries(&text).ok()).unwrap_or_default()
     }
 
-    /// The list on the left: the kinds for the project's languages, then
-    /// the kinds for any project, the other languages, and what is saved.
+    /// The list on the left: the kinds for the project's languages, the
+    /// other kinds, and what is saved for this project and for all.
     fn run_form_side(&self) -> Vec<SideItem> {
         let detected = self.project_languages();
         let heading = |label: String| SideItem { key: String::new(), label, heading: true };
@@ -133,24 +153,24 @@ impl Ide {
             side.extend(kinds(language));
         }
 
-        let saved = self.saved_configs();
-
-        if !saved.is_empty() {
-            side.push(heading("Saved".to_string()));
-            side.extend(saved.iter().map(|entry| SideItem { key: format!("{SAVED}{}", entry.name), label: entry.name.clone(), heading: false }));
+        for scope in Scope::BOTH {
+            let saved = self.saved_configs(scope);
+            side.extend((!saved.is_empty()).then(|| heading(format!("Saved \u{2014} {}", scope.label()))));
+            side.extend(saved.iter().map(|entry| SideItem { key: saved_key(scope, &entry.name), label: entry.name.clone(), heading: false }));
         }
 
         side
     }
 
     /// Opens the dialog on the first kind of configuration, or on the
-    /// saved configuration called `name`.
+    /// saved configuration called `name` (this project's before one
+    /// kept for all projects).
     pub fn open_run_form(&mut self, name: Option<&str>) -> Result<(), String> {
         self.workspace.as_ref().ok_or("open a project first: run configurations are kept in its .aide folder")?;
         let mut form = Form::new(FormKind::RunConfigs, "Run Configurations");
         form.side = self.run_form_side();
-        let wanted = name.map(|name| format!("{SAVED}{name}"));
-        let at = form.side.iter().position(|item| !item.heading && wanted.as_ref().is_none_or(|wanted| *wanted == item.key));
+        let wanted = |item: &&SideItem| name.is_none_or(|name| saved_of(&item.key).is_some_and(|(_, saved)| saved == name));
+        let at = form.side.iter().filter(|item| !item.heading).find(wanted).and_then(|item| form.side.iter().position(|other| other == item));
         self.show_form(form);
         self.choose_run_form_side(at.ok_or("there is no such run configuration")?);
         Ok(())
@@ -158,20 +178,20 @@ impl Ide {
 
     /// Shows the form of the `index`-th entry of the list.
     fn choose_run_form_side(&mut self, index: usize) {
-        let saved = self.saved_configs();
+        let Some(key) = self.modals.form.as_ref().and_then(|form| form.side.get(index)).filter(|item| !item.heading).map(|item| item.key.clone()) else {
+            return;
+        };
+        let facts = self.run_facts();
+        let saved = saved_of(&key).and_then(|(scope, name)| self.saved_configs(scope).into_iter().find(|entry| entry.name == name).map(|entry| (scope, entry)));
+        let fields = match (&saved, key.strip_prefix(NEW).and_then(run_templates::find)) {
+            (Some((scope, entry)), _) => saved_fields(&facts, (*scope, entry)),
+            (None, Some(template)) => (template.fields)(&facts).into_iter().chain(common_fields(&facts, template.language)).collect(),
+            (None, None) => return,
+        };
         let Some(form) = &mut self.modals.form else {
             return;
         };
-        let Some(item) = form.side.get(index).filter(|item| !item.heading) else {
-            return;
-        };
-        let entry = item.key.strip_prefix(SAVED).and_then(|name| saved.iter().find(|entry| entry.name == name));
-        let fields = match (entry, item.key.strip_prefix(NEW).and_then(run_templates::find)) {
-            (Some(entry), _) => saved_fields(entry),
-            (None, Some(template)) => (template.fields)().into_iter().chain(common_fields()).collect(),
-            (None, None) => return,
-        };
-        form.buttons = buttons(entry.is_some());
+        form.buttons = buttons(saved.is_some());
         form.side_selected = index;
         form.set_fields(fields);
         (form.note, form.error) = preview(form);
@@ -179,55 +199,42 @@ impl Ide {
         form.error.clear();
     }
 
-    /// Writes the form to `.aide/run.toml`: a new configuration, or the
-    /// saved one it was opened on. Returns the configuration's name.
-    fn save_run_form(&mut self) -> Result<String, String> {
+    /// The saved configuration the form was opened on, and where the
+    /// form says to keep what it describes.
+    fn run_form_places(&self) -> Result<(Option<(Scope, String)>, Scope), String> {
         let form = self.modals.form.as_ref().ok_or("no dialog is open")?;
-        let entry = entry_of(form)?;
-        let old = form.side.get(form.side_selected).and_then(|item| item.key.strip_prefix(SAVED)).map(str::to_string);
-
-        match old {
-            None => self.add_run_config(entry),
-            Some(old) => self.replace_run_config(&old, Some(entry)).map(Option::unwrap_or_default),
-        }
+        let old = form.side.get(form.side_selected).and_then(|item| saved_of(&item.key)).map(|(scope, name)| (scope, name.to_string()));
+        Ok((old, Scope::from_label(&form.value(SCOPE))))
     }
 
-    /// Changes (or, without `entry`, deletes) the saved configuration
-    /// `old`; returns the name it has now.
-    pub fn replace_run_config(&mut self, old: &str, entry: Option<CustomConfig>) -> Result<Option<String>, String> {
-        let text = self.custom_configs_text().ok_or("the project has no .aide/run.toml")?;
-        let taken = |name: &str| name != old && self.run.config(name).is_some();
+    /// Writes the form to the `run.toml` it is for: a new configuration,
+    /// or the saved one it was opened on, moved when its place changed.
+    /// Returns the configuration's name.
+    fn save_run_form(&mut self) -> Result<String, String> {
+        let entry = entry_of(self.modals.form.as_ref().ok_or("no dialog is open")?)?;
 
-        if let Some(name) = entry.as_ref().map(|entry| entry.name.as_str()).filter(|name| taken(name)) {
-            return Err(format!("a run configuration called `{name}` already exists"));
+        match self.run_form_places()? {
+            (None, scope) => self.add_run_config_in(scope, entry),
+            (Some((from, old)), scope) if from == scope => self.replace_run_config((scope, &old), Some(entry)).map(Option::unwrap_or_default),
+            (Some((from, old)), scope) => {
+                let name = self.add_run_config_in(scope, entry)?;
+                self.replace_run_config((from, &old), None)?;
+                self.run.selected = Some(name.clone());
+                self.set_status(format!("Moved run configuration {name} to {}", scope.label()));
+                Ok(name)
+            }
         }
-
-        let changed = rewrite_custom(&text, old, entry.as_ref())?;
-        let root = self.workspace.as_ref().map(|workspace| workspace.root.clone()).unwrap_or_default();
-        aide_runner::parse_custom(&changed, &root)?;
-        self.write_custom_file(&changed)?;
-        let name = entry.map(|entry| entry.name);
-        self.run.selected = name.clone().or_else(|| self.run.selected.take().filter(|selected| selected != old));
-        self.discover_run_configs();
-        self.set_status(match &name {
-            Some(name) => format!("Saved run configuration {name}"),
-            None => format!("Deleted run configuration {old}"),
-        });
-        Ok(name)
     }
 
     fn press_run_form_button(&mut self, key: &str) -> Result<(), String> {
+        let (old, scope) = self.run_form_places()?;
+
         match key {
             "cancel" => {}
-            "file" => self.edit_run_configs()?,
+            "file" => self.edit_run_configs(scope)?,
             "delete" => {
-                let old = self
-                    .modals
-                    .form
-                    .as_ref()
-                    .and_then(|form| form.side.get(form.side_selected))
-                    .and_then(|item| item.key.strip_prefix(SAVED).map(str::to_string));
-                self.replace_run_config(&old.ok_or("this configuration is not saved yet")?, None)?;
+                let (from, name) = old.ok_or("this configuration is not saved yet")?;
+                self.replace_run_config((from, &name), None)?;
             }
             "run" => {
                 let name = self.save_run_form()?;
@@ -274,7 +281,10 @@ mod tests {
 
     fn ide() -> Ide {
         let host = MockProcessHost::new().on("cargo metadata", MockRun::failing("no cargo here", 1));
-        let fs = MemoryFs::new().with_file("/w/Cargo.toml", "[package]\nname = \"w\"\n").with_file("/w/tools/go.mod", "module tools\n");
+        let fs = MemoryFs::new()
+            .with_file("/w/Cargo.toml", "[package]\nname = \"w\"\n")
+            .with_file("/w/tools/go.mod", "module tools\n")
+            .with_file("/w/tools/gen/main.go", "package main\n");
         let mut ide = Ide::new(test_services_with(fs, host));
         ide.open_folder("/w").unwrap();
         ide.tick();
@@ -317,7 +327,10 @@ mod tests {
         fill(&mut ide, "args", "--port 8080");
         fill(&mut ide, "env", "RUST_LOG=debug; PORT=1");
         let exe = std::env::consts::EXE_SUFFIX;
-        assert_eq!(ide.modals.form.as_ref().unwrap().note, format!("Runs: cargo build -p api  \u{2192}  target/debug/api{exe} --port 8080"));
+        assert_eq!(
+            ide.modals.form.as_ref().unwrap().note,
+            format!("Runs: cargo build -p api  \u{2192}  target/debug/api{exe} --port 8080   \u{00B7}   saved for this project")
+        );
         fill(&mut ide, "name", "Serve");
         ide.form_key(&KeyPress { key: Key::Enter, modifiers: Modifiers::NONE, text: None });
         assert!(ide.modals.form.is_none(), "saving closes the dialog");
@@ -350,7 +363,7 @@ mod tests {
         fill(&mut ide, "env", "oops");
         assert!(ide.modals.form.as_ref().unwrap().error.contains("`oops` is not NAME=value"));
         ide.click_form(Some(Target::FormButton(3)));
-        assert!(ide.modals.form.is_some() && ide.custom_configs_text().is_none());
+        assert!(ide.modals.form.is_some() && ide.custom_configs_text(Scope::Project).is_none());
     }
 
     #[test]
@@ -384,5 +397,44 @@ mod tests {
         let env = parse_env(" A=1 ;B = two words; ").unwrap();
         assert_eq!(show_env(&env), "A=1; B=two words");
         assert!(parse_env("=x").is_err() && parse_env("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_configuration_is_saved_for_all_projects_and_moved_back_to_this_one() {
+        let mut ide = ide();
+        ide.open_run_form(None).unwrap();
+        choose(&mut ide, "Command");
+        fill(&mut ide, "command", "make lint");
+        ide.modals.form.as_mut().unwrap().set("scope", "all projects").unwrap();
+        ide.click_form(Some(Target::FormButton(3)));
+        assert!(ide.custom_configs_text(Scope::Project).is_none());
+        assert_eq!(ide.saved_configs(Scope::All)[0].command, "make lint");
+        ide.tick();
+        ide.open_run_form(Some("make lint")).unwrap();
+        let form = ide.modals.form.as_ref().unwrap();
+        assert_eq!(form.side.iter().rfind(|item| item.heading).unwrap().label, "Saved \u{2014} all projects");
+        assert_eq!(form.value("scope"), "all projects");
+        assert!(form.note.ends_with("saved for all projects"), "{}", form.note);
+        ide.modals.form.as_mut().unwrap().set("scope", "this project").unwrap();
+        ide.click_form(Some(Target::FormButton(3)));
+        assert_eq!((saved(&ide).len(), ide.saved_configs(Scope::All).len()), (1, 0), "it moved");
+        assert_eq!((ide.run.selected.as_deref(), ide.status.as_str()), (Some("make lint"), "Moved run configuration make lint to this project"));
+    }
+
+    #[test]
+    fn fields_list_what_the_project_has_and_a_choice_sets_the_folder_too() {
+        let mut ide = ide();
+        ide.open_run_form(None).unwrap();
+        choose(&mut ide, "Go run");
+        let at = |ide: &Ide, key: &str| ide.modals.form.as_ref().unwrap().fields.iter().position(|field| field.key == key).unwrap();
+        let cwd = at(&ide, "cwd");
+        assert_eq!(ide.modals.form.as_ref().unwrap().fields[cwd].options[0].value, "tools");
+        let package = at(&ide, "package");
+        ide.click_form(Some(Target::FormField(package)));
+        assert_eq!(ide.modals.form.as_ref().unwrap().offered()[0].detail, "in tools");
+        ide.click_form(Some(Target::FormOption(0)));
+        let form = ide.modals.form.as_ref().unwrap();
+        assert_eq!((form.value("package"), form.value("cwd")), ("./gen".to_string(), "tools".to_string()));
+        assert!(form.note.starts_with("Runs: go run ./gen"), "{}", form.note);
     }
 }

@@ -2,6 +2,7 @@ use super::window::toggle_tool_window;
 use crate::ide::Ide;
 use crate::popup::PopupMode;
 use crate::run::{resolve_tool_path, ExitInfo};
+use crate::run_custom::Scope;
 use aide_runner::{Action, Problem, RunConfig, Severity, TestResult};
 use aide_tools::{JsonSchema, Level, NoArgs, Outcome, Registry, ToolError, ToolSpec};
 use serde::{Deserialize, Serialize};
@@ -304,10 +305,20 @@ fn register_custom(registry: &mut Registry<Ide>) {
         Ok(())
     });
     let file = "Opens the project's .aide/run.toml (creating it with an explanation of the format); saving it reloads the configurations.";
-    registry.add(ToolSpec::new("run.edit_configurations_file", Level::Edit, file).command("Open Run Configurations File"), |ide: &mut Ide, _: NoArgs| {
-        ide.edit_run_configs().map_err(ToolError::failed)
+    registry.add(ToolSpec::new("run.edit_configurations_file", Level::Edit, file).command("Open Run Configurations File"), |ide: &mut Ide, args: ScopeArgs| {
+        ide.edit_run_configs(args.scope.unwrap_or_default()).map_err(ToolError::failed)
+    });
+    let shared = "Like run.add_configuration, but kept in AIDE's user folder for all projects; a project's configuration of the same name is used instead.";
+    registry.add(ToolSpec::new("run.add_shared_configuration", Level::Edit, shared), |ide: &mut Ide, args: aide_runner::CustomConfig| {
+        ide.add_run_config_in(Scope::All, args).map_err(ToolError::failed)
     });
     register_dialog(registry);
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct ScopeArgs {
+    /// `project` (default): .aide/run.toml of the project; `all`: run.toml of the user folder, for all projects.
+    scope: Option<Scope>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -322,27 +333,33 @@ struct UpdateArgs {
     name: String,
     /// What it becomes (see run.add_configuration).
     configuration: aide_runner::CustomConfig,
+    /// Where it is saved: `project` (default) or `all`.
+    scope: Option<Scope>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 struct RemoveArgs {
     /// The saved configuration to delete.
     name: String,
+    /// Where it is saved: `project` (default) or `all`.
+    scope: Option<Scope>,
 }
 
 /// The Run Configurations dialog, and changing saved configurations.
 fn register_dialog(registry: &mut Registry<Ide>) {
     let dialog = "Opens the Run Configurations dialog: a form per kind of configuration (Cargo, Go, CMake, Make, any command), the kinds for the \
-                  project's languages first, and the saved configurations to change or delete. See form.state for what it shows.";
+                  project's languages first, fields that list what the project has (packages, targets, folders), a choice between this project and \
+                  all projects, and the saved configurations to change or delete. See form.state for what it shows.";
     registry.add(ToolSpec::new("run.edit_configurations", Level::Edit, dialog).command("Edit Run Configurations..."), |ide: &mut Ide, args: DialogArgs| {
         ide.open_run_form(args.name.as_deref()).map_err(ToolError::failed)
     });
-    let update = "Replaces a configuration saved in .aide/run.toml (it may get a new name) and selects it.";
+    let update = "Replaces a saved configuration (it may get a new name) and selects it.";
     registry.add(ToolSpec::new("run.update_configuration", Level::Edit, update), |ide: &mut Ide, args: UpdateArgs| {
-        ide.replace_run_config(&args.name, Some(args.configuration)).map(Option::unwrap_or_default).map_err(ToolError::failed)
+        let saved = (args.scope.unwrap_or_default(), args.name.as_str());
+        ide.replace_run_config(saved, Some(args.configuration)).map(Option::unwrap_or_default).map_err(ToolError::failed)
     });
-    let remove = "Deletes a configuration saved in .aide/run.toml.";
+    let remove = "Deletes a saved configuration.";
     registry.add(ToolSpec::new("run.remove_configuration", Level::Edit, remove), |ide: &mut Ide, args: RemoveArgs| {
-        ide.replace_run_config(&args.name, None).map(|_| ()).map_err(ToolError::failed)
+        ide.replace_run_config((args.scope.unwrap_or_default(), &args.name), None).map(|_| ()).map_err(ToolError::failed)
     });
 }

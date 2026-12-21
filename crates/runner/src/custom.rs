@@ -195,6 +195,28 @@ pub fn with_custom(mut discovery: Discovery, text: Option<&str>, root: &str) -> 
     discovery
 }
 
+/// What starts the file of the configurations kept for every project.
+pub const SHARED_TEMPLATE: &str = "# Run configurations for every project (this file is in AIDE's user folder).\n\
+# A configuration of the same name in a project's .aide/run.toml is used instead.\n\
+# Folders (cwd, program) are relative to the project that is open.\n";
+
+/// Puts the user's configurations before the detected ones: those of
+/// the project first, then those kept for every project. A project's
+/// configuration hides one of the same name kept for every project.
+pub fn with_layers(discovery: Discovery, project: Option<&str>, shared: Option<&str>, root: &str) -> Discovery {
+    let detected = discovery.warnings.len();
+    let mut found = with_custom(discovery, shared, root);
+    let said = found.warnings.len() - detected;
+
+    for warning in found.warnings.iter_mut().take(said) {
+        *warning = warning.replacen(CUSTOM_FILE, "run.toml for all projects", 1);
+    }
+
+    let own = project.and_then(|text| custom_entries(text).ok()).unwrap_or_default();
+    found.configs.retain(|config| config.toolchain != Toolchain::Custom || !own.iter().any(|entry| entry.name == config.name));
+    with_custom(found, project, root)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,6 +256,21 @@ mod tests {
         let found = with_custom(Discovery { configs: vec![RunConfig::new("cargo run", Action::Run, Toolchain::Cargo)], warnings: vec![] }, Some(&twice), "/w");
         assert_eq!(found.configs.iter().map(|config| config.name.as_str()).collect::<Vec<_>>(), ["Run it", "Vet", "cargo run"]);
         assert_eq!(with_custom(Discovery::default(), Some("nonsense"), "/w").warnings.len(), 1);
+    }
+
+    #[test]
+    fn the_project_comes_first_and_hides_what_all_projects_have_under_the_same_name() {
+        let entry = |name: &str, command: &str| CustomConfig { name: name.into(), command: command.into(), ..Default::default() };
+        let shared = append_custom(Some(&append_custom(Some(SHARED_TEMPLATE), &entry("Lint", "make lint")).unwrap()), &entry("Fmt", "make fmt")).unwrap();
+        let project = append_custom(None, &entry("Lint", "cargo clippy")).unwrap();
+        let detected = || Discovery { configs: vec![RunConfig::new("cargo run", Action::Run, Toolchain::Cargo)], warnings: vec![] };
+        let found = with_layers(detected(), Some(&project), Some(&shared), "/w");
+        let shown: Vec<(&str, &str)> =
+            found.configs.iter().map(|config| (config.name.as_str(), config.steps.first().map_or("", |step| step.program.as_str()))).collect();
+        assert_eq!(shown, [("Lint", "cargo"), ("Fmt", "make"), ("cargo run", "")]);
+        assert_eq!(with_layers(detected(), None, Some(&shared), "/w").configs.len(), 3);
+        let broken = with_layers(detected(), Some("nonsense"), Some("more nonsense"), "/w");
+        assert!(broken.warnings[0].starts_with(CUSTOM_FILE) && broken.warnings[1].starts_with("run.toml for all projects"), "{:?}", broken.warnings);
     }
 
     #[test]

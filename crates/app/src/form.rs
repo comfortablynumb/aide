@@ -21,6 +21,23 @@ pub enum Control {
     Heading,
 }
 
+/// A value a text field offers in the list under it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Suggestion {
+    pub value: String,
+    /// Shown dimmed beside the value: where it comes from.
+    pub detail: String,
+    /// Another field (key, value) that taking the suggestion fills in
+    /// too, e.g. the folder a package is in.
+    pub fills: Option<(String, String)>,
+}
+
+impl Suggestion {
+    pub fn new(value: &str, detail: &str) -> Self {
+        Self { value: value.into(), detail: detail.into(), fills: None }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Field {
     pub key: String,
@@ -28,11 +45,23 @@ pub struct Field {
     /// Help for the row; action rows show it beside their label.
     pub hint: String,
     pub control: Control,
+    /// What a text field offers to choose from; anything may be typed.
+    pub options: Vec<Suggestion>,
 }
 
 impl Field {
     pub fn text(key: &str, label: &str, hint: &str) -> Self {
-        Self { key: key.into(), label: label.into(), hint: hint.into(), control: Control::Text(String::new()) }
+        Self { key: key.into(), label: label.into(), hint: hint.into(), control: Control::Text(String::new()), options: Vec::new() }
+    }
+
+    /// The same text field offering `options`.
+    pub fn offering(mut self, options: Vec<Suggestion>) -> Self {
+        if !options.is_empty() {
+            self.hint = format!("{} \u{2014} Down lists what the project has", self.hint);
+        }
+
+        self.options = options;
+        self
     }
 
     pub fn check(key: &str, label: &str, hint: &str) -> Self {
@@ -115,18 +144,86 @@ pub struct Form {
     pub note: String,
     /// What is wrong with what was entered.
     pub error: String,
+    /// True while the suggestions of the focused field are listed, and
+    /// the one the keyboard is on.
+    pub listing: bool,
+    pub picked: Option<usize>,
 }
 
 impl Form {
     pub fn new(kind: FormKind, title: &str) -> Self {
         let (side, fields, buttons) = (Vec::new(), Vec::new(), Vec::new());
-        Self { kind, title: title.into(), side, side_selected: 0, fields, focus: 0, buttons, note: String::new(), error: String::new() }
+        let (note, error) = (String::new(), String::new());
+        Self { kind, title: title.into(), side, side_selected: 0, fields, focus: 0, buttons, note, error, listing: false, picked: None }
     }
 
     /// Replaces the rows and puts the keyboard on the first usable one.
     pub fn set_fields(&mut self, fields: Vec<Field>) {
         self.fields = fields;
         self.focus = self.fields.iter().position(|field| field.control != Control::Heading).unwrap_or(0);
+        self.close_list();
+    }
+
+    fn close_list(&mut self) {
+        (self.listing, self.picked) = (false, None);
+    }
+
+    fn has_options(&self) -> bool {
+        self.fields.get(self.focus).is_some_and(|field| !field.options.is_empty() && matches!(field.control, Control::Text(_)))
+    }
+
+    /// The suggestions listed under the focused field: those that
+    /// contain what is typed, or all once one of them is in the field.
+    pub fn offered(&self) -> Vec<&Suggestion> {
+        let Some(Field { control: Control::Text(text), options, .. }) = self.fields.get(self.focus).filter(|_| self.listing) else {
+            return Vec::new();
+        };
+        let typed = text.trim().to_lowercase();
+        let exact = options.iter().any(|option| option.value.to_lowercase() == typed);
+        options.iter().filter(|option| exact || option.value.to_lowercase().contains(&typed)).collect()
+    }
+
+    /// Puts the `index`-th listed suggestion in the field, and what it
+    /// fills in besides.
+    fn accept(&mut self, index: usize) -> FormEvent {
+        let Some(chosen) = self.offered().get(index).map(|option| (*option).clone()) else {
+            return FormEvent::None;
+        };
+        self.fields[self.focus].control = Control::Text(chosen.value);
+
+        if let Some((at, value)) = chosen.fills.and_then(|(key, value)| self.fields.iter().position(|field| field.key == key).map(|at| (at, value))) {
+            self.fields[at].control = Control::Text(value);
+        }
+
+        self.close_list();
+        FormEvent::Changed
+    }
+
+    /// Keys of the list of suggestions: Down opens it and moves in it,
+    /// Up leaves it at its top, Enter takes the suggestion, Escape
+    /// closes it. `None` when the key is not for the list.
+    fn list_key(&mut self, press: &KeyPress) -> Option<FormEvent> {
+        if press.modifiers.alt || !self.has_options() {
+            return None;
+        }
+
+        if !self.listing && press.key == Key::Down {
+            self.listing = true;
+        }
+
+        let count = self.offered().len();
+
+        match (press.key, self.picked) {
+            _ if count == 0 => return None,
+            (Key::Escape, _) => self.close_list(),
+            (Key::Down, picked) => self.picked = Some(picked.map_or(0, |at| (at + 1).min(count - 1))),
+            (Key::Up, Some(at)) if at > 0 => self.picked = Some(at - 1),
+            (Key::Up, _) => self.close_list(),
+            (Key::Enter, Some(at)) => return Some(self.accept(at)),
+            _ => return None,
+        }
+
+        Some(FormEvent::None)
     }
 
     fn field(&self, key: &str) -> Option<&Field> {
@@ -162,6 +259,7 @@ impl Form {
 
             if self.fields[at as usize].control != Control::Heading {
                 self.focus = at as usize;
+                self.close_list();
                 return;
             }
         }
@@ -203,6 +301,8 @@ impl Form {
         match self.fields.get_mut(self.focus).map(|field| &mut field.control) {
             Some(Control::Text(value)) => {
                 value.extend(text.chars().filter(|c| !c.is_control()));
+                // Typing narrows the suggestions down.
+                (self.listing, self.picked) = (true, None);
                 FormEvent::Changed
             }
             _ => FormEvent::None,
@@ -213,6 +313,7 @@ impl Form {
         match self.fields.get_mut(self.focus).map(|field| &mut field.control) {
             Some(Control::Text(value)) => {
                 value.pop();
+                (self.listing, self.picked) = (true, None);
                 FormEvent::Changed
             }
             _ => FormEvent::None,
@@ -233,13 +334,19 @@ impl Form {
         let at = at.ok_or_else(|| format!("the form has no field `{key}` to fill in"))?;
         self.fields[at] = self.fields[at].clone().with(value);
         self.focus = at;
+        self.close_list();
         Ok(())
     }
 
-    /// Up, Down and Tab move between the rows (with Alt: in the list),
+    /// Up, Down and Tab move between the rows (with Alt: in the list
+    /// on the left; in a field that offers suggestions Down lists them),
     /// Left, Right and Space change a choice or a switch, Enter presses
     /// the main button or the action row, Escape closes.
     pub fn key(&mut self, press: &KeyPress) -> FormEvent {
+        if let Some(event) = self.list_key(press) {
+            return event;
+        }
+
         let back = press.modifiers.shift;
         let is_text = matches!(self.fields.get(self.focus).map(|field| &field.control), Some(Control::Text(_)));
 
@@ -267,9 +374,17 @@ impl Form {
 
     /// A mouse press on a part of the form; anywhere outside closes it.
     pub fn click(&mut self, target: Option<&Target>) -> FormEvent {
+        if let Some(Target::FormOption(index)) = target {
+            return self.accept(*index);
+        }
+
+        self.close_list();
+
         match target {
             Some(Target::FormField(index)) => {
                 self.focus = (*index).min(self.fields.len().saturating_sub(1));
+                // A click on a field lists what it offers.
+                self.listing = self.has_options();
 
                 match self.fields.get(*index).map(|field| (&field.control, field.key.clone())) {
                     Some((Control::Action, key)) => FormEvent::Act(key),
@@ -398,6 +513,40 @@ mod tests {
         assert_eq!(form.focus, 1, "past the last row the first one follows");
         assert_eq!(form.insert("x\ny"), FormEvent::Changed);
         assert_eq!(form.value("name"), "a bxy", "pasted line breaks are left out");
+    }
+
+    #[test]
+    fn a_field_offers_suggestions_that_typing_narrows_and_enter_or_a_click_takes() {
+        let mut form = form();
+        let api = Suggestion { fills: Some(("folder".into(), "services".into())), ..Suggestion::new("api", "services/api") };
+        form.set_fields(vec![
+            Field::text("package", "Package", "the crate").offering(vec![api, Suggestion::new("app", ""), Suggestion::new("web", "")]),
+            Field::text("folder", "Folder", ""),
+        ]);
+        assert!(form.offered().is_empty() && form.hint().ends_with("Down lists what the project has"));
+        assert_eq!(form.key(&press(Key::Down)), FormEvent::None);
+        assert_eq!((form.offered().len(), form.picked, form.focus), (3, Some(0), 0), "Down opens the list instead of leaving the field");
+        form.key(&press(Key::Up));
+        assert!(!form.listing, "Up at the top closes it");
+        form.key(&typed("a"));
+        form.key(&typed("p"));
+        assert_eq!(form.offered().iter().map(|option| option.value.as_str()).collect::<Vec<_>>(), ["api", "app"]);
+        assert_eq!(form.key(&press(Key::Enter)), FormEvent::Button("save"), "nothing is picked yet");
+        form.key(&press(Key::Down));
+        assert_eq!(form.key(&press(Key::Enter)), FormEvent::Changed);
+        assert_eq!((form.value("package"), form.value("folder"), form.listing), ("api".to_string(), "services".to_string(), false));
+        assert_eq!(form.click(Some(&Target::FormField(0))), FormEvent::None);
+        assert_eq!(form.offered().len(), 3, "with a suggestion in the field all are listed again");
+        assert_eq!(form.click(Some(&Target::FormOption(2))), FormEvent::Changed);
+        assert_eq!(form.value("package"), "web");
+        form.click(Some(&Target::FormField(0)));
+        assert_eq!(form.key(&press(Key::Escape)), FormEvent::None, "Escape closes the list first");
+        assert_eq!(form.key(&press(Key::Escape)), FormEvent::Close);
+        form.click(Some(&Target::FormField(0)));
+        form.key(&press(Key::Tab));
+        assert_eq!((form.focus, form.listing), (1, false));
+        assert_eq!(form.key(&press(Key::Down)), FormEvent::None);
+        assert_eq!(form.focus, 0, "a field without suggestions lets Down move on");
     }
 
     #[test]

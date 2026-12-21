@@ -87,6 +87,8 @@ pub enum Target {
         forward: bool,
     },
     FormSide(usize),
+    /// A suggestion listed under a text field.
+    FormOption(usize),
     FormButton(usize),
     FormClose,
     FormArea,
@@ -116,7 +118,7 @@ impl Target {
 
     /// Whether the target is a part of a form dialog.
     pub fn is_form(&self) -> bool {
-        let part = matches!(self, Target::FormField(_) | Target::FormStep { .. } | Target::FormSide(_) | Target::FormButton(_));
+        let part = matches!(self, Target::FormField(_) | Target::FormStep { .. } | Target::FormSide(_) | Target::FormButton(_) | Target::FormOption(_));
         part || matches!(self, Target::FormClose | Target::FormArea | Target::FormBackdrop)
     }
 

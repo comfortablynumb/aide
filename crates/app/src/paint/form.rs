@@ -19,6 +19,8 @@ const FOOTER: f32 = 100.0;
 const LABEL: f32 = 170.0;
 const STEP: f32 = 24.0;
 const MARGIN: f32 = 18.0;
+const OPTION: f32 = 24.0;
+const OPTIONS_SHOWN: usize = 8;
 
 fn row_height(field: &Field) -> f32 {
     if field.control == Control::Heading {
@@ -55,6 +57,7 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
     painter.fill(frame, painter.theme.popup_bg);
     painter.scene.hit(frame, Target::FormArea);
     painter.scene.node("dialog", &form.title, frame);
+    let whole = frame;
 
     if !ide.modals.detached {
         paint_title(painter, frame.take_top(TITLE), &form.title);
@@ -66,7 +69,15 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
         paint_side(painter, frame.take_left(SIDE), form);
     }
 
-    paint_fields(painter, frame, form);
+    let field = paint_fields(painter, frame, form);
+
+    if let Some(field) = field {
+        // One layer up, so that the text of the rows under the list does
+        // not show through it.
+        painter.scene.set_layer(Layer::Tooltip);
+        paint_options(painter, (field, whole), form);
+    }
+
     painter.scene.set_layer(Layer::Base);
 }
 
@@ -103,13 +114,14 @@ fn paint_side(painter: &mut Painter, side: Rect, form: &Form) {
     }
 }
 
-fn paint_fields(painter: &mut Painter, mut area: Rect, form: &Form) {
+/// Paints the rows; returns where the text field that has the keyboard is.
+fn paint_fields(painter: &mut Painter, mut area: Rect, form: &Form) -> Option<Rect> {
     area.take_top(6.0);
+    let mut typing = None;
 
     for (index, field) in form.fields.iter().enumerate() {
         let row = area.take_top(row_height(field));
         let focused = index == form.focus;
-        let control = Rect::new(row.x + MARGIN + LABEL, row.y + 4.0, row.w - LABEL - MARGIN * 2.0, row.h - 8.0);
 
         match &field.control {
             Control::Heading => {
@@ -121,9 +133,7 @@ fn paint_fields(painter: &mut Painter, mut area: Rect, form: &Form) {
                 painter.widget(row, Target::FormField(index), "button", &field.label);
                 continue;
             }
-            Control::Text(text) => paint_text(painter, control, (text, focused)),
-            Control::Choice { options, selected } => paint_choice(painter, control, (index, options.get(*selected).map(String::as_str).unwrap_or_default())),
-            Control::Check(on) => paint_switch(painter, control, *on),
+            _ => {}
         }
 
         if focused {
@@ -131,7 +141,64 @@ fn paint_fields(painter: &mut Painter, mut area: Rect, form: &Form) {
         }
 
         painter.ui_text(row, row.x + MARGIN, &field.label, painter.theme.text);
+        // The row first: the arrows of a choice are clicked over it.
         painter.widget(row, Target::FormField(index), "field", &format!("{}: {}", field.label, form.value(&field.key)));
+        let control = Rect::new(row.x + MARGIN + LABEL, row.y + 4.0, row.w - LABEL - MARGIN * 2.0, row.h - 8.0);
+        paint_control(painter, control, (index, field, focused));
+        typing = typing.or((focused && matches!(field.control, Control::Text(_))).then_some(control));
+    }
+
+    typing
+}
+
+/// The part of a row that holds its value.
+fn paint_control(painter: &mut Painter, control: Rect, (index, field, focused): (usize, &Field, bool)) {
+    match &field.control {
+        Control::Text(text) => {
+            paint_text(painter, control, (text, focused));
+
+            if !field.options.is_empty() {
+                let arrow = Rect::new(control.right() - 24.0, control.y, 24.0, control.h);
+                painter.ui_text_centered(arrow, "\u{25BE}", painter.theme.text_dim);
+            }
+        }
+        Control::Choice { options, selected } => paint_choice(painter, control, (index, options.get(*selected).map(String::as_str).unwrap_or_default())),
+        Control::Check(on) => paint_switch(painter, control, *on),
+        Control::Action | Control::Heading => {}
+    }
+}
+
+/// The suggestions of the focused field, listed under it (above it
+/// when there is more room there), scrolled to the one picked.
+fn paint_options(painter: &mut Painter, (field, frame): (Rect, Rect), form: &Form) {
+    let offered = form.offered();
+    let (below, above) = (frame.bottom() - field.bottom() - 6.0, field.y - frame.y - 6.0);
+    let up = below < OPTION * 3.0 && above > below;
+    let fits = ((if up { above } else { below } / OPTION).floor() as usize).clamp(1, OPTIONS_SHOWN);
+    let shown = offered.len().min(fits);
+
+    if shown == 0 {
+        return;
+    }
+
+    let height = shown as f32 * OPTION;
+    let list = Rect::new(field.x, if up { field.y - height - 1.0 } else { field.bottom() + 1.0 }, field.w, height);
+    painter.fill(list.inset(-1.0), painter.theme.accent);
+    painter.fill(list, painter.theme.popup_bg);
+    painter.scene.hit(list, Target::FormArea);
+    let first = (form.picked.unwrap_or(0) + 1).saturating_sub(shown);
+
+    for (position, (index, option)) in offered.iter().enumerate().skip(first).take(shown).enumerate() {
+        let row = Rect::new(list.x, list.y + position as f32 * OPTION, list.w, OPTION);
+
+        if form.picked == Some(index) {
+            painter.fill(row, painter.theme.selection);
+        }
+
+        painter.ui_text(row, row.x + 8.0, &option.value, painter.theme.text);
+        let after = row.x + 8.0 + painter.ui_width(&option.value) + 14.0;
+        painter.ui_text(row, after, &tail(painter, &option.detail, row.right() - after - 8.0), painter.theme.text_dim);
+        painter.widget(row, Target::FormOption(index), "option", &option.value);
     }
 }
 

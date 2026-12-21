@@ -210,11 +210,28 @@ The chooser in the top bar (Alt+Shift+F10) lists the detected configurations; yo
 | Any project | Command | command, kind, build first, program to debug | whatever you type |
 
 - The groups of the languages found in the project (a `Cargo.toml`, `go.mod`, `CMakeLists.txt` or `Makefile` anywhere in it) come first, marked "in this project"; the others follow, and **Saved** lists your configurations to change or delete.
-- Every form also has **Name** (empty: the command), **Working folder** (relative to the project) and **Environment** (`RUST_LOG=debug; PORT=8080`).
-- The line under the form shows the command as you fill it in (`Runs: cargo build -p api  →  target/debug/api --port 8080`), or what is wrong in red. **Save** adds the configuration and selects it, **Save and Run** also starts it, **Delete** removes a saved one, **Edit run.toml** opens the file.
-- Keyboard: Up/Down or Tab move between the fields, Alt+Up/Down between the kinds, Left/Right or Space change a choice or switch, Ctrl+V pastes, Enter saves, Escape closes.
+- Every form also has **Name** (empty: the command), **Working folder** (relative to the project), **Environment** (`RUST_LOG=debug; PORT=8080`) and **Save for**.
+- **Save for** chooses where the configuration is kept: **this project** (`.aide/run.toml`) or **all projects** (`run.toml` in AIDE's user folder, shown in every project). A project's configuration hides one of the same name kept for all projects, so a project can override it. Changing the choice on a saved configuration moves it. Folders of a configuration for all projects are relative to the project that is open.
+- Fields marked ▾ list what the project has. Click the field or press Down, type to narrow the list, Enter or a click takes the entry; anything else can still be typed.
 
-They live in `.aide/run.toml` of the project:
+| Field | Lists |
+|---|---|
+| Package (Cargo) | the packages of every `Cargo.toml`, with their folder |
+| Binary | packages that have a `src/main.rs`, and `[[bin]]` names |
+| Features | the `[features]` of the manifests |
+| Cargo arguments | the usual ones: `check`, `build --release`, `clippy --all-targets`, `fmt`, `doc --open`, ... |
+| Package (Go run, Go build) | folders with a `main.go`, named from their module: `./cmd/server` |
+| Packages (Go test) | `./...` of every module and the folders that have tests |
+| Target (CMake) | `add_executable` / `add_library` names |
+| Build folder (CMake) | `build`, `cmake-build-debug`, `cmake-build-release`, `out` where they exist |
+| Target (Make) | the targets of the Makefiles |
+| Working folder | the folders that hold a project of the form's language |
+
+  Taking a package or target also fills in the working folder it must run in (a Cargo workspace's root, the Go module, the folder of the Makefile).
+- The line under the form shows the command as you fill it in (`Runs: cargo build -p api  →  target/debug/api --port 8080`), or what is wrong in red. **Save** adds the configuration and selects it, **Save and Run** also starts it, **Delete** removes a saved one, **Edit run.toml** opens the file of the chosen "Save for".
+- Keyboard: Up/Down or Tab move between the fields, Alt+Up/Down between the kinds, Left/Right or Space change a choice or switch, Ctrl+V pastes, Enter saves, Escape closes (first the list of a field, when it is open).
+
+A project's configurations live in its `.aide/run.toml` (those for all projects in `run.toml` of the user folder, in the same format):
 
 ```toml
 [[configuration]]
@@ -231,7 +248,7 @@ program = "target/debug/api"        # the executable Debug starts, with the comm
 - **Open Run Configurations File** opens the file, creating it with the explanation above; saving it reloads the chooser. A mistake in the file is reported in the status bar and the detected configurations stay.
 - A program given as a relative path (`./api`, `target/debug/app`) is started from the configuration's working folder.
 - Only `name` and `command` are required. Debug needs `program`; `kind = "build"` configurations show their compiler problems, `test` ones their results, like the detected ones.
-- Agents use `run.add_configuration {"name": "Lint", "command": "cargo clippy", "kind": "build"}`, then `run.start {"config": "Lint"}`; `run.update_configuration {"name": "Lint", "configuration": {...}}` and `run.remove_configuration {"name": "Lint"}` change saved ones. To drive the dialog itself: `run.edit_configurations {}` (or `{"name": "Lint"}`), `form.state`, `form.choose {"label": "Go test"}`, `form.set {"field": "package", "value": "./internal/..."}`, `form.press {"label": "Save"}`.
+- Agents use `run.add_configuration {"name": "Lint", "command": "cargo clippy", "kind": "build"}`, then `run.start {"config": "Lint"}`; `run.update_configuration {"name": "Lint", "configuration": {...}}` and `run.remove_configuration {"name": "Lint"}` change saved ones (add `"scope": "all"` for those kept for all projects, which `run.add_shared_configuration` adds). To drive the dialog itself: `run.edit_configurations {}` (or `{"name": "Lint"}`), `form.state`, `form.choose {"label": "Go test"}`, `form.set {"field": "package", "value": "./internal/..."}`, `form.press {"label": "Save"}`.
 
 ### Mouse feedback, tooltips and moving dialogs
 

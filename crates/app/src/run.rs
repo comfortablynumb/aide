@@ -146,10 +146,12 @@ impl Ide {
         let markers: Vec<String> = workspace.index.project_markers().iter().map(|path| path.to_string()).collect();
         let (host, fs) = (self.services.processes.clone(), self.services.fs.clone());
         let (outbox, waker) = (self.run.outbox.clone(), self.waker.clone());
-        let (custom, root) = (self.custom_configs_text(), workspace.root.clone());
+        let custom = crate::run_custom::Scope::BOTH.map(|scope| self.custom_configs_text(scope));
+        let root = workspace.root.clone();
 
         self.services.background.spawn(Box::new(move || {
-            let discovery = aide_runner::with_custom(discover(&markers, host.as_ref(), fs.as_ref()), custom.as_deref(), &root);
+            let [project, shared] = &custom;
+            let discovery = aide_runner::with_layers(discover(&markers, host.as_ref(), fs.as_ref()), project.as_deref(), shared.as_deref(), &root);
 
             if let Ok(outbox) = outbox.lock() {
                 let _ = outbox.send(Message::Discovered(discovery));
