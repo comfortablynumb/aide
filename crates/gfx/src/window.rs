@@ -26,6 +26,9 @@ pub struct WindowConfig {
     pub title: String,
     pub width: f64,
     pub height: f64,
+    /// The window's icon as a PNG file, shown in the title bar and the
+    /// taskbar where the system has them.
+    pub icon_png: Option<&'static [u8]>,
 }
 
 /// The display list of one frame.
@@ -141,7 +144,9 @@ impl ClickTracker {
 
 impl WindowState {
     fn new(event_loop: &ActiveEventLoop, config: &WindowConfig) -> Result<Self, GfxError> {
+        let icon = config.icon_png.and_then(crate::icon::from_png);
         let attributes = Window::default_attributes().with_inner_size(LogicalSize::new(config.width, config.height)).with_title(&config.title);
+        let attributes = crate::icon::in_taskbar(attributes.with_window_icon(icon.clone()), icon);
         let window = Arc::new(event_loop.create_window(attributes).map_err(|error| GfxError::Window(error.to_string()))?);
         let (gpu, surface) = crate::gpu::open_first(|backends| {
             let mut descriptor = wgpu::InstanceDescriptor::new_with_display_handle(Box::new(event_loop.owned_display_handle()));

@@ -5,6 +5,7 @@ mod dialog;
 mod error;
 mod fonts;
 mod gpu;
+mod icon;
 mod keys;
 mod offscreen;
 mod quads;

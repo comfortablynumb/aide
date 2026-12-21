@@ -140,7 +140,8 @@ impl WindowApp for WindowHost {
 
 /// Opens the IDE window and blocks until it closes.
 pub fn run_windowed(host: WindowHost, size: Point) -> Result<(), GfxError> {
-    run_window(WindowConfig { title: "AIDE".to_string(), width: f64::from(size.x), height: f64::from(size.y) }, host)
+    let icon_png = Some(include_bytes!("../../../assets/aide-64.png").as_slice());
+    run_window(WindowConfig { title: "AIDE".to_string(), width: f64::from(size.x), height: f64::from(size.y), icon_png }, host)
 }
 
 /// Runs the IDE without a window; frames are rendered only for screenshots.
