@@ -31,6 +31,7 @@ aide my-project
 - [Project state](#project-state)
 - [Continuous integration and releases](#continuous-integration-and-releases)
 - [What is not included](#what-is-not-included)
+- [License](#license)
 
 ## A quick tour
 
@@ -82,19 +83,21 @@ More screens: [the Open dialog](#several-projects), [Preferences](#preferences),
 
 ## Install
 
-One command downloads the latest release for your system and installs it. The scripts are `install.ps1` and `install.sh` at the top of the repository; they fetch the release with the GitHub CLI (`gh`) when it is signed in, otherwise over HTTPS with the token in `GITHUB_TOKEN` (one of the two is needed while the repository is private).
+One command downloads the latest release for your system and installs it. Nothing else is needed: no Rust toolchain, no account.
 
 Windows (PowerShell), into `%LOCALAPPDATA%\Programs\aide`, added to your `PATH`:
 
 ```powershell
-gh api repos/comfortablynumb/aide/contents/install.ps1 -H "Accept: application/vnd.github.raw" | Out-String | Invoke-Expression
+irm https://raw.githubusercontent.com/comfortablynumb/aide/main/install.ps1 | iex
 ```
 
 Linux (x86_64) and macOS (Apple silicon), into `~/.local/bin`:
 
 ```sh
-gh api repos/comfortablynumb/aide/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
+curl -fsSL https://raw.githubusercontent.com/comfortablynumb/aide/main/install.sh | sh
 ```
+
+The scripts are `install.ps1` and `install.sh` at the top of the repository. The archives they fetch are on the [releases page](https://github.com/comfortablynumb/aide/releases), for installing by hand.
 
 From a checkout, with options:
 
@@ -847,3 +850,7 @@ git push origin v0.2.0
 - Server-sent event streams in the MCP server: responses are plain JSON.
 
 Troubleshooting: if debugging fails at once on Windows with `lldb-dap`, LLVM's build needs `python310.dll`; AIDE offers to install Python 3.10 for it (see "When debugging needs a tool").
+
+## License
+
+[MIT](LICENSE).

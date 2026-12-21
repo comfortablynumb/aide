@@ -5,9 +5,10 @@
 #   AIDE_VERSION=v0.2.0 ./install.sh     that release
 #   AIDE_DIR=/usr/local/bin ./install.sh another folder
 #
-# The release is fetched with the GitHub CLI (`gh`) when it is installed and
-# signed in; otherwise with curl, with the token in GITHUB_TOKEN if there is
-# one (needed while the repository is private).
+# Needs curl and tar. The release is fetched with curl; with the GitHub CLI
+# (`gh`) when it is installed and signed in, and with the token in
+# GITHUB_TOKEN if there is one (both only spare GitHub's limit on anonymous
+# requests).
 set -eu
 
 REPO="comfortablynumb/aide"

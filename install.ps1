@@ -5,9 +5,10 @@
 #   .\install.ps1 -Dir C:\tools\aide   another folder
 #   .\install.ps1 -NoPath              leave PATH alone
 #
-# The release is fetched with the GitHub CLI (`gh`) when it is installed and
-# signed in; otherwise over HTTPS, with the token in GITHUB_TOKEN if there is
-# one (needed while the repository is private).
+# Needs nothing but PowerShell. The release is fetched over HTTPS; with the
+# GitHub CLI (`gh`) when it is installed and signed in, and with the token in
+# GITHUB_TOKEN if there is one (both only spare GitHub's limit on anonymous
+# requests).
 param(
     [string]$Version = "latest",
     [string]$Dir = (Join-Path $env:LOCALAPPDATA "Programs\aide"),
