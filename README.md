@@ -195,7 +195,26 @@ Click a category, then a setting or its arrows to change it. With the keyboard: 
 
 ### Run configurations of your own
 
-The chooser in the top bar (Alt+Shift+F10) lists the detected configurations; yours come first. They live in `.aide/run.toml` of the project:
+The chooser in the top bar (Alt+Shift+F10) lists the detected configurations; yours come first. **Edit Run Configurations...** (the last rows of the chooser, or Find Action) opens a dialog with a form for each kind of configuration:
+
+| Group | Kind | The form asks for | It makes |
+|---|---|---|---|
+| Rust | Cargo run | package, binary, features, release build, program arguments | `cargo run ...`; with a package or binary named: `cargo build ...` first, then `target/debug/<name>`, which Debug starts too |
+| Rust | Cargo test | package, tests named, features | `cargo test -p api parses` |
+| Rust | Cargo command | what follows `cargo` | `cargo clippy --all-targets` (shows compiler problems) |
+| Go | Go run | package, build tags, program arguments | `go run ./cmd/server --port 8080` |
+| Go | Go test | packages, tests matching, verbose, build tags | `go test -v -run TestParse ./...` |
+| Go | Go build | packages, output, build tags | `go build -o bin/api ./cmd/api` |
+| C / C++ | CMake target | build folder, target, program to run, arguments | `cmake --build build --target app`, then the program if one is named |
+| C / C++ | Make target | target, make options, program to run, arguments | `make -j8 all`, then the program if one is named |
+| Any project | Command | command, kind, build first, program to debug | whatever you type |
+
+- The groups of the languages found in the project (a `Cargo.toml`, `go.mod`, `CMakeLists.txt` or `Makefile` anywhere in it) come first, marked "in this project"; the others follow, and **Saved** lists your configurations to change or delete.
+- Every form also has **Name** (empty: the command), **Working folder** (relative to the project) and **Environment** (`RUST_LOG=debug; PORT=8080`).
+- The line under the form shows the command as you fill it in (`Runs: cargo build -p api  →  target/debug/api --port 8080`), or what is wrong in red. **Save** adds the configuration and selects it, **Save and Run** also starts it, **Delete** removes a saved one, **Edit run.toml** opens the file.
+- Keyboard: Up/Down or Tab move between the fields, Alt+Up/Down between the kinds, Left/Right or Space change a choice or switch, Ctrl+V pastes, Enter saves, Escape closes.
+
+They live in `.aide/run.toml` of the project:
 
 ```toml
 [[configuration]]
@@ -208,21 +227,24 @@ build = "cargo build"               # runs first; the command starts only if it 
 program = "target/debug/api"        # the executable Debug starts, with the command's arguments
 ```
 
-- **Add Run Configuration...** (Find Action, or the last rows of the chooser) asks for a command line, saves it under that name and selects it.
-- **Edit Run Configurations...** opens the file, creating it with the explanation above; saving it reloads the chooser. A mistake in the file is reported in the status bar and the detected configurations stay.
+- **Add Run Configuration...** (Find Action, or the last row of the chooser) asks for a command line, saves it under that name and selects it.
+- **Open Run Configurations File** opens the file, creating it with the explanation above; saving it reloads the chooser. A mistake in the file is reported in the status bar and the detected configurations stay.
+- A program given as a relative path (`./api`, `target/debug/app`) is started from the configuration's working folder.
 - Only `name` and `command` are required. Debug needs `program`; `kind = "build"` configurations show their compiler problems, `test` ones their results, like the detected ones.
-- Agents use `run.add_configuration {"name": "Lint", "command": "cargo clippy", "kind": "build"}`, then `run.start {"config": "Lint"}`.
+- Agents use `run.add_configuration {"name": "Lint", "command": "cargo clippy", "kind": "build"}`, then `run.start {"config": "Lint"}`; `run.update_configuration {"name": "Lint", "configuration": {...}}` and `run.remove_configuration {"name": "Lint"}` change saved ones. To drive the dialog itself: `run.edit_configurations {}` (or `{"name": "Lint"}`), `form.state`, `form.choose {"label": "Go test"}`, `form.set {"field": "package", "value": "./internal/..."}`, `form.press {"label": "Save"}`.
 
 ### Mouse feedback, tooltips and moving dialogs
 
 - A control lightens under the mouse and darkens while the button is held on it.
 - Resting the mouse on a control for half a second shows a tooltip: toolbar buttons show the command's name, shortcut and description (e.g. `Close Tab (Ctrl+F4)` and what it does), tabs and tree rows their full path, tool window buttons, search options (`Match case (Alt+C)`) and Preferences rows what they are for. A click or a key press hides it.
-- The Preferences dialog and every popup (Search Everywhere, Find in Files, Go to Line, ...) open in a window of their own with the system's title bar: move it anywhere, also outside the AIDE window or onto another screen. It belongs to the AIDE window (no taskbar button, stays above it), Escape or its close button closes it, and a click in the main window closes it too. Without a window on screen (`--headless`, `--screenshot`) and in `ui.screenshot`, they are drawn inside the IDE window, where the UI tools click and drag them (`ui.drag` on the title row moves them).
+- The Preferences, Run Configurations and Open dialogs and every popup (Search Everywhere, Find in Files, Go to Line, ...) open in a window of their own with the system's title bar: move it anywhere, also outside the AIDE window or onto another screen. It belongs to the AIDE window (no taskbar button, stays above it), Escape or its close button closes it, and a click in the main window closes it too. Without a window on screen (`--headless`, `--screenshot`) and in `ui.screenshot`, they are drawn inside the IDE window, where the UI tools click and drag them (`ui.drag` on the title row moves them).
 - The right end of the status bar shows the memory AIDE uses right now (e.g. `184 MB`), refreshed every two seconds. It is the working set on Windows and the resident set on Linux; other systems show nothing.
 
 ### Several projects
 
 Every project has its own AIDE window, and every window is its own process:
+
+- The **folder button beside the project name** in the top bar (or **Open...** in Find Action) opens the Open dialog: **Open Project…** and **Open File…** show the system's dialogs, **Path** takes a typed or pasted path (a folder opens as a project, a file in a tab; a relative path starts at the project folder; Enter opens it), and **Recent projects** lists the latest eight to click. Agents open it with `project.open_menu` and drive it with the `form.*` tools.
 
 - **Open Project...** (Ctrl+Alt+O, or Find Action) shows the operating system's own folder dialog: Explorer's on Windows, Finder's on macOS, and the desktop's on Linux (through `zenity` or `kdialog`; without either, the popup below opens instead).
 - **Open Recent Project...** (Ctrl+Alt+Shift+O) lists recent projects in a popup; type a path to list the folders that match it (`D:/work/a` offers `D:/work/api`, `D:/work/app`). Tab continues inside the selected folder, Enter opens it.

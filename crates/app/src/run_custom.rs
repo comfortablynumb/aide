@@ -14,7 +14,7 @@ impl Ide {
         self.custom_file().ok().and_then(|file| self.services.fs.read_to_string(&file).ok())
     }
 
-    fn write_custom_file(&mut self, text: &str) -> Result<String, String> {
+    pub(crate) fn write_custom_file(&mut self, text: &str) -> Result<String, String> {
         let file = self.custom_file()?;
         let folder = file.trim_end_matches("/run.toml");
         let written = self.services.fs.create_dir_all(folder).and_then(|_| self.services.fs.write(&file, text.as_bytes()));
@@ -49,6 +49,16 @@ impl Ide {
         self.discover_run_configs();
         self.set_status(format!("Added run configuration {name}"));
         Ok(name)
+    }
+
+    /// Starts the saved configuration `name` as the file has it now,
+    /// without waiting for the configurations to be detected again.
+    pub(crate) fn start_saved_config(&mut self, name: &str) -> Result<(), String> {
+        let text = self.custom_configs_text().ok_or("the project has no .aide/run.toml")?;
+        let root = self.workspace.as_ref().map(|workspace| workspace.root.clone()).unwrap_or_default();
+        let saved = aide_runner::parse_custom(&text, &root)?.into_iter().find(|config| config.name == name);
+        self.start_config(saved.ok_or_else(|| format!("no saved run configuration is called `{name}`"))?);
+        Ok(())
     }
 
     /// Enter in the Add Run Configuration prompt: the command line is also

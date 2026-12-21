@@ -79,6 +79,18 @@ pub enum Target {
     AgentRow(usize),
     AgentInput,
     AgentChoice(usize),
+    /// A form dialog: a row, the arrows of a choice, an entry of the
+    /// list on the left, a button, the close button and the backgrounds.
+    FormField(usize),
+    FormStep {
+        field: usize,
+        forward: bool,
+    },
+    FormSide(usize),
+    FormButton(usize),
+    FormClose,
+    FormArea,
+    FormBackdrop,
 }
 
 impl Target {
@@ -102,6 +114,12 @@ impl Target {
         matches!(self, Target::AgentTab | Target::AgentArea | Target::AgentRow(_) | Target::AgentInput | Target::AgentChoice(_))
     }
 
+    /// Whether the target is a part of a form dialog.
+    pub fn is_form(&self) -> bool {
+        let part = matches!(self, Target::FormField(_) | Target::FormStep { .. } | Target::FormSide(_) | Target::FormButton(_));
+        part || matches!(self, Target::FormClose | Target::FormArea | Target::FormBackdrop)
+    }
+
     /// Whether the widget lights up under the mouse: buttons, tabs and
     /// rows do; text areas and backgrounds do not.
     pub fn highlights(&self) -> bool {
@@ -117,6 +135,8 @@ impl Target {
                 | Target::MenuArea
                 | Target::PrefArea
                 | Target::PrefBackdrop
+                | Target::FormArea
+                | Target::FormBackdrop
                 | Target::ModalTitle(_)
                 | Target::SearchField { .. }
                 | Target::DebugInput

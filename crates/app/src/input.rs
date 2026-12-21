@@ -51,6 +51,10 @@ impl Ide {
         self.input.last_shift_tap_ms = None;
         self.lsp.hover = None;
 
+        if self.modals.form.is_some() {
+            return self.form_key(&press);
+        }
+
         if self.prefs.is_some() {
             return self.prefs_key(&press);
         }
@@ -263,6 +267,8 @@ impl Ide {
             // Holding a title bar moves its window.
             self.input.dragging = target.clone();
             self.modals.start_drag(position);
+        } else if self.modals.form.is_some() {
+            self.click_form(target.clone());
         } else if self.prefs.is_some() {
             self.click_prefs(target.clone());
         } else if self.menu.is_some() {
@@ -323,7 +329,7 @@ impl Ide {
             Some(Target::PrefRow(_) | Target::PrefStep { .. } | Target::PrefClose | Target::PrefArea | Target::PrefBackdrop) => {}
             Some(Target::PrefCategory(_) | Target::ModalTitle(_) | Target::MemoryMeter) => {}
             Some(Target::ShortcutRow(_) | Target::ShortcutFilter) => {}
-            Some(target) => debug_assert!(target.is_debug() || target.is_agent(), "a click on {target:?} does nothing"),
+            Some(target) => debug_assert!(target.is_debug() || target.is_agent() || target.is_form(), "a click on {target:?} does nothing"),
         }
     }
 

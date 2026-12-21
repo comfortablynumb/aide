@@ -1,0 +1,220 @@
+//! Form dialogs (Run Configurations, Open): a movable sheet with an
+//! optional list on the left, the rows of the form, a help line and
+//! the buttons.
+
+use super::painter::Painter;
+use crate::form::{Control, Field, Form};
+use crate::ide::Ide;
+use crate::modal::Modal;
+use crate::target::Target;
+use aide_ui::{Color, Layer, Point, Rect};
+
+const TITLE: f32 = 40.0;
+const SIDE: f32 = 230.0;
+const SIDE_ROW: f32 = 26.0;
+const BODY: f32 = 560.0;
+const ROW: f32 = 36.0;
+const HEADING: f32 = 34.0;
+const FOOTER: f32 = 100.0;
+const LABEL: f32 = 170.0;
+const STEP: f32 = 24.0;
+const MARGIN: f32 = 18.0;
+
+fn row_height(field: &Field) -> f32 {
+    if field.control == Control::Heading {
+        HEADING
+    } else {
+        ROW
+    }
+}
+
+/// Size of the dialog; in a window of its own it has no title row.
+pub(crate) fn size(ide: &Ide, form: &Form) -> Point {
+    let rows: f32 = form.fields.iter().map(row_height).sum();
+    // Every form of a dialog with a list is as tall as its tallest one.
+    let body = if form.side.is_empty() { rows + 14.0 } else { (form.side.len() as f32 * SIDE_ROW + 16.0).clamp(9.0 * ROW, BODY) };
+    let width = if form.side.is_empty() { 640.0 } else { 880.0 };
+    Point::new(width, body + FOOTER + if ide.modals.detached { 0.0 } else { TITLE })
+}
+
+pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
+    let Some(form) = &ide.modals.form else {
+        return;
+    };
+    painter.scene.set_layer(Layer::Overlay);
+    let (size, window) = (size(ide, form), Rect::new(0.0, 0.0, ide.size.x, ide.size.y));
+
+    if !ide.modals.detached {
+        painter.fill(window, Color::rgba(0, 0, 0, 120));
+        painter.scene.hit(window, Target::FormBackdrop);
+    }
+
+    let centred = Rect::new(((ide.size.x - size.x) / 2.0).round(), ((ide.size.y - size.y) / 2.0).max(8.0).round(), size.x, size.y);
+    let mut frame = ide.modal_frame(Modal::Form, centred);
+    painter.fill(frame.inset(-1.0), painter.theme.separator);
+    painter.fill(frame, painter.theme.popup_bg);
+    painter.scene.hit(frame, Target::FormArea);
+    painter.scene.node("dialog", &form.title, frame);
+
+    if !ide.modals.detached {
+        paint_title(painter, frame.take_top(TITLE), &form.title);
+    }
+
+    paint_footer(painter, frame.take_bottom(FOOTER), form);
+
+    if !form.side.is_empty() {
+        paint_side(painter, frame.take_left(SIDE), form);
+    }
+
+    paint_fields(painter, frame, form);
+    painter.scene.set_layer(Layer::Base);
+}
+
+fn paint_title(painter: &mut Painter, bar: Rect, title: &str) {
+    painter.fill(bar, painter.theme.toolbar_bg);
+    painter.fill(Rect::new(bar.x, bar.bottom() - 1.0, bar.w, 1.0), painter.theme.separator);
+    painter.ui_text(bar, bar.x + MARGIN, title, painter.theme.text);
+    painter.scene.hit(bar, Target::ModalTitle(Modal::Form));
+    let close = Rect::new(bar.right() - 34.0, bar.y + 7.0, 26.0, 26.0);
+    painter.ui_text_centered(close, "\u{00D7}", painter.theme.text_dim);
+    painter.widget(close, Target::FormClose, "button", "Close");
+}
+
+/// The list on the left, scrolled so that the chosen entry is in view.
+fn paint_side(painter: &mut Painter, side: Rect, form: &Form) {
+    painter.fill(Rect::new(side.right() - 1.0, side.y, 1.0, side.h), painter.theme.separator);
+    let fits = ((side.h - 16.0) / SIDE_ROW).floor().max(1.0) as usize;
+    let first = (form.side_selected + 1).saturating_sub(fits);
+
+    for (position, (index, item)) in form.side.iter().enumerate().skip(first).take(fits).enumerate() {
+        let row = Rect::new(side.x, side.y + 8.0 + position as f32 * SIDE_ROW, side.w - 1.0, SIDE_ROW);
+
+        if item.heading {
+            painter.ui_text(row, row.x + MARGIN - 4.0, &item.label.to_uppercase(), painter.theme.accent);
+            continue;
+        }
+
+        if index == form.side_selected {
+            painter.fill(row, painter.theme.selection);
+        }
+
+        painter.ui_text(row, row.x + MARGIN + 10.0, &item.label, painter.theme.text);
+        painter.widget(row, Target::FormSide(index), "category", &item.label);
+    }
+}
+
+fn paint_fields(painter: &mut Painter, mut area: Rect, form: &Form) {
+    area.take_top(6.0);
+
+    for (index, field) in form.fields.iter().enumerate() {
+        let row = area.take_top(row_height(field));
+        let focused = index == form.focus;
+        let control = Rect::new(row.x + MARGIN + LABEL, row.y + 4.0, row.w - LABEL - MARGIN * 2.0, row.h - 8.0);
+
+        match &field.control {
+            Control::Heading => {
+                painter.ui_text(Rect::new(row.x, row.y + 8.0, row.w, row.h - 8.0), row.x + MARGIN, &field.label.to_uppercase(), painter.theme.accent);
+                continue;
+            }
+            Control::Action => {
+                paint_action(painter, Rect::new(row.x + MARGIN, row.y + 3.0, row.w - MARGIN * 2.0, row.h - 6.0), (field, focused));
+                painter.widget(row, Target::FormField(index), "button", &field.label);
+                continue;
+            }
+            Control::Text(text) => paint_text(painter, control, (text, focused)),
+            Control::Choice { options, selected } => paint_choice(painter, control, (index, options.get(*selected).map(String::as_str).unwrap_or_default())),
+            Control::Check(on) => paint_switch(painter, control, *on),
+        }
+
+        if focused {
+            painter.fill(Rect::new(row.x, row.y + 4.0, 3.0, row.h - 8.0), painter.theme.accent);
+        }
+
+        painter.ui_text(row, row.x + MARGIN, &field.label, painter.theme.text);
+        painter.widget(row, Target::FormField(index), "field", &format!("{}: {}", field.label, form.value(&field.key)));
+    }
+}
+
+/// A row that is a button: its label, and what it does beside it.
+fn paint_action(painter: &mut Painter, button: Rect, (field, focused): (&Field, bool)) {
+    painter.fill(button, if focused { painter.theme.selection } else { painter.theme.hover });
+    painter.ui_text(button, button.x + 12.0, &field.label, painter.theme.text);
+    let after = button.x + 12.0 + painter.ui_width(&field.label) + 16.0;
+    let room = button.right() - after - 8.0;
+    painter.ui_text(button, after, &tail(painter, &field.hint, room), painter.theme.text_dim);
+}
+
+/// The end of `text` that fits in `width`, after an ellipsis when its
+/// start had to go.
+fn tail(painter: &Painter, text: &str, width: f32) -> String {
+    if painter.ui_width(text) <= width {
+        return text.to_string();
+    }
+
+    let starts = text.char_indices().map(|(at, _)| at).skip(1);
+    let cut = starts.map(|at| format!("\u{2026}{}", &text[at..])).find(|cut| painter.ui_width(cut) <= width);
+    cut.unwrap_or_default()
+}
+
+/// A text field: a frame in the accent colour and a caret when it has
+/// the keyboard. Text too long for it shows its end.
+fn paint_text(painter: &mut Painter, field: Rect, (text, focused): (&str, bool)) {
+    painter.fill(field, if focused { painter.theme.accent } else { painter.theme.separator });
+    painter.fill(field.inset(1.0), painter.theme.editor_bg);
+    let shown = tail(painter, text, field.w - 20.0);
+    painter.ui_text(field, field.x + 8.0, &shown, painter.theme.text);
+
+    if focused {
+        let caret = field.x + 8.0 + painter.ui_width(&shown) + 1.0;
+        painter.fill(Rect::new(caret, field.y + 5.0, 1.5, field.h - 10.0), painter.theme.text);
+    }
+}
+
+/// `‹ value ›`: the arrows step back and forth through the values.
+fn paint_choice(painter: &mut Painter, control: Rect, (index, value): (usize, &str)) {
+    let mut control = Rect::new(control.x, control.y, 200.0, control.h);
+    let back = control.take_left(STEP);
+    let forth = control.take_right(STEP);
+    painter.fill(control, painter.theme.editor_bg);
+    painter.ui_text_centered(control, value, painter.theme.text);
+
+    for (button, glyph, forward) in [(back, "\u{2039}", false), (forth, "\u{203A}", true)] {
+        painter.fill(button, painter.theme.hover);
+        painter.ui_text_centered(button, glyph, painter.theme.text);
+        let label = if forward { "Next value" } else { "Previous value" };
+        painter.widget(button, Target::FormStep { field: index, forward }, "button", label);
+    }
+}
+
+fn paint_switch(painter: &mut Painter, control: Rect, on: bool) {
+    let pill = Rect::new(control.x, control.y, 52.0, control.h);
+    painter.fill(pill, if on { painter.theme.accent } else { painter.theme.hover });
+    let color = if on { Color::rgb(255, 255, 255) } else { painter.theme.text_dim };
+    painter.ui_text_centered(pill, if on { "On" } else { "Off" }, color);
+}
+
+/// What is wrong (or the help of the row), what the form will do, and
+/// the buttons.
+fn paint_footer(painter: &mut Painter, footer: Rect, form: &Form) {
+    painter.fill(Rect::new(footer.x, footer.y, footer.w, 1.0), painter.theme.separator);
+    let line = |index: f32| Rect::new(footer.x, footer.y + 8.0 + index * 22.0, footer.w, 22.0);
+    let room = footer.w - MARGIN * 2.0;
+
+    match form.error.is_empty() {
+        true => painter.ui_text(line(0.0), footer.x + MARGIN, form.hint(), painter.theme.text),
+        false => painter.ui_text(line(0.0), footer.x + MARGIN, &form.error, painter.theme.error),
+    }
+
+    painter.ui_text(line(1.0), footer.x + MARGIN, &tail(painter, &form.note, room), painter.theme.text_dim);
+    let mut right = footer.right() - MARGIN;
+
+    for (index, button) in form.buttons.iter().enumerate().rev() {
+        let width = painter.ui_width(button.label) + 30.0;
+        let rect = Rect::new(right - width, footer.bottom() - 40.0, width, 28.0);
+        painter.fill(rect, if button.primary { painter.theme.accent } else { painter.theme.hover });
+        let color = if button.primary { Color::rgb(255, 255, 255) } else { painter.theme.text };
+        painter.ui_text_centered(rect, button.label, color);
+        painter.widget(rect, Target::FormButton(index), "button", button.label);
+        right -= width + 8.0;
+    }
+}

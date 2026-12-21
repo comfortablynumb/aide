@@ -156,7 +156,7 @@ fn config_items(ide: &Ide, query: &str) -> Vec<PopupItem> {
     }
 
     // The chooser ends with the ways to make configurations of one's own.
-    let manage = [("Add Run Configuration...", "run.add_configuration_prompt"), ("Edit Run Configurations...", "run.edit_configurations")];
+    let manage = [("Edit Run Configurations...", "run.edit_configurations"), ("Add Run Configuration from a Command Line...", "run.add_configuration_prompt")];
     let manage = manage.into_iter().filter(|(label, _)| aide_workspace::fuzzy_score(query, label).is_some());
     let manage = manage.map(|(label, command)| PopupItem {
         label: label.to_string(),

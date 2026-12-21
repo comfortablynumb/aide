@@ -61,6 +61,12 @@ fn register_open(registry: &mut Registry<Ide>) {
     registry.add(ToolSpec::new("file.open_dialog", Level::Execute, file).command("Open File..."), |ide: &mut Ide, _: NoArgs| {
         ide.choose(Pick::File).map_err(ToolError::failed)
     });
+    let menu = "Opens the Open dialog (the button beside the project name): buttons for the system's folder and file dialogs, a path to type \
+                (a folder opens as a project, a file in a tab) and the recent projects. See form.state for what it shows.";
+    registry.add(ToolSpec::new("project.open_menu", Level::Edit, menu).command("Open..."), |ide: &mut Ide, _: NoArgs| {
+        ide.open_open_form();
+        Ok(())
+    });
     let choose = "Shows recent projects and folders matching a typed path; Tab completes a folder, Enter opens it in a window of its own.";
     registry.add(ToolSpec::new("project.open_recent", Level::Read, choose).command("Open Recent Project..."), |ide: &mut Ide, _: NoArgs| {
         crate::commands::open_popup(ide, PopupMode::OpenProject);

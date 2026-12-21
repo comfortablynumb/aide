@@ -54,6 +54,11 @@ impl Ide {
             Target::ShortcutRow(_) => {
                 Some("Click, then press the new shortcut\nEscape cancels, Backspace removes it, Delete restores the preset's".to_string())
             }
+            Target::FormClose => Some("Close (Escape)".to_string()),
+            Target::FormField(index) => {
+                self.modals.form.as_ref().and_then(|form| form.fields.get(*index)).map(|field| field.hint.clone()).filter(|hint| !hint.is_empty())
+            }
+            Target::FormStep { forward, .. } => Some(if *forward { "Next value" } else { "Previous value" }.to_string()),
             Target::PrefClose => Some("Close (Escape)".to_string()),
             Target::PrefCategory(_) => Some("Show the settings of this category".to_string()),
             Target::MemoryMeter => Some("Memory used by AIDE right now".to_string()),

@@ -152,6 +152,34 @@ pub fn append_custom(text: Option<&str>, entry: &CustomConfig) -> Result<String,
     Ok(format!("{existing}\n\n{}\n", block.trim_end()))
 }
 
+/// The configurations of a `.aide/run.toml` as they are written.
+pub fn custom_entries(text: &str) -> Result<Vec<CustomConfig>, String> {
+    let file: CustomFile = toml::from_str(text).map_err(|error| format!("{CUSTOM_FILE}: {}", error.message()))?;
+    Ok(file.configuration)
+}
+
+/// `text` with the configuration called `name` replaced by `replacement`,
+/// or removed when there is none. The comment lines the file starts with
+/// are kept; the configurations are written anew.
+pub fn rewrite_custom(text: &str, name: &str, replacement: Option<&CustomConfig>) -> Result<String, String> {
+    let mut entries = custom_entries(text)?;
+    let at = entries.iter().position(|entry| entry.name == name).ok_or_else(|| format!("{CUSTOM_FILE} has no configuration called `{name}`"))?;
+
+    match replacement {
+        Some(entry) => entries[at] = entry.clone(),
+        None => {
+            entries.remove(at);
+        }
+    }
+
+    let header: Vec<&str> = text.lines().take_while(|line| line.starts_with('#') || line.trim().is_empty()).collect();
+    let blocks = entries.iter().map(|entry| toml::to_string(&CustomFile { configuration: vec![entry.clone()] }).map(|block| block.trim_end().to_string()));
+    let blocks: Vec<String> = blocks.collect::<Result<_, _>>().map_err(|error| error.to_string())?;
+    let header = header.join("\n");
+    let parts = std::iter::once(header.trim_end().to_string()).chain(blocks).filter(|part| !part.is_empty());
+    Ok(format!("{}\n", parts.collect::<Vec<_>>().join("\n\n")))
+}
+
 /// Puts the user's configurations before the detected ones; a file that
 /// cannot be read becomes a warning.
 pub fn with_custom(mut discovery: Discovery, text: Option<&str>, root: &str) -> Discovery {
@@ -206,5 +234,19 @@ mod tests {
         let found = with_custom(Discovery { configs: vec![RunConfig::new("cargo run", Action::Run, Toolchain::Cargo)], warnings: vec![] }, Some(&twice), "/w");
         assert_eq!(found.configs.iter().map(|config| config.name.as_str()).collect::<Vec<_>>(), ["Run it", "Vet", "cargo run"]);
         assert_eq!(with_custom(Discovery::default(), Some("nonsense"), "/w").warnings.len(), 1);
+    }
+
+    #[test]
+    fn a_configuration_is_replaced_or_removed_and_the_leading_comments_stay() {
+        let entry = |name: &str, command: &str| CustomConfig { name: name.into(), command: command.into(), ..Default::default() };
+        let text = append_custom(Some(&append_custom(None, &entry("One", "make one")).unwrap()), &entry("Two", "make two")).unwrap();
+        let changed = rewrite_custom(&text, "One", Some(&CustomConfig { kind: CustomKind::Build, ..entry("First", "make 1") })).unwrap();
+        assert!(changed.starts_with("# Run configurations"), "{changed}");
+        let names = |text: &str| custom_entries(text).unwrap().into_iter().map(|entry| (entry.name, entry.command)).collect::<Vec<_>>();
+        assert_eq!(names(&changed), [("First".to_string(), "make 1".to_string()), ("Two".to_string(), "make two".to_string())]);
+        let removed = rewrite_custom(&changed, "Two", None).unwrap();
+        assert_eq!(names(&removed).len(), 1);
+        assert!(rewrite_custom(&removed, "Two", None).unwrap_err().contains("no configuration called `Two`"));
+        assert_eq!(rewrite_custom("[[configuration]]\nname = \"x\"\ncommand = \"y\"\n", "x", None).unwrap(), "\n");
     }
 }

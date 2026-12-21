@@ -119,7 +119,7 @@ impl PopupMode {
             PopupMode::Checkout => ("Branch name", "Enter switches to the branch; start with + to create it"),
             PopupMode::AddRunConfig => (
                 "Command line, e.g. cargo run -- --port 8080",
-                "Enter adds it to .aide/run.toml and selects it; Edit Run Configurations sets folder, environment and more",
+                "Enter adds it to .aide/run.toml and selects it; Edit Run Configurations has forms for folder, environment and more",
             ),
             PopupMode::OpenProject => ("Folder, e.g. D:/work/app", "No such folder"),
             PopupMode::BreakpointCondition => ("Condition, e.g. i > 10 (empty: always stop)", "Enter keeps it; the program stops here only when it is true"),

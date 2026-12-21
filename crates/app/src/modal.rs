@@ -17,6 +17,7 @@ const TITLE_REACH: f32 = 30.0;
 pub enum Modal {
     Popup,
     Prefs,
+    Form,
 }
 
 /// What the dialog window has of its own, as the main window does: the
@@ -34,6 +35,9 @@ pub struct DialogSurface {
 pub struct ModalOffsets {
     popup: Point,
     prefs: Point,
+    sheet: Point,
+    /// The form dialog that is open (Run Configurations, Open).
+    pub form: Option<crate::form::Form>,
     /// Where the mouse was at the last step of a drag.
     drag_from: Option<Point>,
     /// True when they are shown in the dialog window.
@@ -46,6 +50,7 @@ impl ModalOffsets {
         match modal {
             Modal::Popup => self.popup,
             Modal::Prefs => self.prefs,
+            Modal::Form => self.sheet,
         }
     }
 
@@ -53,6 +58,7 @@ impl ModalOffsets {
         match modal {
             Modal::Popup => &mut self.popup,
             Modal::Prefs => &mut self.prefs,
+            Modal::Form => &mut self.sheet,
         }
     }
 
@@ -112,10 +118,11 @@ impl Ide {
 
     /// Title and size of what the dialog window should show now.
     pub fn dialog_spec(&self) -> Option<(String, Point)> {
-        let title = match (&self.prefs, &self.popup) {
-            (Some(_), _) => "Preferences",
-            (None, Some(popup)) => popup.title(),
-            (None, None) => return None,
+        let title = match (&self.modals.form, &self.prefs, &self.popup) {
+            (Some(form), ..) => form.title.as_str(),
+            (None, Some(_), _) => "Preferences",
+            (None, None, Some(popup)) => popup.title(),
+            (None, None, None) => return None,
         };
         crate::paint::modal_size(self).filter(|_| self.modals.detached).map(|size| (title.to_string(), size))
     }
@@ -123,6 +130,7 @@ impl Ide {
     /// The dialog window was closed.
     pub fn close_dialog(&mut self) {
         self.prefs = None;
+        self.modals.form = None;
         self.close_popup();
         self.request_redraw();
     }

@@ -4,6 +4,7 @@ mod agent;
 mod assist;
 mod debug;
 mod editor;
+mod form;
 mod menu;
 mod painter;
 mod panel;
@@ -25,10 +26,11 @@ pub(crate) const TAB_BAR_HEIGHT: f32 = 34.0;
 
 /// Size of the open popup or dialog.
 pub(crate) fn modal_size(ide: &Ide) -> Option<aide_ui::Point> {
-    match (&ide.prefs, &ide.popup) {
-        (Some(_), _) => Some(prefs::size(ide)),
-        (None, Some(popup)) => Some(popup::size(ide, popup)),
-        (None, None) => None,
+    match (&ide.modals.form, &ide.prefs, &ide.popup) {
+        (Some(form), ..) => Some(form::size(ide, form)),
+        (None, Some(_), _) => Some(prefs::size(ide)),
+        (None, None, Some(popup)) => Some(popup::size(ide, popup)),
+        (None, None, None) => None,
     }
 }
 
@@ -99,6 +101,7 @@ impl Ide {
 
         if !self.modals.detached {
             prefs::paint(self, painter);
+            form::paint(self, painter);
         }
 
         tooltip::paint(self, painter);
@@ -116,6 +119,7 @@ impl Ide {
         let mut painter = Painter { scene: &mut scene, theme: &self.theme, metrics: self.metrics, measurer: measurer.as_ref(), hot, pressed };
         popup::paint(self, &mut painter);
         prefs::paint(self, &mut painter);
+        form::paint(self, &mut painter);
         tooltip::paint(self, &mut painter);
         self.scene = scene;
 

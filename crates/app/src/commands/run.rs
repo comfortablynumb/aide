@@ -303,8 +303,46 @@ fn register_custom(registry: &mut Registry<Ide>) {
         crate::commands::open_popup(ide, crate::popup::PopupMode::AddRunConfig);
         Ok(())
     });
-    let edit = "Opens the project's .aide/run.toml (creating it with an explanation of the format); saving it reloads the configurations.";
-    registry.add(ToolSpec::new("run.edit_configurations", Level::Edit, edit).command("Edit Run Configurations..."), |ide: &mut Ide, _: NoArgs| {
+    let file = "Opens the project's .aide/run.toml (creating it with an explanation of the format); saving it reloads the configurations.";
+    registry.add(ToolSpec::new("run.edit_configurations_file", Level::Edit, file).command("Open Run Configurations File"), |ide: &mut Ide, _: NoArgs| {
         ide.edit_run_configs().map_err(ToolError::failed)
+    });
+    register_dialog(registry);
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct DialogArgs {
+    /// A saved configuration to show; without it, the form for a new one.
+    name: Option<String>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct UpdateArgs {
+    /// The saved configuration to change.
+    name: String,
+    /// What it becomes (see run.add_configuration).
+    configuration: aide_runner::CustomConfig,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct RemoveArgs {
+    /// The saved configuration to delete.
+    name: String,
+}
+
+/// The Run Configurations dialog, and changing saved configurations.
+fn register_dialog(registry: &mut Registry<Ide>) {
+    let dialog = "Opens the Run Configurations dialog: a form per kind of configuration (Cargo, Go, CMake, Make, any command), the kinds for the \
+                  project's languages first, and the saved configurations to change or delete. See form.state for what it shows.";
+    registry.add(ToolSpec::new("run.edit_configurations", Level::Edit, dialog).command("Edit Run Configurations..."), |ide: &mut Ide, args: DialogArgs| {
+        ide.open_run_form(args.name.as_deref()).map_err(ToolError::failed)
+    });
+    let update = "Replaces a configuration saved in .aide/run.toml (it may get a new name) and selects it.";
+    registry.add(ToolSpec::new("run.update_configuration", Level::Edit, update), |ide: &mut Ide, args: UpdateArgs| {
+        ide.replace_run_config(&args.name, Some(args.configuration)).map(Option::unwrap_or_default).map_err(ToolError::failed)
+    });
+    let remove = "Deletes a configuration saved in .aide/run.toml.";
+    registry.add(ToolSpec::new("run.remove_configuration", Level::Edit, remove), |ide: &mut Ide, args: RemoveArgs| {
+        ide.replace_run_config(&args.name, None).map(|_| ()).map_err(ToolError::failed)
     });
 }

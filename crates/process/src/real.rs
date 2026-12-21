@@ -21,8 +21,21 @@ fn resolve(program: &str) -> String {
     found.map(|path| path.replace('/', std::path::MAIN_SEPARATOR_STR)).unwrap_or_else(|| program.to_string())
 }
 
+/// A program given as a relative path (`./api`, `target/debug/app`) is
+/// meant from the folder the command runs in. Windows would look for it
+/// from the folder AIDE itself was started in, so the folder is put in
+/// front there; elsewhere the system already does what is meant.
+fn in_folder(program: &str, cwd: Option<&str>, windows: bool) -> String {
+    let relative_path = program.contains(['/', '\\']) && !program.starts_with(['/', '\\']) && program.chars().nth(1) != Some(':');
+
+    match cwd.filter(|_| windows && relative_path) {
+        Some(cwd) => format!("{}/{}", cwd.trim_end_matches(['/', '\\']), program.trim_start_matches("./").trim_start_matches(".\\")),
+        None => program.to_string(),
+    }
+}
+
 fn command(spec: &CommandSpec) -> Command {
-    let mut command = Command::new(resolve(&spec.program));
+    let mut command = Command::new(resolve(&in_folder(&spec.program, spec.cwd.as_deref(), cfg!(windows))));
     command.args(&spec.args).envs(spec.env.iter().map(|(key, value)| (key, value)));
 
     if let Some(cwd) = &spec.cwd {
@@ -157,7 +170,18 @@ fn kill_tree(_: u32) {}
 
 #[cfg(test)]
 mod tests {
-    use super::file_names;
+    use super::{file_names, in_folder};
+
+    #[test]
+    fn a_relative_program_path_is_taken_from_the_folder_of_the_command_on_windows() {
+        assert_eq!(in_folder("./api", Some("C:/w/svc"), true), "C:/w/svc/api");
+        assert_eq!(in_folder("target\\debug\\app", Some("C:/w/"), true), "C:/w/target\\debug\\app");
+        assert_eq!(in_folder("./api", Some("/w"), false), "./api");
+        assert_eq!(in_folder("cargo", Some("C:/w"), true), "cargo");
+        assert_eq!(in_folder("C:/bin/tool.exe", Some("C:/w"), true), "C:/bin/tool.exe");
+        assert_eq!(in_folder("/bin/sh", Some("C:/w"), true), "/bin/sh");
+        assert_eq!(in_folder("./api", None, true), "./api");
+    }
 
     #[test]
     fn windows_tries_the_names_it_can_start_before_the_bare_one() {

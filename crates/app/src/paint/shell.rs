@@ -42,6 +42,10 @@ fn paint_toolbar(ide: &Ide, painter: &mut Painter, toolbar: Rect) {
     painter.ui_text_centered(badge, &initial, aide_ui::Color::rgb(255, 255, 255));
     painter.ui_text(toolbar, badge.right() + 8.0, &title, painter.theme.text);
     painter.scene.node("toolbar", &title, toolbar);
+    // Beside the name: open another project, or a file.
+    let open = Rect::new(badge.right() + 8.0 + painter.ui_width(&title) + 8.0, toolbar.y + 6.0, 28.0, 28.0);
+    painter.ui_text_centered(open, "\u{1F4C2}", painter.theme.text_dim);
+    painter.widget(open, Target::Command("project.open_menu".into()), "button", "Open a project or a file");
     let mut x = toolbar.right() - 16.0;
     let running = ide.run.running.is_some() || ide.debug.is_active();
     let stop_color = if running { painter.theme.error } else { painter.theme.gutter_text };
