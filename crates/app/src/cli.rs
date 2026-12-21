@@ -136,6 +136,13 @@ pub fn run(options: Options, services: Services) -> i32 {
         return exit_code(run_stdio_bridge(&services));
     }
 
+    let windowed = !options.headless && options.screenshot.is_none();
+
+    // A project that is open already: its window comes to the front.
+    if windowed && options.folder.as_ref().is_some_and(|folder| crate::taskbar::hand_over(&services, folder)) {
+        return 0;
+    }
+
     let started = services.clock.now_us();
     let mut ide = Ide::new(services);
 
@@ -197,6 +204,7 @@ fn run_window(ide: Ide, options: &Options) -> Result<(), String> {
                 }
             }
 
+            ide.enable_taskbar();
             ide.dev_mark("servers_started");
         })
         .on_wake(move |ide| {
@@ -205,6 +213,8 @@ fn run_window(ide: Ide, options: &Options) -> Result<(), String> {
             }
         })
         .on_exit(move |ide| {
+            ide.leave_taskbar();
+
             if let Some(link) = link.borrow().as_ref() {
                 link.stop(ide);
             }

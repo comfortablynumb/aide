@@ -57,6 +57,29 @@ impl System for RealSystem {
     fn pick(&self, what: Pick) -> Result<Option<String>, String> {
         crate::os_dialog::pick(what)
     }
+
+    fn pid(&self) -> u32 {
+        std::process::id()
+    }
+
+    fn lists_projects(&self) -> bool {
+        cfg!(windows)
+    }
+
+    #[cfg(windows)]
+    fn list_projects(&self, lists: &crate::taskbar::ProjectLists) {
+        crate::taskbar_win::list_projects(lists);
+    }
+
+    #[cfg(windows)]
+    fn has_window(&self, pid: u32) -> bool {
+        crate::taskbar_win::has_window(pid)
+    }
+
+    #[cfg(windows)]
+    fn show_window(&self, pid: u32) -> bool {
+        crate::taskbar_win::show_window(pid)
+    }
 }
 
 /// The working set: the memory of the process that is in RAM.
@@ -114,12 +137,16 @@ fn resident_bytes(info: &[u64; TASK_INFO_WORDS], written: i32) -> Option<u64> {
     (written as usize == std::mem::size_of_val(info)).then_some(info[1]).filter(|bytes| *bytes > 0)
 }
 
+/// What Windows knows the app by: one taskbar group and one Jump List.
+#[cfg(windows)]
+pub(crate) const APP_ID: &str = "Aide.Ide";
+
 /// Tells Windows that every AIDE window belongs to one application, so
 /// the taskbar keeps the windows of all running instances in one group.
 #[cfg(windows)]
 pub fn group_instances() {
     use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
-    let id: Vec<u16> = "Aide.Ide".encode_utf16().chain(std::iter::once(0)).collect();
+    let id: Vec<u16> = APP_ID.encode_utf16().chain(std::iter::once(0)).collect();
     // SAFETY: `id` is a NUL-terminated UTF-16 string that outlives the call.
     unsafe {
         SetCurrentProcessExplicitAppUserModelID(id.as_ptr());

@@ -269,6 +269,7 @@ impl Ide {
         self.load_breakpoints();
         self.load_session();
         self.vcs_refresh();
+        self.join_taskbar();
         Ok(())
     }
 

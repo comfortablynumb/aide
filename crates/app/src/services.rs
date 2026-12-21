@@ -73,6 +73,26 @@ pub trait System: Send + Sync {
     fn command_key(&self) -> bool {
         false
     }
+    /// The id of this process.
+    fn pid(&self) -> u32 {
+        0
+    }
+    /// Whether the taskbar button of the app has a menu that can list
+    /// projects (the Jump List of Windows).
+    fn lists_projects(&self) -> bool {
+        false
+    }
+    /// Puts the projects in the menu of the app's taskbar button.
+    fn list_projects(&self, _lists: &crate::taskbar::ProjectLists) {}
+    /// Whether the process `pid` is an instance of the app with a window.
+    fn has_window(&self, _pid: u32) -> bool {
+        false
+    }
+    /// Brings the window of the instance `pid` to the front; `false`
+    /// when it has none.
+    fn show_window(&self, _pid: u32) -> bool {
+        false
+    }
 }
 
 /// A [`System`] for tests: a settable memory reading, and a record of the
@@ -88,6 +108,14 @@ pub(crate) struct TestSystem {
     pub env: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
     /// Whether the system is a Mac, where shortcuts use Command.
     pub command_key: bool,
+    /// The projects last put in the menu of the taskbar button.
+    pub listed: std::sync::Mutex<Option<crate::taskbar::ProjectLists>>,
+    /// Set for a system whose taskbar lists no projects.
+    pub no_project_list: std::sync::Mutex<bool>,
+    /// The other instances that have a window, by process id.
+    pub windows: std::sync::Mutex<Vec<u32>>,
+    /// The instances whose window was brought to the front.
+    pub shown: std::sync::Mutex<Vec<u32>>,
 }
 
 #[cfg(test)]
@@ -127,6 +155,32 @@ impl System for TestSystem {
 
     fn command_key(&self) -> bool {
         self.command_key
+    }
+
+    fn pid(&self) -> u32 {
+        1
+    }
+
+    fn lists_projects(&self) -> bool {
+        !*self.no_project_list.lock().unwrap()
+    }
+
+    fn list_projects(&self, lists: &crate::taskbar::ProjectLists) {
+        *self.listed.lock().unwrap() = Some(lists.clone());
+    }
+
+    fn has_window(&self, pid: u32) -> bool {
+        self.windows.lock().unwrap().contains(&pid)
+    }
+
+    fn show_window(&self, pid: u32) -> bool {
+        let there = self.has_window(pid);
+
+        if there {
+            self.shown.lock().unwrap().push(pid);
+        }
+
+        there
     }
 }
 

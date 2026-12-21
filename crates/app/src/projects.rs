@@ -182,7 +182,7 @@ impl Ide {
     /// Opens `folder` as a project: here when this window has none yet,
     /// otherwise in a new AIDE window. Returns what happened.
     pub fn open_project(&mut self, folder: &str) -> Result<String, String> {
-        let root = self.services.fs.absolute(folder.trim().trim_end_matches(['/', '\\']));
+        let root = crate::taskbar::project_root(&self.services, folder);
 
         if !self.is_folder(&root) {
             return Err(format!("{root} is not a folder"));

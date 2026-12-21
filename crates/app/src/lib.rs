@@ -59,6 +59,9 @@ mod status;
 mod syntax;
 mod tabs;
 mod target;
+pub mod taskbar;
+#[cfg(windows)]
+mod taskbar_win;
 mod terminal;
 mod toolchain;
 mod tooltip;

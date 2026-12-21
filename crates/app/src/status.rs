@@ -15,6 +15,9 @@ pub struct OsState {
     pub picker: crate::projects::Picker,
     /// The recent projects as last read, for the empty editor area.
     pub recent: Vec<String>,
+    /// Whether this instance lists its project on the taskbar: it has a
+    /// window, and the system has such a list.
+    pub taskbar: bool,
     /// The measurements of developer mode (`--dev`); idle otherwise.
     pub dev: crate::dev::Profiler,
 }
