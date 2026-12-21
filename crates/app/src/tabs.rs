@@ -25,6 +25,8 @@ pub struct Split {
 #[derive(Default)]
 pub struct Editors {
     pub(crate) documents: BTreeMap<DocId, Document>,
+    /// The rendered views of Markdown files.
+    pub(crate) previews: crate::markdown::Previews,
     /// Background parsing of the large documents.
     pub(crate) syntax: crate::syntax::SyntaxJobs,
     pub tabs: Vec<Tab>,

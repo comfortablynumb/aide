@@ -21,4 +21,4 @@ pub use index::{FileIndex, FileMatch, Paths};
 pub use language::{IndentStyle, LanguageConfig, LanguageRegistry};
 pub use paths::{extension_of, file_name_of, glob_match, normalize_path, parent_of, relative_to};
 pub use scan::{IgnoreScanner, ScanEntry, WorkspaceScanner, PROJECT_MARKERS};
-pub use settings::{AgentSettings, DebugSettings, EditorSettings, SettingsFile, SettingsLayers, SettingsPatch, TerminalSettings};
+pub use settings::{AgentSettings, DebugSettings, EditorSettings, SettingsFile, SettingsLayers, SettingsPatch, SqlSettings, TerminalSettings};

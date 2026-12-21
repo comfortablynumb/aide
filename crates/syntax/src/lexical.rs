@@ -1,7 +1,9 @@
 //! Highlighting for data files, from the characters of a line alone: no
 //! grammar, no syntax tree, no language server. It covers JSON, TOML and
-//! YAML: keys, strings, numbers, constants and comments.
+//! YAML: keys, strings, numbers, constants and comments. SQL is coloured
+//! the same way, by `sql.rs`.
 
+use crate::sql::{lex_sql_line, SqlDialect};
 use std::ops::Range;
 
 /// A file format coloured line by line.
@@ -10,6 +12,9 @@ pub enum Lexical {
     Json,
     Toml,
     Yaml,
+    Sql(SqlDialect),
+    /// One of the languages of `langs.rs`, by its place in the table.
+    Other(u8),
 }
 
 /// A part of a line with a highlight scope of the theme.
@@ -41,8 +46,9 @@ impl Lexical {
             "json" | "jsonc" | "json5" | "geojson" | "webmanifest" => Some(Self::Json),
             "toml" => Some(Self::Toml),
             "yaml" | "yml" => Some(Self::Yaml),
+            "sql" | "ddl" | "dml" | "pgsql" | "psql" | "mysql" | "sqlite" | "tsql" => Some(Self::Sql(SqlDialect::for_extension(extension).unwrap_or_default())),
             _ if name == "cargo.lock" => Some(Self::Toml),
-            _ => None,
+            _ => crate::generic::lang_for(&name, extension).map(Self::Other),
         }
     }
 
@@ -51,6 +57,25 @@ impl Lexical {
             Self::Json => "json",
             Self::Toml => "toml",
             Self::Yaml => "yaml",
+            Self::Sql(_) => "sql",
+            Self::Other(index) => crate::generic::lang(index).name,
+        }
+    }
+
+    /// What opens and closes a comment that can span lines.
+    pub fn block_comment(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Sql(_) => Some(("/*", "*/")),
+            Self::Other(index) => crate::generic::lang(index).block,
+            Self::Json | Self::Toml | Self::Yaml => None,
+        }
+    }
+
+    /// The dialect of an SQL file.
+    pub fn sql_dialect(self) -> Option<SqlDialect> {
+        match self {
+            Self::Sql(dialect) => Some(dialect),
+            _ => None,
         }
     }
 
@@ -58,7 +83,7 @@ impl Lexical {
         match self {
             Self::Json => Rules { comment: "//", quotes: "\"", assign: ':', spaced: false, constants: &["true", "false", "null"] },
             Self::Toml => Rules { comment: "#", quotes: "\"'", assign: '=', spaced: false, constants: &["true", "false", "inf", "nan"] },
-            Self::Yaml => {
+            Self::Yaml | Self::Sql(_) | Self::Other(_) => {
                 Rules { comment: "#", quotes: "\"'", assign: ':', spaced: true, constants: &["true", "false", "null", "yes", "no", "on", "off", "~"] }
             }
         }
@@ -66,7 +91,15 @@ impl Lexical {
 }
 
 /// The coloured parts of `line`, in order and without overlaps.
-pub fn lex_line(kind: Lexical, line: &str) -> Vec<LexSpan> {
+/// `in_comment` tells that the line starts inside a comment that an
+/// earlier line opened, which only SQL has.
+pub fn lex_line(kind: Lexical, line: &str, in_comment: bool) -> Vec<LexSpan> {
+    match kind {
+        Lexical::Sql(dialect) => return lex_sql_line(dialect, line, in_comment),
+        Lexical::Other(index) => return crate::generic::lex_generic(crate::generic::lang(index), line, in_comment),
+        Lexical::Json | Lexical::Toml | Lexical::Yaml => {}
+    }
+
     let rules = kind.rules();
     let mut spans = Vec::new();
     let mut at = line.len() - line.trim_start().len();
@@ -170,7 +203,7 @@ mod tests {
     use super::*;
 
     fn parts(kind: Lexical, line: &str) -> Vec<(&str, &'static str)> {
-        lex_line(kind, line).into_iter().map(|span| (&line[span.range], span.scope)).collect()
+        lex_line(kind, line, false).into_iter().map(|span| (&line[span.range], span.scope)).collect()
     }
 
     #[test]

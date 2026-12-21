@@ -21,6 +21,9 @@ impl Layer {
 pub enum Font {
     Mono,
     Ui,
+    /// The UI font in bold and in italics, for rendered documents.
+    UiBold,
+    UiItalic,
 }
 
 #[derive(Debug, Clone, PartialEq)]

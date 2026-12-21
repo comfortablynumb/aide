@@ -1,3 +1,4 @@
+use super::icons::Icon;
 use super::painter::Painter;
 use crate::ide::{Focus, Ide};
 use crate::target::Target;
@@ -40,21 +41,32 @@ fn paint_row(ide: &Ide, painter: &mut Painter, rect: Rect, row: &TreeRow) {
 
     let x = rect.x + 8.0 + row.depth as f32 * INDENT;
 
-    if row.is_dir {
-        let chevron = if row.expanded { "\u{25BE}" } else { "\u{25B8}" };
-        painter.ui_text(rect, x, chevron, painter.theme.text_dim);
+    // A row cut off by the edge of the panel has no room for them.
+    if rect.h < 16.0 || x + 28.0 > rect.right() {
+        painter.ui_text(rect, x + 34.0, &row.name, painter.theme.text);
+        return;
     }
 
-    let icon = Rect::new(x + 14.0, rect.y + 7.0, 10.0, 10.0).intersect(&rect);
-    painter.fill(icon, icon_color(row, painter));
-    painter.ui_text(rect, x + 30.0, &row.name, painter.theme.text);
+    // Drawn from pixels, not from a font: a system font may lack them.
+    if row.is_dir {
+        let chevron = if row.expanded { Icon::ChevronDown } else { Icon::ChevronRight };
+        painter.icon(Rect::new(x - 3.0, rect.y, 16.0, rect.h), chevron, painter.theme.text_dim);
+    }
+
+    let icon = match (row.is_dir, row.expanded) {
+        (true, true) => Icon::OpenFolder,
+        (true, false) => Icon::Folder,
+        (false, _) => Icon::File,
+    };
+    painter.icon(Rect::new(x + 12.0, rect.y, 16.0, rect.h), icon, icon_color(row, painter));
+    painter.ui_text(rect, x + 34.0, &row.name, painter.theme.text);
     let role = if row.is_dir { "folder" } else { "file" };
     painter.widget(rect, Target::TreeRow(row.path.clone()), role, &row.name);
 }
 
 fn icon_color(row: &TreeRow, painter: &Painter) -> Color {
     if row.is_dir {
-        return painter.theme.text_dim;
+        return Color::hex(0xc9a55a);
     }
 
     match extension_of(&row.name).as_str() {
@@ -63,6 +75,7 @@ fn icon_color(row: &TreeRow, painter: &Painter) -> Color {
         "c" | "h" => Color::hex(0x659ad2),
         "toml" | "json" | "yaml" | "yml" => Color::hex(0xb3ae60),
         "md" => Color::hex(0x5fad65),
+        "sql" => Color::hex(0xd08fd0),
         _ => painter.theme.gutter_text,
     }
 }

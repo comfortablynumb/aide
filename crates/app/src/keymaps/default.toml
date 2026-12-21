@@ -56,6 +56,7 @@ bindings = [
   { keys = "shift+f10", command = "run.run" },
   { keys = "ctrl+shift+f10", command = "run.current_file" },
   { keys = "alt+shift+f10", command = "run.select_configuration" },
+  { keys = "ctrl+shift+v", command = "markdown.toggle_preview" },
   { keys = "ctrl+f9", command = "run.build" },
   { keys = "ctrl+f2", command = "run.stop" },
   { keys = "ctrl+shift+f12", command = "window.distraction_free" },

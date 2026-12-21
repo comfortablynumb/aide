@@ -23,6 +23,11 @@ pub enum Icon {
     BottomPanel,
     /// The tick of a checked box.
     Check,
+    /// A sheet of paper with a folded corner: a file in a tree.
+    File,
+    /// The arrow of a closed and of an open row of a tree.
+    ChevronRight,
+    ChevronDown,
 }
 
 /// A row of an icon: `#` is drawn.
@@ -283,6 +288,63 @@ const CHECK: Rows = [
     "................",
 ];
 
+const FILE: Rows = [
+    "................",
+    "...#######......",
+    "...#.....##.....",
+    "...#.....#.#....",
+    "...#.....####...",
+    "...#........#...",
+    "...#........#...",
+    "...#........#...",
+    "...#........#...",
+    "...#........#...",
+    "...#........#...",
+    "...#........#...",
+    "...#........#...",
+    "...##########...",
+    "................",
+    "................",
+];
+
+const CHEVRON_RIGHT: Rows = [
+    "................",
+    "................",
+    "................",
+    "......#.........",
+    "......##........",
+    "......###.......",
+    "......####......",
+    "......#####.....",
+    "......####......",
+    "......###.......",
+    "......##........",
+    "......#.........",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+
+const CHEVRON_DOWN: Rows = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "...#########....",
+    "....#######.....",
+    ".....#####......",
+    "......###.......",
+    ".......#........",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+
 impl Icon {
     fn rows(self) -> &'static Rows {
         match self {
@@ -299,6 +361,9 @@ impl Icon {
             Icon::Branch => &BRANCH,
             Icon::BottomPanel => &BOTTOM_PANEL,
             Icon::Check => &CHECK,
+            Icon::File => &FILE,
+            Icon::ChevronRight => &CHEVRON_RIGHT,
+            Icon::ChevronDown => &CHEVRON_DOWN,
         }
     }
 
@@ -341,7 +406,10 @@ impl Painter<'_> {
 mod tests {
     use super::*;
 
-    const ALL_ICONS: [Icon; 13] = [
+    const ALL_ICONS: [Icon; 16] = [
+        Icon::File,
+        Icon::ChevronRight,
+        Icon::ChevronDown,
         Icon::Check,
         Icon::Run,
         Icon::Debug,

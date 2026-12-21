@@ -5,6 +5,8 @@ use aide_ui::DockSide;
 pub enum Target {
     /// Text area of the active editor.
     EditorText,
+    /// The rendered view of a Markdown file.
+    MarkdownView,
     /// The editor pane without keyboard focus, when the editor is split.
     OtherPane,
     /// Gutter of the active editor at a buffer line.

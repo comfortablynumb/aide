@@ -82,7 +82,7 @@ impl TextLayer {
     fn shape(&mut self, text: &DrawText) -> Buffer {
         let mut fonts = self.fonts.borrow_mut();
         let family = fonts.family(text.font);
-        let base = Attrs::new().family(family.as_family());
+        let base = crate::fonts::styled(text.font, Attrs::new().family(family.as_family()));
         let mut buffer = Buffer::new(&mut fonts.system, Metrics::new(text.size, (text.size * 1.3).round()));
         buffer.set_size(None, None);
         let spans = text.spans.iter().map(|span| (span.text.as_str(), base.clone().color(to_color(span.color))));

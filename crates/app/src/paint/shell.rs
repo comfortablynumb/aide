@@ -188,7 +188,7 @@ fn paint_status(ide: &Ide, painter: &mut Painter, bar: Rect) {
     parts.extend(ide.vcs_branch_label().map(|branch| format!("\u{2442} {branch}")));
     parts.push(document.buffer().line_ending().as_str().replace("\r\n", "CRLF").replace('\n', "LF"));
     parts.push("UTF-8".to_string());
-    parts.push(document.language.clone().unwrap_or_else(|| "plain text".to_string()));
+    parts.push(ide.language_label());
 
     match &ide.focus {
         Focus::Tree => parts.push("focus: Project".to_string()),
@@ -200,4 +200,12 @@ fn paint_status(ide: &Ide, painter: &mut Painter, bar: Rect) {
     let x = right - painter.ui_width(&text);
     painter.ui_text(bar, x, &text, painter.theme.text_dim);
     painter.scene.node("status-position", &text, bar);
+
+    // The language of an SQL file is a button: it chooses the dialect.
+    if document.lexical().is_some_and(|lexical| lexical.sql_dialect().is_some()) {
+        let label = ide.language_label();
+        let at = x + painter.ui_width(&text) - painter.ui_width(&label);
+        let cell = Rect::new(at - 6.0, bar.y, painter.ui_width(&label) + 12.0, bar.h);
+        painter.widget(cell, Target::Command("sql.select_dialect".into()), "button", &format!("SQL dialect: {label}"));
+    }
 }

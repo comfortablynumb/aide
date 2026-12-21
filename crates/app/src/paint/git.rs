@@ -180,7 +180,8 @@ fn paint_tree_row(painter: &mut Painter, place: Rect, (index, row): (usize, &Cha
 
     if folder {
         let arrow = Rect::new(x - 2.0, place.y, INDENT, place.h).intersect(&place);
-        painter.ui_text(arrow, x, if row.expanded { "\u{25BE}" } else { "\u{25B8}" }, painter.theme.text_dim);
+        let chevron = if row.expanded { super::icons::Icon::ChevronDown } else { super::icons::Icon::ChevronRight };
+        painter.icon(Rect::new(x - 3.0, place.y, 16.0, place.h), chevron, painter.theme.text_dim);
         painter.scene.hit(arrow, Target::GitArrow(index));
     }
 

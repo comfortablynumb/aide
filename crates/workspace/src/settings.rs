@@ -185,6 +185,15 @@ pub struct TerminalSettings {
     pub shell: Option<Vec<String>>,
 }
 
+/// The `[sql]` section of a settings file.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SqlSettings {
+    /// What SQL files are coloured as: `standard`, `postgresql`, `mysql`,
+    /// `sqlite` or `sqlserver`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialect: Option<String>,
+}
+
 /// A `settings.toml`, used for both the user file and `.aide/settings.toml`.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct SettingsFile {
@@ -204,6 +213,8 @@ pub struct SettingsFile {
     pub agent: AgentSettings,
     #[serde(default)]
     pub terminal: TerminalSettings,
+    #[serde(default)]
+    pub sql: SqlSettings,
 }
 
 impl SettingsFile {

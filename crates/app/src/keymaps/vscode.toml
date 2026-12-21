@@ -51,6 +51,7 @@ bindings = [
   { keys = "f2", command = "refactor.rename_symbol", when = "editor" },
   { keys = "ctrl+j", command = "window.toggle_run" },
   { keys = "ctrl+shift+m", command = "window.toggle_problems" },
+  { keys = "ctrl+shift+v", command = "markdown.toggle_preview" },
   { keys = "ctrl+f5", command = "run.run" },
   { keys = "ctrl+shift+b", command = "run.build" },
   { keys = "shift+f5", command = "run.stop" },

@@ -93,11 +93,15 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
         return;
     };
     let focused = ide.focus == Focus::Editor;
-    paint_frame(
-        ide,
-        &EditorFrame { document, view, area: ide.geometry.editor_area, text: ide.geometry.editor_text, focused, primary: true, hints: ide.hints_of(document) },
-        painter,
-    );
+    let frame =
+        EditorFrame { document, view, area: ide.geometry.editor_area, text: ide.geometry.editor_text, focused, primary: true, hints: ide.hints_of(document) };
+
+    match ide.markdown_previewed() {
+        Some(doc) => super::markdown::paint(ide, painter, frame.area, (doc, &document.rope().to_string())),
+        None => paint_frame(ide, &frame, painter),
+    }
+
+    super::markdown::paint_switch(ide, painter, frame.area);
     paint_other_pane(ide, painter);
 }
 

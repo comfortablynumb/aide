@@ -71,6 +71,13 @@ impl Document {
         self.lexical
     }
 
+    /// Colours an SQL file as `dialect`; other files are left alone.
+    pub fn set_sql_dialect(&mut self, dialect: aide_syntax::SqlDialect) {
+        if self.lexical.is_some_and(|lexical| lexical.sql_dialect().is_some()) {
+            self.lexical = Some(Lexical::Sql(dialect));
+        }
+    }
+
     pub fn tree(&self) -> Option<&Tree> {
         self.tree.as_ref()
     }

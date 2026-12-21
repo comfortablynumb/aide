@@ -21,6 +21,7 @@ mod terminal;
 mod text;
 mod ui;
 mod vcs;
+mod view;
 mod window;
 mod workspace;
 
@@ -38,6 +39,7 @@ pub(crate) use workspace::resolve_path;
 pub fn build_registry() -> Registry<Ide> {
     let mut registry = Registry::default();
     editor::register(&mut registry);
+    view::register(&mut registry);
     file::register(&mut registry);
     search::register(&mut registry);
     window::register(&mut registry);

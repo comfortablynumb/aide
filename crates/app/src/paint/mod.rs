@@ -8,6 +8,7 @@ mod form;
 mod git;
 mod git_diff;
 mod icons;
+mod markdown;
 mod menu;
 mod painter;
 mod panel;

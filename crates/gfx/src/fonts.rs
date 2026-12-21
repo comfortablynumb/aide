@@ -12,6 +12,14 @@ const MONO_FILES: &[&str] = &[
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
 ];
 const UI_FILES: &[&str] = &["C:/Windows/Fonts/segoeui.ttf", "/System/Library/Fonts/Helvetica.ttc", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"];
+/// The bold and italic faces of the UI fonts; one that is missing is
+/// drawn with the regular face.
+const UI_STYLE_FILES: &[&str] = &[
+    "C:/Windows/Fonts/segoeuib.ttf",
+    "C:/Windows/Fonts/segoeuii.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
+];
 /// Fonts asked for the symbols the others lack.
 const FALLBACK_FILES: &[&str] = &["C:/Windows/Fonts/seguisym.ttf", "C:/Windows/Fonts/consolab.ttf", "/System/Library/Fonts/Apple Symbols.ttf"];
 const MAX_WIDTH_ENTRIES: usize = 4096;
@@ -33,7 +41,7 @@ impl Fonts {
         let mono_family = load_first(&mut db, MONO_FILES);
         let ui_family = load_first(&mut db, UI_FILES);
 
-        for path in FALLBACK_FILES {
+        for path in UI_STYLE_FILES.iter().chain(FALLBACK_FILES) {
             let _ = db.load_font_file(path);
         }
 
@@ -63,7 +71,7 @@ impl Fonts {
         let mut buffer = Buffer::new(&mut self.system, Metrics::new(size, size * 1.3));
         buffer.set_size(None, None);
         let family = self.family_owned(font);
-        let attrs = Attrs::new().family(family.as_family());
+        let attrs = styled(font, Attrs::new().family(family.as_family()));
         buffer.set_text(text, &attrs, Shaping::Advanced, None);
         buffer.shape_until_scroll(&mut self.system, false);
         buffer.layout_runs().map(|run| run.line_w).fold(0.0, f32::max)
@@ -72,10 +80,19 @@ impl Fonts {
     fn family_owned(&self, font: Font) -> OwnedFamily {
         match (font, &self.mono_family, &self.ui_family) {
             (Font::Mono, Some(name), _) => OwnedFamily::Name(name.clone()),
-            (Font::Ui, _, Some(name)) => OwnedFamily::Name(name.clone()),
             (Font::Mono, None, _) => OwnedFamily::Monospace,
-            (Font::Ui, _, None) => OwnedFamily::SansSerif,
+            (_, _, Some(name)) => OwnedFamily::Name(name.clone()),
+            (_, _, None) => OwnedFamily::SansSerif,
         }
+    }
+}
+
+/// `attrs` with the weight and slant of `font`.
+pub(crate) fn styled(font: Font, attrs: Attrs<'_>) -> Attrs<'_> {
+    match font {
+        Font::UiBold => attrs.weight(glyphon::Weight::BOLD),
+        Font::UiItalic => attrs.style(glyphon::Style::Italic),
+        Font::Mono | Font::Ui => attrs,
     }
 }
 

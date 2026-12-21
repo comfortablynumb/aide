@@ -23,6 +23,8 @@ pub enum MenuAction {
     Command(&'static str),
     /// Makes a run configuration the one the toolbar runs.
     SelectConfig(String),
+    /// Colours SQL files as a dialect.
+    SqlDialect(aide_syntax::SqlDialect),
 }
 
 impl MenuItem {
@@ -30,7 +32,7 @@ impl MenuItem {
     pub fn command(&self) -> Option<&'static str> {
         match &self.action {
             MenuAction::Command(command) => Some(command),
-            MenuAction::SelectConfig(_) => None,
+            MenuAction::SelectConfig(_) | MenuAction::SqlDialect(_) => None,
         }
     }
 }
@@ -235,6 +237,7 @@ impl Ide {
         let done = match action {
             Some(MenuAction::Command(command)) => self.run_command(command, Value::Null).map(|_| ()).map_err(|error| error.to_string()),
             Some(MenuAction::SelectConfig(name)) => self.select_run_config(&name),
+            Some(MenuAction::SqlDialect(dialect)) => self.set_sql_dialect(dialect),
             None => Ok(()),
         };
 

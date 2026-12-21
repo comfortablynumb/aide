@@ -71,7 +71,9 @@ impl Ide {
             return;
         }
 
-        if self.completion_key(&press) || self.agent_key(&press) || self.terminal_key(&press) || self.debug_key(&press) || self.git_key(&press) {
+        let handled = self.completion_key(&press) || self.agent_key(&press) || self.terminal_key(&press) || self.debug_key(&press) || self.git_key(&press);
+
+        if handled || self.markdown_key(&press) {
             return;
         }
 
@@ -95,6 +97,11 @@ impl Ide {
     }
 
     fn run_bound(&mut self, command: &str) {
+        // The rendered view of a Markdown file has no caret to edit at.
+        if command.starts_with("editor.") && self.markdown_previewed().is_some() && self.focus == Focus::Editor {
+            return self.set_status("This is the rendered view; Escape returns to the text");
+        }
+
         if let Err(error) = self.run_command(command, Value::Null) {
             self.set_status(error.to_string());
         }
@@ -304,6 +311,7 @@ impl Ide {
 
         match target {
             Some(Target::EditorText) => self.click_editor(&down),
+            Some(Target::MarkdownView) => self.focus = Focus::Editor,
             Some(Target::OtherPane) => {
                 self.focus_other_pane();
                 self.click_editor(&down);
@@ -491,6 +499,7 @@ impl Ide {
                     view.scroll_by(delta, document.rope());
                 }
             }
+            Some(Target::MarkdownView) => self.scroll_markdown(delta as f32 * 20.0),
             _ => {
                 if let Some((document, view)) = self.editors.active_pair_mut() {
                     view.scroll_by(delta, document.rope());

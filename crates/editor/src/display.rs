@@ -77,13 +77,26 @@ pub fn display_line_prefix(document: &Document, line: usize, max_chars: usize) -
 /// in it: from the syntax tree, or for a data file from the line itself.
 fn scoped_parts<'a>(document: &'a Document, line: usize, text: &str) -> Vec<(std::ops::Range<usize>, &'a str)> {
     if let Some(lexical) = document.lexical() {
-        return aide_syntax::lex_line(lexical, text).into_iter().map(|span| (span.range, span.scope)).collect();
+        let in_comment = lexical.block_comment().is_some_and(|marks| starts_in_comment(document, line, marks));
+        return aide_syntax::lex_line(lexical, text, in_comment).into_iter().map(|span| (span.range, span.scope)).collect();
     }
 
     let line_byte = document.rope().line_to_byte(line);
     let within = |byte: usize| byte.saturating_sub(line_byte).min(text.len());
     let spans = document.highlights(line_byte..line_byte + text.len());
     spans.into_iter().map(|span| (within(span.byte_range.start)..within(span.byte_range.end), document.scope_name(span.scope))).collect()
+}
+
+/// How far back a `/* */` comment that is still open is looked for.
+const COMMENT_LOOKBACK: usize = 200;
+
+/// Whether `line` starts inside a comment opened on one of the lines
+/// before it: the nearest line with a comment mark tells.
+fn starts_in_comment(document: &Document, line: usize, (open, close): (&str, &str)) -> bool {
+    let rope = document.rope();
+    let mut earlier = (line.saturating_sub(COMMENT_LOOKBACK)..line).rev().map(|earlier| rope.line(earlier).to_string());
+    let marked = earlier.find(|text| text.contains(open) || text.contains(close));
+    marked.is_some_and(|text| aide_syntax::in_block_comment_after(&text, (open, close), false))
 }
 
 struct RunBuilder {

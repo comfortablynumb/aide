@@ -20,7 +20,7 @@ impl TextMeasurer for FixedMeasurer {
     fn text_width(&self, text: &str, font: Font, size: f32) -> f32 {
         let per_char = match font {
             Font::Mono => self.mono_advance(size),
-            Font::Ui => (size * 0.55).round(),
+            Font::Ui | Font::UiBold | Font::UiItalic => (size * 0.55).round(),
         };
         text.chars().count() as f32 * per_char
     }

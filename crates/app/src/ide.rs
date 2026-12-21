@@ -332,7 +332,10 @@ impl Ide {
         let name = language.map(|config| config.name().to_string());
         let grammar = name.as_deref().and_then(|name| self.languages.entry(name)).map(|entry| entry.grammar.clone());
         let config = DocumentConfig { path: Some(path), language: name, settings, grammar };
-        let index = self.editors.open(Document::new(&text, config));
+        let dialect = self.sql_dialect_of(config.path.as_deref().unwrap_or_default());
+        let mut document = Document::new(&text, config);
+        document.set_sql_dialect(dialect);
+        let index = self.editors.open(document);
         self.lsp_open(index);
         self.after_tab_change();
         Ok(index)

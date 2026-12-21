@@ -14,7 +14,7 @@ aide my-project
 - [Build and run](#build-and-run)
   - [Command line](#command-line)
 - [Using the IDE](#using-the-ide)
-  - [Highlighting](#highlighting) · [Searching](#searching) · [Project tree](#project-tree) · [Completion](#completion) · [Editor tabs](#editor-tabs) · [Preferences](#preferences)
+  - [Highlighting](#highlighting) · [Markdown](#markdown-the-rendered-view) · [Searching](#searching) · [Project tree](#project-tree) · [Completion](#completion) · [Editor tabs](#editor-tabs) · [Preferences](#preferences)
   - [Run configurations of your own](#run-configurations-of-your-own) · [Mouse feedback, tooltips and moving dialogs](#mouse-feedback-tooltips-and-moving-dialogs)
   - [Several projects](#several-projects) · [Large projects and large files](#large-projects-and-large-files) · [The Debug tool window](#the-debug-tool-window)
 - [Agents: the MCP server](#agents-the-mcp-server)
@@ -67,7 +67,7 @@ More screens: [the Open dialog](#several-projects), [Preferences](#preferences),
 
 | Area | What you get |
 |---|---|
-| Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line comments, move/duplicate lines, incremental tree-sitter highlighting for Rust, Go and C, built-in highlighting for JSON, TOML and YAML, split panes |
+| Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line comments, move/duplicate lines, incremental tree-sitter highlighting for Rust, Go and C, built-in highlighting for some 35 more languages (JSON, YAML, XML, SQL with a choice of dialect, Makefile, Python, shell ...) without a language server, a rendered view of Markdown, split panes |
 | Navigation | Search Everywhere (Shift Shift), Go to File, Find Action, Go to Symbol (project-wide, through the language server), File Structure, Go to Line, Find in file / in files (text or regex) |
 | Code insight | Completion, quick documentation, parameter info, inlay hints (parameter names and inferred types), semantic highlighting (parameters, macros, type names, enum members), usage counts after function declarations, quick fixes (Alt+Enter), go to definition, find usages, rename, reformat — through the language server (clangd, rust-analyzer, gopls) |
 | Validation | Three layers in one Problems window: tree-sitter syntax errors as you type, language server diagnostics, compiler output of the last build |
@@ -190,6 +190,7 @@ On a Mac press **Cmd** where a shortcut says Ctrl (Cmd+C, Cmd+V, Cmd+A, Cmd+S, C
 | Next occurrence / All occurrences / Caret above, below | Alt+J / Ctrl+Alt+Shift+J / Ctrl+Alt+Up, Down |
 | Split Right / Unsplit / Go to Other Split | Ctrl+\\ / Ctrl+Shift+\\ / F6 |
 | Commit | Ctrl+K |
+| Markdown: rendered view / back to the text | Ctrl+Shift+V or the Preview button / Escape |
 | Project tree: New File / Rename / Delete / Copy / Paste / Copy Path / Find in Folder / Context menu | Ctrl+N / F2 / Delete / Ctrl+C / Ctrl+V / Ctrl+Shift+C / Ctrl+Shift+F / Shift+F10 or right-click |
 | Editor tab: context menu (Close, Close Other Tabs, Close All Tabs, ...) | right-click the tab |
 | Preferences | Ctrl+Alt+S, or the gear button at the right of the top bar |
@@ -199,7 +200,40 @@ On a Mac press **Cmd** where a shortcut says Ctrl (Cmd+C, Cmd+V, Cmd+A, Cmd+S, C
 
 ### Highlighting
 
-Rust, Go and C are highlighted from a syntax tree (tree-sitter), with or without a language server. JSON (`.json`, `.jsonc`, `.json5`), TOML (`.toml`, `Cargo.lock`) and YAML (`.yaml`, `.yml`) are highlighted line by line with nothing else needed: keys, strings, numbers, `true`/`false`/`null`, TOML tables and comments. Other files show as plain text.
+Rust, Go and C are highlighted from a syntax tree (tree-sitter), with or without a language server. Every other language below is highlighted line by line from its characters alone — no grammar, no language server, nothing to install:
+
+| Kind | Languages (by extension or file name) |
+|---|---|
+| Data | JSON (`.json`, `.jsonc`, `.json5`), TOML (`.toml`, `Cargo.lock`), YAML (`.yaml`, `.yml`), INI and friends (`.ini`, `.cfg`, `.conf`, `.properties`, `.env`, `.editorconfig`, `.gitconfig`), ignore files (`.gitignore`, `.dockerignore`) |
+| Markup and style | XML (`.xml`, `.svg`, `.xsd`, `.plist`, `.csproj`, `.pom` ...), HTML (`.html`, `.vue`, `.svelte` ...), CSS (`.css`, `.scss`, `.sass`, `.less`) |
+| Build and scripts | Makefile (`Makefile`, `.mk`), Dockerfile (`Dockerfile`, `Dockerfile.dev`), CMake (`CMakeLists.txt`, `.cmake`), shell (`.sh`, `.bash`, `.zsh`, `.fish`), PowerShell (`.ps1`), batch (`.bat`, `.cmd`), Terraform / HCL (`.tf`, `.hcl`), Groovy / Gradle, patches (`.diff`, `.patch`) |
+| Programming | Python, JavaScript, TypeScript, Java, Kotlin, C#, C++ / Objective-C, Ruby, PHP, Lua, Swift, Zig, Protocol Buffers, GraphQL |
+| SQL | `.sql`, `.ddl`, `.dml`, and per dialect `.pgsql`, `.psql`, `.mysql`, `.sqlite`, `.tsql` |
+
+These colour comments (also over several lines), strings, numbers, the keywords, types and constants of the language, function calls, and what the kind of file has besides: tags, attributes and entities in XML/HTML; sections and keys in INI; selectors and properties in CSS; targets, variables and directives in a Makefile; added and removed lines in a patch. They are approximations: a string that runs over several lines (a Python docstring, a template literal) is coloured only on its first line. A new language is one entry in the table of `crates/syntax/src/langs.rs` (extensions, comment marks, quotes, word lists). Files of other kinds show as plain text.
+
+#### SQL dialects
+
+![An SQL file coloured as PostgreSQL, with the list of dialects open from the status bar](docs/screens/sql.png)
+
+SQL is coloured as one of five dialects: Standard SQL, PostgreSQL, MySQL / MariaDB, SQLite and SQL Server. The dialect adds its own keywords and types (`RETURNING`, `JSONB`, `AUTO_INCREMENT`, `NVARCHAR` ...) and its own rules: `#` comments and `"` strings in MySQL, `[names]` in SQL Server, `$1` and `$tag$` in PostgreSQL.
+
+- Click the language at the right of the status bar (`sql (PostgreSQL)`) or run **SQL: Select Dialect...** from Find Action, and pick one. Open SQL files are recoloured at once.
+- The choice is kept in the user settings as `[sql] dialect = "postgresql"` (`standard`, `postgresql`, `mysql`, `sqlite`, `sqlserver`); the same section in a project's `.aide/settings.toml` wins for that project.
+- A file whose extension names a dialect (`.pgsql`, `.mysql`, `.sqlite`, `.tsql`) keeps that one.
+- Agents: `sql.set_dialect {"dialect": "mysql"}`, `sql.select_dialect`.
+
+### Markdown: the rendered view
+
+![A Markdown file shown rendered: headings, a list with task boxes, a quote, a code block and a table](docs/screens/markdown.png)
+
+A Markdown file (`.md`, `.markdown`) has a **Preview** button at the top right of its editor. It, Ctrl+Shift+V, or **Markdown: Toggle Rendered View** in Find Action switch the tab between the text and its rendered view; the **Source** button or Escape returns to the text.
+
+- Rendered: headings, bold, italics, inline code, links, bulleted and numbered lists with nesting and task boxes, quotes, fenced code blocks, rules and tables, wrapped to the width of the editor.
+- The view is read only and follows the file: edit the text, switch back, and it shows the change. Scroll with the wheel, the arrow keys, Page Up / Page Down, Space, Home and End.
+- Each open file remembers whether it is rendered and how far it is scrolled.
+- Links are shown but cannot be clicked, images show as `[image: description]`, and HTML inside Markdown is shown as text.
+- Agents: `markdown.toggle_preview` returns `{"rendered": true}`.
 
 ```
 { "name": "aide", "size": 3, "ok": true }      key  string  number  constant
@@ -234,6 +268,8 @@ The scope is the whole project, or one folder when the search was opened from th
 Agents use the same search: `search.find_in_files {"text": "fn \\w+_of", "regex": true, "whole_word": false, "glob": "rs !target/*", "folder": "rust-demo"}`.
 
 ### Project tree
+
+Folders show a folder icon (open when expanded) and an arrow; files show a page icon, tinted for the languages AIDE knows best.
 
 Right-click a file or folder (or press Shift+F10) for its menu: New File, New Folder, Find in Folder, Copy, Paste, Copy Path, Copy Relative Path, Rename, Delete, Open in Terminal and Reload from Disk. Arrow keys and Enter work in the menu; Escape or a click elsewhere closes it.
 
@@ -820,6 +856,9 @@ adapter = ["gdb", "--interpreter=dap"]  # replaces auto-detection
 [terminal]
 shell = ["pwsh", "-NoLogo", "-NoProfile", "-Command", "-"]
 
+[sql]
+dialect = "postgresql"   # standard, postgresql, mysql, sqlite, sqlserver
+
 [agent]
 command = ["opencode", "acp"]
 review_edits = true        # show the agent's file changes as diffs first
@@ -907,6 +946,8 @@ git push origin v0.2.0
 - Tool windows in their own operating system window; undocked ones float inside the main window.
 - Coverage runs for Rust and C: make an lcov file with your own tool (for example `cargo llvm-cov --lcov --output-path lcov.info`) and load it.
 - A built-in downloader: missing tools are installed by their own installers (`rustup`, `go install`); LLVM, Go, Rust, CMake and Git themselves come from your package manager.
+- Clickable links, images and embedded HTML in the rendered view of Markdown, and a side-by-side text and rendered view.
+- Grammars for the languages highlighted line by line: no syntax errors, structure or folding for them.
 - Server-sent event streams in the MCP server: responses are plain JSON.
 
 Troubleshooting: if debugging fails at once on Windows with `lldb-dap`, LLVM's build needs `python310.dll`; AIDE offers to install Python 3.10 for it (see "When debugging needs a tool").
