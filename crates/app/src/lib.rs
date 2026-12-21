@@ -60,6 +60,8 @@ mod syntax;
 mod tabs;
 mod target;
 pub mod taskbar;
+#[cfg(target_os = "macos")]
+mod taskbar_mac;
 #[cfg(windows)]
 mod taskbar_win;
 mod terminal;

@@ -28,6 +28,12 @@ impl Default for Picker {
     }
 }
 
+/// The recent projects kept in the user folder, the latest first.
+pub(crate) fn read_recent(fs: &dyn aide_workspace::FileSystem, user_dir: Option<&str>) -> Vec<String> {
+    let stored = user_dir.and_then(|dir| fs.read_to_string(&format!("{dir}/recent.json")).ok());
+    stored.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
 impl Ide {
     /// Shows the system's dialog for a project folder or a file. The
     /// choice is acted on when the dialog closes.
@@ -78,8 +84,7 @@ impl Ide {
 
     /// Folders opened lately, the latest first.
     pub fn recent_projects(&self) -> Vec<String> {
-        let stored = self.recent_file().and_then(|file| self.services.fs.read_to_string(&file).ok());
-        stored.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+        read_recent(self.services.fs.as_ref(), self.services.user_dir.as_deref())
     }
 
     /// Puts `root` at the top of the recent projects.

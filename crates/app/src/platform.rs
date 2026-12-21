@@ -63,7 +63,22 @@ impl System for RealSystem {
     }
 
     fn lists_projects(&self) -> bool {
-        cfg!(windows)
+        cfg!(any(windows, target_os = "macos"))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn watch_projects(&self, source: crate::taskbar::ProjectSource) {
+        crate::taskbar_mac::watch_projects(source);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn has_window(&self, pid: u32) -> bool {
+        crate::taskbar_mac::has_window(pid)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn show_window(&self, pid: u32) -> bool {
+        crate::taskbar_mac::show_window(pid)
     }
 
     #[cfg(windows)]

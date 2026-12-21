@@ -82,8 +82,12 @@ pub trait System: Send + Sync {
     fn lists_projects(&self) -> bool {
         false
     }
-    /// Puts the projects in the menu of the app's taskbar button.
+    /// Puts the projects in the menu of the app's taskbar button, where
+    /// that menu is written ahead (Windows).
     fn list_projects(&self, _lists: &crate::taskbar::ProjectLists) {}
+    /// Where that menu is built each time it opens (the Dock of macOS):
+    /// what to ask for the projects then.
+    fn watch_projects(&self, _source: crate::taskbar::ProjectSource) {}
     /// Whether the process `pid` is an instance of the app with a window.
     fn has_window(&self, _pid: u32) -> bool {
         false
@@ -110,6 +114,8 @@ pub(crate) struct TestSystem {
     pub command_key: bool,
     /// The projects last put in the menu of the taskbar button.
     pub listed: std::sync::Mutex<Option<crate::taskbar::ProjectLists>>,
+    /// What a menu built on demand asks for the projects.
+    pub watched: std::sync::Mutex<Option<crate::taskbar::ProjectSource>>,
     /// Set for a system whose taskbar lists no projects.
     pub no_project_list: std::sync::Mutex<bool>,
     /// The other instances that have a window, by process id.
@@ -167,6 +173,10 @@ impl System for TestSystem {
 
     fn list_projects(&self, lists: &crate::taskbar::ProjectLists) {
         *self.listed.lock().unwrap() = Some(lists.clone());
+    }
+
+    fn watch_projects(&self, source: crate::taskbar::ProjectSource) {
+        *self.watched.lock().unwrap() = Some(source);
     }
 
     fn has_window(&self, pid: u32) -> bool {

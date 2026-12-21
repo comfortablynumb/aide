@@ -1,12 +1,14 @@
 //! The projects in the menu of the app's taskbar button (the Jump List
-//! on Windows): those open in a running instance, then the recent ones.
+//! on Windows, the menu of the Dock icon on macOS): those open in a running instance, then the recent ones.
 //! Every windowed instance writes itself into `instances.json` of the
 //! user folder; a project that is already open is brought to the front
 //! instead of being opened a second time.
 
 use crate::ide::Ide;
-use crate::services::Services;
+use crate::services::{Services, System};
+use aide_workspace::FileSystem;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 const FILE: &str = "instances.json";
 /// How many recent projects the menu lists after the open ones.
@@ -26,24 +28,67 @@ pub struct ProjectLists {
     pub recent: Vec<String>,
 }
 
-fn file(services: &Services) -> Option<String> {
-    services.user_dir.as_ref().map(|dir| format!("{dir}/{FILE}"))
+/// Gives the projects to list at the moment it is asked.
+pub type ProjectSource = Arc<dyn Fn() -> ProjectLists + Send + Sync>;
+
+/// What tells which instances run: the file they write themselves
+/// into, and the system, which knows whether each still has a window.
+#[derive(Clone)]
+pub struct Registry {
+    fs: Arc<dyn FileSystem>,
+    system: Arc<dyn System>,
+    user_dir: Option<String>,
 }
 
-/// The other instances of the file that still have a window.
-fn other_instances(services: &Services) -> Vec<Instance> {
-    let stored = file(services).and_then(|file| services.fs.read_to_string(&file).ok());
-    let listed: Vec<Instance> = stored.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
-    let own = services.system.pid();
-    listed.into_iter().filter(|instance| instance.pid != own && services.system.has_window(instance.pid)).collect()
-}
+impl Registry {
+    pub fn of(services: &Services) -> Self {
+        Self { fs: services.fs.clone(), system: services.system.clone(), user_dir: services.user_dir.clone() }
+    }
 
-fn write_instances(services: &Services, instances: &[Instance]) {
-    let Some((file, dir)) = file(services).zip(services.user_dir.clone()) else {
-        return;
-    };
-    let json = serde_json::to_string_pretty(instances).unwrap_or_default();
-    let _ = services.fs.create_dir_all(&dir).and_then(|()| services.fs.write(&file, json.as_bytes()));
+    fn file(&self) -> Option<String> {
+        self.user_dir.as_ref().map(|dir| format!("{dir}/{FILE}"))
+    }
+
+    /// The instances of the file that still have a window.
+    fn running(&self) -> Vec<Instance> {
+        let stored = self.file().and_then(|file| self.fs.read_to_string(&file).ok());
+        let listed: Vec<Instance> = stored.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        listed.into_iter().filter(|instance| self.system.has_window(instance.pid)).collect()
+    }
+
+    /// The running instances other than this one.
+    fn others(&self) -> Vec<Instance> {
+        let own = self.system.pid();
+        self.running().into_iter().filter(|instance| instance.pid != own).collect()
+    }
+
+    fn write(&self, instances: &[Instance]) {
+        let Some((file, dir)) = self.file().zip(self.user_dir.clone()) else {
+            return;
+        };
+        let json = serde_json::to_string_pretty(instances).unwrap_or_default();
+        let _ = self.fs.create_dir_all(&dir).and_then(|()| self.fs.write(&file, json.as_bytes()));
+    }
+
+    /// The projects of `instances`, then the recent ones not among them.
+    fn lists_of(&self, instances: Vec<Instance>) -> ProjectLists {
+        let mut open: Vec<String> = Vec::new();
+
+        for instance in instances {
+            if !open.contains(&instance.root) {
+                open.push(instance.root);
+            }
+        }
+
+        let recent = crate::projects::read_recent(self.fs.as_ref(), self.user_dir.as_deref());
+        let recent = recent.into_iter().filter(|path| !open.contains(path)).take(RECENT_LISTED).collect();
+        ProjectLists { open, recent }
+    }
+
+    /// What to list right now, as the file and the windows have it.
+    pub fn lists(&self) -> ProjectLists {
+        self.lists_of(self.running())
+    }
 }
 
 /// The folder as projects are known by: absolute, without a last slash.
@@ -55,7 +100,7 @@ pub(crate) fn project_root(services: &Services, folder: &str) -> String {
 /// front; `true` when there is one, and nothing is left to start.
 pub fn hand_over(services: &Services, folder: &str) -> bool {
     let root = project_root(services, folder);
-    let showing = other_instances(services).into_iter().find(|instance| instance.root == root);
+    let showing = Registry::of(services).others().into_iter().find(|instance| instance.root == root);
     showing.is_some_and(|instance| services.system.show_window(instance.pid))
 }
 
@@ -64,6 +109,12 @@ impl Ide {
     /// a list; called for an instance with a window of its own.
     pub fn enable_taskbar(&mut self) {
         self.os.taskbar = self.services.system.lists_projects();
+
+        if self.os.taskbar {
+            let registry = Registry::of(&self.services);
+            self.services.system.watch_projects(Arc::new(move || registry.lists()));
+        }
+
         self.join_taskbar();
     }
 
@@ -85,18 +136,10 @@ impl Ide {
             return;
         }
 
-        let instances: Vec<Instance> = other_instances(&self.services).into_iter().chain(own).collect();
-        write_instances(&self.services, &instances);
-        let mut open: Vec<String> = Vec::new();
-
-        for instance in instances {
-            if !open.contains(&instance.root) {
-                open.push(instance.root);
-            }
-        }
-
-        let recent = self.recent_projects().into_iter().filter(|path| !open.contains(path)).take(RECENT_LISTED).collect();
-        self.services.system.list_projects(&ProjectLists { open, recent });
+        let registry = Registry::of(&self.services);
+        let instances: Vec<Instance> = registry.others().into_iter().chain(own).collect();
+        registry.write(&instances);
+        self.services.system.list_projects(&registry.lists_of(instances));
     }
 }
 
@@ -105,7 +148,6 @@ mod tests {
     use super::*;
     use crate::services::{test_services, TestSystem};
     use aide_workspace::MemoryFs;
-    use std::sync::Arc;
 
     fn ide(fs: MemoryFs) -> (Ide, Arc<TestSystem>) {
         let system = Arc::new(TestSystem::default());
@@ -161,11 +203,26 @@ mod tests {
     }
 
     #[test]
+    fn a_menu_built_when_it_is_asked_for_sees_what_changed_since() {
+        let (mut ide, system) = ide(MemoryFs::new().with_file("/w/one/a.rs", "").with_file("/user/recent.json", r#"["/w/old"]"#));
+        ide.open_folder("/w/one").unwrap();
+        ide.enable_taskbar();
+        let source = system.watched.lock().unwrap().clone().unwrap();
+        system.windows.lock().unwrap().extend([1, 9]);
+        assert_eq!(source(), ProjectLists { open: vec!["/w/one".into()], recent: vec!["/w/old".into()] });
+        // Another instance starts and writes itself into the file.
+        let both = r#"[{"pid": 1, "root": "/w/one"}, {"pid": 9, "root": "/w/old"}]"#;
+        ide.services.fs.write("/user/instances.json", both.as_bytes()).unwrap();
+        assert_eq!(source(), ProjectLists { open: vec!["/w/one".into(), "/w/old".into()], recent: Vec::new() });
+    }
+
+    #[test]
     fn a_system_without_such_a_list_gets_nothing() {
         let (mut ide, system) = ide(MemoryFs::new().with_file("/w/one/a.rs", ""));
         *system.no_project_list.lock().unwrap() = true;
         ide.open_folder("/w/one").unwrap();
         ide.enable_taskbar();
-        assert!(system.listed.lock().unwrap().is_none() && ide.services.fs.read_to_string("/user/instances.json").is_err());
+        assert!(system.listed.lock().unwrap().is_none() && system.watched.lock().unwrap().is_none());
+        assert!(ide.services.fs.read_to_string("/user/instances.json").is_err());
     }
 }

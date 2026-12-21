@@ -1,0 +1,184 @@
+//! macOS: the menu of the Dock icon (a right click or a long press on
+//! it) lists the open and the recent projects, and other running
+//! instances are found and brought to the front as applications.
+//!
+//! The menu is built each time it opens. Choosing a project starts the
+//! app on it; a project that already has a window gets that window
+//! brought to the front by the instance that just started.
+
+use crate::taskbar::{ProjectLists, ProjectSource};
+use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, Sel};
+use objc2::{class, msg_send, sel};
+use std::ffi::{c_char, c_void, CStr};
+use std::sync::{Mutex, OnceLock};
+
+/// `NSUTF8StringEncoding`.
+const UTF8: usize = 4;
+/// `NSApplicationActivateAllWindows | NSApplicationActivateIgnoringOtherApps`.
+const ACTIVATE: usize = 3;
+/// What the menu asks for the projects, and whether it is installed.
+static SOURCE: Mutex<Option<ProjectSource>> = Mutex::new(None);
+static INSTALLED: OnceLock<bool> = OnceLock::new();
+
+type DockMenu = extern "C" fn(&AnyObject, Sel, *mut AnyObject) -> *mut AnyObject;
+
+extern "C" {
+    /// Of the Objective-C runtime; `method` is a function of the type
+    /// that `types` spells out.
+    fn class_addMethod(class: *const c_void, name: *const c_void, method: *const c_void, types: *const c_char) -> i8;
+}
+
+/// # Safety
+/// Call on the main thread.
+unsafe fn text(value: &str) -> *mut AnyObject {
+    let string: *mut AnyObject = msg_send![class!(NSString), alloc];
+    let string: *mut AnyObject = msg_send![string, initWithBytes: value.as_ptr().cast::<c_void>(), length: value.len(), encoding: UTF8];
+    msg_send![string, autorelease]
+}
+
+/// Adds a row to `menu`: a heading when it has no `folder`, else an
+/// entry that opens the project in that folder.
+///
+/// # Safety
+/// Call on the main thread; `menu` is an `NSMenu`, `target` the object
+/// that answers `openProject:`.
+unsafe fn add_row(menu: *mut AnyObject, target: *mut AnyObject, (title, folder): (&str, Option<&str>)) {
+    let action = folder.map(|_| sel!(openProject:));
+    let item: *mut AnyObject = msg_send![class!(NSMenuItem), alloc];
+    let item: *mut AnyObject = msg_send![item, initWithTitle: text(title), action: action, keyEquivalent: text("")];
+
+    if let Some(folder) = folder {
+        let _: () = msg_send![item, setTarget: target];
+        let _: () = msg_send![item, setRepresentedObject: text(folder)];
+        let _: () = msg_send![item, setToolTip: text(folder)];
+    } else {
+        let _: () = msg_send![item, setEnabled: false];
+    }
+
+    let _: () = msg_send![menu, addItem: item];
+    let _: () = msg_send![item, release];
+}
+
+/// # Safety
+/// Call on the main thread.
+unsafe fn build_menu(lists: &ProjectLists, target: *mut AnyObject) -> *mut AnyObject {
+    let menu: *mut AnyObject = msg_send![class!(NSMenu), alloc];
+    let menu: *mut AnyObject = msg_send![menu, init];
+    // Headings stay grey: the rows are enabled by hand, not by AppKit.
+    let _: () = msg_send![menu, setAutoenablesItems: false];
+
+    for (heading, folders) in [("Open Projects", &lists.open), ("Recent Projects", &lists.recent)] {
+        if folders.is_empty() {
+            continue;
+        }
+
+        add_row(menu, target, (heading, None));
+
+        for folder in folders {
+            add_row(menu, target, (aide_workspace::file_name_of(folder), Some(folder)));
+        }
+    }
+
+    msg_send![menu, autorelease]
+}
+
+/// `applicationDockMenu:` of the application's delegate.
+extern "C" fn dock_menu(_delegate: &AnyObject, _selector: Sel, _application: *mut AnyObject) -> *mut AnyObject {
+    let source = SOURCE.lock().ok().and_then(|source| source.clone());
+    let lists = source.map(|source| source()).unwrap_or_default();
+    // SAFETY: AppKit asks for the menu on the main thread; the target is
+    // an object of the class registered in `install`, kept for good.
+    unsafe {
+        let target: *mut AnyObject = msg_send![class!(AideDockTarget), shared];
+        build_menu(&lists, target)
+    }
+}
+
+/// `openProject:` of the menu's target: starts the app on the folder
+/// the chosen row stands for.
+extern "C" fn open_project(_target: &AnyObject, _selector: Sel, sender: *mut AnyObject) {
+    // SAFETY: the sender is the menu item, whose represented object is
+    // the `NSString` put there by `add_row`; its bytes are copied before
+    // the string can go away.
+    let folder = unsafe {
+        let represented: *mut AnyObject = msg_send![sender, representedObject];
+        let bytes: *const c_char = if represented.is_null() { std::ptr::null() } else { msg_send![represented, UTF8String] };
+        (!bytes.is_null()).then(|| CStr::from_ptr(bytes).to_string_lossy().into_owned())
+    };
+
+    if let Some((folder, program)) = folder.zip(std::env::current_exe().ok()) {
+        use std::process::{Command, Stdio};
+        let _ = Command::new(program).arg(folder).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    }
+}
+
+/// `+shared` of the menu's target: the one object of the class.
+extern "C" fn shared(class: &AnyClass, _selector: Sel) -> *mut AnyObject {
+    static OBJECT: OnceLock<usize> = OnceLock::new();
+    // SAFETY: a plain `new` of a class without state; the object is
+    // never released.
+    let object = OBJECT.get_or_init(|| unsafe {
+        let object: *mut AnyObject = msg_send![class, new];
+        object as usize
+    });
+    *object as *mut AnyObject
+}
+
+/// Registers the class of the menu's target and gives the delegate of
+/// the application the method the Dock asks for its menu.
+///
+/// # Safety
+/// Call on the main thread, once the application has its delegate.
+unsafe fn install() -> bool {
+    let Some(mut builder) = ClassBuilder::new("AideDockTarget", class!(NSObject)) else {
+        return false;
+    };
+    builder.add_method(sel!(openProject:), open_project as extern "C" fn(&AnyObject, Sel, *mut AnyObject));
+    builder.add_class_method(sel!(shared), shared as extern "C" fn(&AnyClass, Sel) -> *mut AnyObject);
+    builder.register();
+    let application: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+    let delegate: *mut AnyObject = msg_send![application, delegate];
+
+    if delegate.is_null() {
+        return false;
+    }
+
+    let class: *const AnyClass = msg_send![delegate, class];
+    // An object, the selector and one object in; an object out.
+    let (name, method) = (sel!(applicationDockMenu:), dock_menu as DockMenu);
+    class_addMethod(class.cast(), name.as_ptr().cast(), method as *const c_void, c"@@:@".as_ptr()) != 0
+}
+
+/// Lists the projects `source` gives in the menu of the Dock icon.
+pub fn watch_projects(source: ProjectSource) {
+    if let Ok(mut current) = SOURCE.lock() {
+        *current = Some(source);
+    }
+
+    // SAFETY: called from the window's start hook, on the main thread,
+    // when winit has set the delegate of the application.
+    INSTALLED.get_or_init(|| unsafe { install() });
+}
+
+/// The running application with the process id `pid`; nil when there
+/// is none.
+///
+/// # Safety
+/// Plain messages to AppKit that answer nil for an unknown process.
+unsafe fn application(pid: u32) -> *mut AnyObject {
+    msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid as i32]
+}
+
+pub fn has_window(pid: u32) -> bool {
+    // SAFETY: see `application`.
+    unsafe { !application(pid).is_null() }
+}
+
+/// Brings the windows of the instance `pid` to the front.
+pub fn show_window(pid: u32) -> bool {
+    // SAFETY: see `application`; activating is a plain message to it.
+    unsafe {
+        let application = application(pid);
+        !application.is_null() && msg_send![application, activateWithOptions: ACTIVATE]
+    }
+}
