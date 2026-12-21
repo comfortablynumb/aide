@@ -4,6 +4,7 @@
 use super::tree::{self, TreeKind};
 use super::VarRow;
 use crate::ide::{Focus, Ide};
+use crate::util::{reveal, rows_in};
 use aide_ui::{Key, KeyPress, Rect};
 
 /// Height of the row with the view tabs and the step buttons.
@@ -100,16 +101,6 @@ impl Default for DebugUi {
             rects: DebugRects::default(),
         }
     }
-}
-
-/// Rows of height `row` that fit in `area`.
-pub fn rows_in(area: Rect, row: f32) -> usize {
-    ((area.h / row).floor() as usize).max(1)
-}
-
-/// Scroll position that keeps `index` among `visible` rows.
-fn reveal(scroll: usize, index: usize, visible: usize) -> usize {
-    scroll.min(index).max((index + 1).saturating_sub(visible))
 }
 
 impl DebugUi {

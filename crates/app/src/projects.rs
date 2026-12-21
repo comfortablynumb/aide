@@ -94,6 +94,43 @@ impl Ide {
         let json = serde_json::to_string_pretty(&recent).unwrap_or_default();
         // Not being able to remember a project must not stop it opening.
         let _ = self.services.fs.create_dir_all(&dir).and_then(|_| self.services.fs.write(&file, json.as_bytes()));
+        self.os.recent = recent;
+    }
+
+    /// Reads the recent projects again while the empty editor area lists
+    /// them: other AIDE windows add to them. Called every two seconds.
+    pub(crate) fn refresh_recent_projects(&mut self) {
+        if !self.editors.tabs.is_empty() {
+            return;
+        }
+
+        let recent = self.recent_projects();
+
+        if recent != self.os.recent {
+            self.os.recent = recent;
+            self.request_redraw();
+        }
+    }
+
+    /// Up to `limit` recent projects other than the one open here, as
+    /// last read.
+    pub(crate) fn other_recent_projects(&self, limit: usize) -> Vec<String> {
+        let current = self.workspace.as_ref().map(|workspace| workspace.root.as_str());
+        self.os.recent.iter().filter(|path| Some(path.as_str()) != current).take(limit).cloned().collect()
+    }
+
+    /// Opens a recent project that was clicked; what went wrong goes to
+    /// the status bar.
+    pub(crate) fn open_recent_project(&mut self, folder: &str) {
+        if let Err(message) = self.open_project(folder) {
+            self.set_status(message);
+        }
+    }
+
+    /// What a click on a recent project does.
+    pub(crate) fn recent_project_tip(&self, folder: &str) -> String {
+        let place = if self.workspace.is_some() { "a new window" } else { "this window" };
+        format!("{folder}\nClick to open it in {place}")
     }
 
     /// Folders inside the folder part of `typed` whose name starts with
@@ -220,6 +257,34 @@ mod tests {
         assert!(ide.open_project("/w/one").unwrap().contains("already open"));
         assert!(ide.open_project("/w/notes.txt").unwrap_err().contains("not a folder"));
         assert_eq!(ide.recent_projects(), ["/w/two", "/w/one"]);
+    }
+
+    #[test]
+    fn the_empty_editor_area_lists_recent_projects_and_a_click_opens_one() {
+        let fs =
+            MemoryFs::new().with_file("/w/one/a.rs", "").with_file("/w/two/c.rs", "").with_file("/user/recent.json", "[\"/w/two\", \"/w/one\", \"/gone\"]");
+        let mut services = test_services(fs);
+        let system = Arc::new(TestSystem::default());
+        services.system = system.clone();
+        let mut ide = Ide::new(services);
+        ide.tick();
+        assert_eq!(ide.other_recent_projects(8), ["/w/two", "/w/one", "/gone"], "read when the window starts");
+        ide.paint();
+        let row = |ide: &Ide, folder: &str| ide.scene.hits.iter().any(|hit| hit.target == crate::target::Target::OpenProject(folder.into()));
+        assert!(row(&ide, "/w/two") && row(&ide, "/w/one"));
+        assert!(ide.recent_project_tip("/w/one").ends_with("this window"));
+
+        ide.open_recent_project("/gone");
+        assert_eq!(ide.status, "/gone is not a folder");
+        ide.open_recent_project("/w/one");
+        assert_eq!(ide.workspace.as_ref().unwrap().root, "/w/one");
+        assert_eq!(ide.other_recent_projects(8), ["/w/two", "/gone"], "the project of this window is left out");
+        assert_eq!(ide.other_recent_projects(1), ["/w/two"]);
+        ide.paint();
+        assert!(row(&ide, "/w/two") && !row(&ide, "/w/one"));
+        assert!(ide.recent_project_tip("/w/two").ends_with("a new window"));
+        ide.open_recent_project("/w/two");
+        assert_eq!(*system.opened.lock().unwrap(), ["/w/two"]);
     }
 
     #[test]

@@ -67,6 +67,17 @@ const WATCH_MENU: [(&str, &str, bool); 4] = [
     ("Remove Watch", "debug.remove_selected_watch", true),
     ("Evaluate Expression...", "debug.evaluate_expression", false),
 ];
+/// What the right button offers on a row of the Git tool window's tree;
+/// the commands act on the selected row.
+const CHANGE_MENU: [(&str, &str, bool); 6] = [
+    ("Jump to Source", "vcs.open_change", false),
+    ("Stage or Unstage", "vcs.toggle_staged", true),
+    ("Rollback...", "vcs.rollback_prompt", false),
+    ("Show History", "vcs.show_history", true),
+    ("Annotate", "vcs.annotate", false),
+    ("Refresh", "vcs.refresh", true),
+];
+
 const FRAME_MENU: [(&str, &str, bool); 1] = [("Copy Stack", "debug.copy_stack", false)];
 
 impl ContextMenu {
@@ -125,6 +136,16 @@ impl Ide {
         };
         self.menu = Some(ContextMenu::new(origin, rows));
         self.request_redraw();
+    }
+
+    /// Opens the menu of a row of the Git tool window's tree, which
+    /// becomes the selected one.
+    pub(crate) fn open_git_menu(&mut self, origin: Point, index: usize) {
+        if let Some(row) = self.git_rows().get(index) {
+            self.select_git_row(&row.key);
+            self.menu = Some(ContextMenu::new(origin, &CHANGE_MENU));
+            self.request_redraw();
+        }
     }
 
     /// Opens the menu of an editor tab, which becomes the active tab.

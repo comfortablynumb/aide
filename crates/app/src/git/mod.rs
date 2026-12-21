@@ -1,0 +1,154 @@
+//! The Git tool window: the changed files as a tree on the left, the
+//! diff of the selected one on the right; the history in a second tab.
+
+mod actions;
+mod keys;
+mod load;
+mod rollback;
+#[cfg(test)]
+mod tests;
+
+use crate::panels::PanelLine;
+use aide_ui::Rect;
+use aide_vcs::{Commit, DiffRow};
+use std::collections::BTreeSet;
+
+pub(crate) use load::Loads;
+
+pub const TOOLBAR: f32 = 30.0;
+/// Width of the Commit button beside the message field.
+pub const COMMIT_WIDTH: f32 = 84.0;
+const MIN_LIST: f32 = 200.0;
+const MIN_CONTENT: f32 = 260.0;
+/// Unchanged lines shown around each change.
+pub const CONTEXT: usize = 3;
+
+/// What the window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GitTab {
+    /// The changed files and the diff of the selected one.
+    #[default]
+    Changes,
+    /// The commits and what the selected one changed.
+    Log,
+    /// Output of a command: an annotation, the history of a file.
+    Output,
+}
+
+/// The half of the window the keys go to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GitPane {
+    #[default]
+    List,
+    Content,
+}
+
+/// Where the parts of the window are in the last frame.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct GitRects {
+    pub toolbar: Rect,
+    /// The tree of changes, or the commits.
+    pub list: Rect,
+    /// The commit message field and the button beside it.
+    pub message: Rect,
+    pub commit: Rect,
+    pub splitter: Rect,
+    /// The line over the diff: the file and its counts.
+    pub header: Rect,
+    /// The diff, the commit or the command output.
+    pub content: Rect,
+    /// Everything below the toolbar.
+    pub body: Rect,
+}
+
+impl GitRects {
+    /// Lays the window out in `body`, the panel below its tab header.
+    pub fn new(mut body: Rect, share: f32, row: f32, tab: GitTab) -> Self {
+        let toolbar = body.take_top(TOOLBAR);
+        let whole = body;
+
+        if tab == GitTab::Output {
+            return Self { toolbar, content: body, body: whole, ..Self::default() };
+        }
+
+        let widest = (body.w - MIN_CONTENT).max(MIN_LIST);
+        let mut list = body.take_left((body.w * share).clamp(MIN_LIST, widest).round());
+        let splitter = Rect::new(list.right() - 3.0, list.y, 6.0, list.h);
+        let mut message = if tab == GitTab::Changes { list.take_bottom(row + 10.0) } else { Rect::default() };
+        let commit = message.take_right(COMMIT_WIDTH.min(message.w));
+        let header = body.take_top(row + 2.0);
+        Self { toolbar, list, message, commit, splitter, header, content: body, body: whole }
+    }
+}
+
+/// The diff of one file against the last commit.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FileDiff {
+    /// The file, from the top folder of the repository.
+    pub path: Option<String>,
+    pub rows: Vec<DiffRow>,
+    /// Said in place of rows: a binary file, a file too large.
+    pub note: Option<String>,
+    pub added: usize,
+    pub removed: usize,
+}
+
+/// The history: the commits, and the selected one as text.
+#[derive(Debug, Clone, Default)]
+pub struct LogView {
+    pub commits: Vec<Commit>,
+    pub selected: usize,
+    pub lines: Vec<PanelLine>,
+    /// False until the commits were asked for.
+    pub asked: bool,
+}
+
+pub struct GitUi {
+    pub tab: GitTab,
+    pub pane: GitPane,
+    /// Share of the width the list on the left takes.
+    pub share: f32,
+    pub list_scroll: usize,
+    pub content_scroll: usize,
+    /// Key of the selected row of the tree.
+    pub selected: Option<String>,
+    /// Keys of the closed groups and folders.
+    pub collapsed: BTreeSet<String>,
+    /// The commit message being typed, and whether the keys go to it.
+    pub message: String,
+    pub typing: bool,
+    /// Show the whole file in the diff, not only what changed.
+    pub whole_file: bool,
+    /// The diff no longer matches the selection or the repository.
+    pub stale: bool,
+    pub diff: FileDiff,
+    pub log: LogView,
+    /// Files a question about rolling back is open for.
+    pub rollback: Vec<String>,
+    pub rects: GitRects,
+    pub(crate) loads: Loads,
+}
+
+impl Default for GitUi {
+    fn default() -> Self {
+        Self {
+            tab: GitTab::Changes,
+            pane: GitPane::List,
+            share: 0.36,
+            list_scroll: 0,
+            content_scroll: 0,
+            selected: None,
+            collapsed: BTreeSet::new(),
+            message: String::new(),
+            typing: false,
+            whole_file: false,
+            stale: true,
+            diff: FileDiff::default(),
+            log: LogView::default(),
+            rollback: Vec::new(),
+            rects: GitRects::default(),
+            loads: Loads::default(),
+        }
+    }
+}

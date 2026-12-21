@@ -89,7 +89,7 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
     center.take_top(TAB_BAR_HEIGHT);
     painter.fill(center, painter.theme.editor_bg);
     let Some((document, view)) = ide.editors.active_document().zip(ide.editors.active_view()) else {
-        paint_empty(painter, center);
+        super::welcome::paint(ide, painter, center);
         return;
     };
     let focused = ide.focus == Focus::Editor;
@@ -140,21 +140,6 @@ fn paint_other_pane(ide: &Ide, painter: &mut Painter) {
     let divider = if split.active_on_right { pane.area.right() } else { pane.area.x - 1.0 };
     painter.fill(Rect::new(divider, pane.area.y, 1.0, pane.area.h), painter.theme.border);
     painter.scene.hit(pane.area, Target::OtherPane);
-}
-
-fn paint_empty(painter: &mut Painter, area: Rect) {
-    let hints = [("Search Everywhere", "Double Shift"), ("Go to File", "Ctrl+Shift+N"), ("Find Action", "Ctrl+Shift+A"), ("Project View", "Alt+1")];
-    let top = area.y + area.h / 2.0 - hints.len() as f32 * 14.0;
-
-    for (index, (label, keys)) in hints.iter().enumerate() {
-        let row = Rect::new(area.x, top + index as f32 * 28.0, area.w, 28.0).intersect(&area);
-        let label_width = painter.ui_width(label);
-        let x = row.x + row.w / 2.0 - label_width - 8.0;
-        painter.ui_text(row, x, label, painter.theme.text_dim);
-        painter.ui_text(row, row.x + row.w / 2.0 + 8.0, keys, painter.theme.accent);
-    }
-
-    painter.scene.node("editor-placeholder", "No file is open", area);
 }
 
 fn paint_rulers(frame: &EditorFrame, painter: &mut Painter) {

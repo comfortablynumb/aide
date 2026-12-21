@@ -36,6 +36,8 @@ pub struct VcsState {
     pub view: GitView,
     /// Counts finished refreshes; tools wait for it to change.
     pub refreshes: u64,
+    /// The Git tool window.
+    pub ui: crate::git::GitUi,
     generation: u64,
     inbox: Receiver<(u64, Option<Snapshot>)>,
     outbox: Sender<(u64, Option<Snapshot>)>,
@@ -44,12 +46,22 @@ pub struct VcsState {
 impl Default for VcsState {
     fn default() -> Self {
         let (outbox, inbox) = channel();
-        Self { root: None, status: Status::default(), marks: BTreeMap::new(), view: GitView::Changes, refreshes: 0, generation: 0, inbox, outbox }
+        Self {
+            root: None,
+            status: Status::default(),
+            marks: BTreeMap::new(),
+            view: GitView::Changes,
+            refreshes: 0,
+            ui: crate::git::GitUi::default(),
+            generation: 0,
+            inbox,
+            outbox,
+        }
     }
 }
 
 /// Runs git in `cwd` and returns its output, or its error text.
-fn run_git(processes: &dyn ProcessHost, cwd: &str, args: &[String]) -> Result<String, String> {
+pub(crate) fn run_git(processes: &dyn ProcessHost, cwd: &str, args: &[String]) -> Result<String, String> {
     let spec = CommandSpec::new("git").args(args.iter().cloned()).cwd(cwd);
     let captured = processes.capture(&spec).map_err(|error| error.to_string())?;
 
@@ -74,7 +86,7 @@ fn take_snapshot(processes: &dyn ProcessHost, cwd: &str, open: &[String]) -> Opt
 }
 
 /// Colours one line of a unified diff.
-fn diff_line(text: &str) -> PanelLine {
+pub(crate) fn diff_line(text: &str) -> PanelLine {
     let header = ["+++", "---", "diff ", "index "].iter().any(|prefix| text.starts_with(prefix));
     let tone = match text.chars().next() {
         _ if header => Tone::Dim,
@@ -141,8 +153,11 @@ impl Ide {
             self.vcs.status = snapshot.status;
             self.vcs.marks = snapshot.marks;
             self.vcs.refreshes += 1;
+            self.git_status_changed();
             self.request_redraw();
         }
+
+        self.drain_git();
     }
 
     /// Gives unmodified tabs the text their file now has on disk.
@@ -167,8 +182,8 @@ impl Ide {
     /// The file a Git command without arguments acts on: the selected row
     /// of the Git tool window, or the active editor's file.
     pub fn vcs_target(&self) -> Result<String, String> {
-        let selected = self.panels.get("git").and_then(|state| state.selected).filter(|_| self.focus == Focus::Panel("git".into()));
-        let from_row = selected.and_then(|index| self.git_lines().get(index).and_then(|line| line.location.clone())).map(|location| location.path);
+        let file = self.selected_git_row().filter(|row| row.node == aide_vcs::ChangeNode::File && self.focus == Focus::Panel("git".into()));
+        let from_row = file.map(|row| self.git_paths(&row.key).remove(0));
         from_row.or_else(|| self.editors.active_document().and_then(|document| document.path.clone())).ok_or_else(|| "no file is selected".to_string())
     }
 
@@ -177,8 +192,8 @@ impl Ide {
         let mut lines = vec![PanelLine { text: title.to_string(), tone: Tone::Dim, location: None }];
         lines.extend(text.lines().map(diff_line));
         self.vcs.view = GitView::Text(lines);
-        self.panels.remove("git");
-        self.show_panel("git");
+        self.dock.show("git");
+        self.show_git_tab(crate::git::GitTab::Output);
         self.request_redraw();
     }
 

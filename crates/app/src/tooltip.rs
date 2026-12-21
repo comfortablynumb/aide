@@ -11,6 +11,16 @@ pub const DELAY_MS: u64 = 500;
 /// `hot_since` value that keeps the tooltip away until the mouse moves on.
 const NEVER: u64 = u64::MAX;
 
+/// What a part of the Git tool window is for.
+fn git_tip(target: &Target) -> Option<String> {
+    match target {
+        Target::GitCheck(_) => Some("Stage for the next commit, or take out of it".to_string()),
+        Target::GitMessage => Some("The message of the next commit\nEnter commits what is staged, or every changed tracked file when nothing is".to_string()),
+        Target::GitRow(_) => Some("Double-click opens the file\nRight-click for more actions".to_string()),
+        _ => None,
+    }
+}
+
 impl Ide {
     /// Name and shortcut of a command, then what it does.
     fn command_tip(&self, command: &str) -> Option<String> {
@@ -37,6 +47,8 @@ impl Ide {
     pub fn tooltip_text(&self, target: &Target) -> Option<String> {
         match target {
             Target::Command(command) => self.command_tip(command),
+            Target::OpenProject(folder) => Some(self.recent_project_tip(folder)),
+            target if target.is_git() => git_tip(target),
             Target::Stripe(id) => Some(format!("{} tool window\nClick to show or hide it", Ide::panel_title(id))),
             Target::PanelTab(id) => Some(format!("Show the {} tool window", Ide::panel_title(id))),
             Target::Tab(index) => self.tab_tip(*index).map(|path| format!("{path}\nRight-click for more actions")),

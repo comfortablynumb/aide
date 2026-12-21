@@ -13,6 +13,8 @@ pub struct OsState {
     pub memory: MemoryMeter,
     /// The system file dialog, when one is open.
     pub picker: crate::projects::Picker,
+    /// The recent projects as last read, for the empty editor area.
+    pub recent: Vec<String>,
     /// The measurements of developer mode (`--dev`); idle otherwise.
     pub dev: crate::dev::Profiler,
 }
@@ -53,6 +55,8 @@ impl Ide {
         if self.os.memory.label() != before {
             self.request_redraw();
         }
+
+        self.refresh_recent_projects();
     }
 }
 

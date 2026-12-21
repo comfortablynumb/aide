@@ -213,7 +213,7 @@ fn paint_action(painter: &mut Painter, button: Rect, (field, focused): (&Field, 
 
 /// The end of `text` that fits in `width`, after an ellipsis when its
 /// start had to go.
-fn tail(painter: &Painter, text: &str, width: f32) -> String {
+pub(super) fn tail(painter: &Painter, text: &str, width: f32) -> String {
     if painter.ui_width(text) <= width {
         return text.to_string();
     }

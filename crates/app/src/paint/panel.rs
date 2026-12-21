@@ -37,6 +37,10 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
         return super::debug::paint(ide, painter);
     }
 
+    if active == "git" {
+        return super::git::paint(ide, painter);
+    }
+
     let state = ide.panels.get(active).copied().unwrap_or_default();
     let focused = ide.focus == Focus::Panel(active.to_string());
     let lines = ide.panel_lines(active, state.scroll, visible);
@@ -100,7 +104,7 @@ fn paint_header(ide: &Ide, painter: &mut Painter, header: Rect, active: &str) {
     painter.widget(hide, Target::Stripe(active.to_string()), "button", "Hide tool window");
 }
 
-fn tone_color(painter: &Painter, tone: Tone) -> Color {
+pub(super) fn tone_color(painter: &Painter, tone: Tone) -> Color {
     match tone {
         Tone::Normal => painter.theme.text,
         Tone::Dim => painter.theme.text_dim,
@@ -111,7 +115,7 @@ fn tone_color(painter: &Painter, tone: Tone) -> Color {
     }
 }
 
-fn paint_line(painter: &mut Painter, row: Rect, line: &PanelLine) {
+pub(super) fn paint_line(painter: &mut Painter, row: Rect, line: &PanelLine) {
     let color = tone_color(painter, line.tone);
     let text = crate::util::truncate(&line.text, 400).replace('\t', "    ");
     painter.code_line(Point::new(row.x + PADDING, row.y), row, vec![TextSpan { text, color }]);

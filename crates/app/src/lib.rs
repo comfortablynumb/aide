@@ -18,6 +18,7 @@ mod fileops;
 mod find;
 mod find_files;
 mod form;
+pub mod git;
 mod hints;
 mod host;
 mod ide;

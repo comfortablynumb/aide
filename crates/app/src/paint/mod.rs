@@ -5,6 +5,8 @@ mod assist;
 mod debug;
 mod editor;
 mod form;
+mod git;
+mod git_diff;
 mod icons;
 mod menu;
 mod painter;
@@ -17,6 +19,7 @@ mod shortcuts;
 mod tabs;
 mod tooltip;
 mod tree;
+mod welcome;
 
 use crate::ide::Ide;
 use crate::metrics::Metrics;
@@ -140,6 +143,10 @@ impl Ide {
 
         if active == "debug" {
             return self.layout_debug(panel::body_of(panel));
+        }
+
+        if active == "git" {
+            return self.layout_git(panel::body_of(panel));
         }
 
         let visible = panel::visible_rows(panel, self.metrics.line);

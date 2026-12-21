@@ -74,7 +74,7 @@ More screens: [the Open dialog](#several-projects), [Preferences](#preferences),
 | Build and run | Zero configuration: run configurations are detected from `Cargo.toml`, `go.mod`, `CMakeLists.txt`, or a single `.c`/`.rs`/`.go` file. Gutter ▶ next to `main` and tests. Your own configurations go in `.aide/run.toml` |
 | Tests | Run all tests or the one under the caret; per-test results parsed for cargo, `go test` and ctest |
 | Coverage | Run Go tests with coverage, or load an lcov report; covered and missed lines are marked in the gutter |
-| Version control | Git: changed files, gutter change marks, branch in the status bar, diff, history, annotate, stage, commit, rollback, branches |
+| Version control | Git: a tree of changes with staging checkboxes beside a diff of the selected file, commit from the window, log of commits, gutter change marks, branch in the status bar, history, annotate, rollback, branches |
 | Terminal | A shell in a tool window: command line with history, streamed output, state kept between commands |
 | Debugger | Debug Adapter Protocol client (lldb-dap, gdb, Delve for Go): gutter breakpoints that follow edits, conditional and log breakpoints, stepping, run to cursor, threads and frames, a variables tree with changed values marked, watches, expression evaluation, set value, values shown in the code, program console |
 | Agents | Built-in MCP server exposing ~300 tools in 27 toolsets behind 5 meta-tools; an Agent tab the size of the editor that finds the coding agents installed (Claude, Codex, OpenCode, Gemini CLI, ...), hosts any Agent Client Protocol agent and shows its file changes as diffs to accept or reject |
@@ -364,6 +364,10 @@ program = "target/debug/api"        # the executable Debug starts, with the comm
 
 Every project has its own AIDE window, and every window is its own process:
 
+- **Recent projects**: started without a folder (`aide`), the window offers **Open Project…**, **Open File…** and the projects opened lately; a click opens one in this window. While a project is open and no file is, the same list sits under the shortcut hints, and a click opens the project in a new window. The Open dialog and **Open Recent Project...** (Ctrl+Alt+Shift+O) list them too.
+
+![AIDE started without a folder: Open Project, Open File and the recent projects](docs/screens/welcome.png)
+
 - The **folder button beside the project name** in the top bar (or **Open...** in Find Action) opens the Open dialog: **Open Project…** and **Open File…** show the system's dialogs, **Path** takes a typed or pasted path (a folder opens as a project, a file in a tab; a relative path starts at the project folder; Enter opens it), and **Recent projects** lists the latest eight to click. Agents open it with `project.open_menu` and drive it with the `form.*` tools.
 
 - **Open Project...** (Ctrl+Alt+O, or Find Action) shows the operating system's own folder dialog: Explorer's on Windows, Finder's on macOS, and the desktop's on Linux (through `zenity` or `kdialog`; without either, the popup below opens instead).
@@ -611,17 +615,45 @@ Both return `{ "summary": "Coverage 92.3% (24 of 26 lines)", "files": [{ "path":
 
 ## Version control
 
-![The Git tool window listing a modified and a new file, with change marks in the gutter](docs/screens/git.png)
+![The Git tool window: the tree of changes with checkboxes and the commit message on the left, the diff of the selected file on the right](docs/screens/git.png)
 
 AIDE uses the `git` on your `PATH`. In a repository the status bar shows the branch (with ↑/↓ counts against its upstream) and the gutter marks lines that differ from the last commit: green added, blue modified, a red notch where lines were deleted.
 
-The Git tool window (Alt+0) lists changed files with git's two status letters (index, working tree); Enter opens a file. Commands in Find Action act on the selected row or the active file:
+### The Git tool window
+
+Alt+0 opens it. It has two halves; drag the edge between them.
+
+**Left: the changes as a tree.** Two groups, **Changes** (files git tracks) and **Unversioned Files**, with the folders inside them; a chain of folders holding one folder each is one row (`crates/app/src`). Names are blue for modified, green for new, grey for deleted, yellow for unversioned, red for conflicts.
+
+- The **checkbox** of a row says what goes into the next commit: ticked is staged, a bar means some of it is. Click it (or press Space) to stage or unstage the file, or everything in the folder or group.
+- Under the tree, type the **commit message** and press Enter or **Commit**. What is ticked is committed; when nothing is ticked, every changed tracked file.
+- Double-click or Enter opens a file; the right button offers Jump to Source, Stage or Unstage, Rollback, Show History and Annotate.
+
+**Right: the diff of the selected file**, read-only, against the last commit: the line numbers before and after, removed lines red, added lines green. **Previous** and **Next** step through the changes, **Whole File** shows the file around them, **Open** opens it in the editor. Binary files and files over 2 MB are named, not compared.
+
+The toolbar has **Refresh**, **Rollback** (asks first; restores the selected files from the last commit, takes new files out of the next commit and leaves unversioned ones alone), **Fetch**, **Pull**, **Push**, and the branch at the right end, which switches branch when clicked.
+
+The **Log** tab lists the last 300 commits; the selected one is shown on the right with its message, the files it touched and its diff.
+
+| Key in the window | Effect |
+|---|---|
+| Up, Down, PageUp, PageDown | Move in the tree or the commits |
+| Left, Right | Close or open a folder; Left on a file goes to its folder |
+| Space | Stage or unstage the row |
+| Enter | Open the file; open or close a folder |
+| Tab | Move between the tree and the diff, where the arrows scroll |
+| Any letter | Starts the commit message; Enter commits, Escape leaves the field |
+
+Commands in Find Action act on the selected row or the active file:
 
 | Command | Effect |
 |---|---|
-| Git: Commit... (Ctrl+K) | Commits the staged files, or every changed tracked file when nothing is staged |
-| Git: Stage File / Unstage File / Rollback File | `git add`, `git reset`, restore from the last commit |
-| Git: Show Diff / Show History / Annotate | Shown in the Git tool window; Git: Show Changes returns to the file list |
+| Git: Commit... (Ctrl+K) | Asks for a message and commits the staged files, or every changed tracked file when nothing is staged |
+| Git: Stage File / Unstage File / Stage or Unstage Selected | `git add`, `git reset` |
+| Git: Rollback... / Rollback File | Restore from the last commit, with or without the question |
+| Git: Next Change / Previous Change / Show Whole File in Diff / Jump to Source | The buttons over the diff |
+| Git: Show Log / Show Changes / Refresh | The tabs, and reading the repository again |
+| Git: Show History / Annotate / Show Diff | Shown in an Output tab of the window |
 | Git: Checkout Branch... | Switches branch; `+name` creates it. Unmodified open files are reloaded |
 | Git: Fetch / Pull / Push, Git: Create Repository | As named |
 
@@ -633,6 +665,15 @@ Agents use the `vcs` toolset:
 { "tool": "vcs.stage", "arguments": { "paths": ["src/main.rs"] } }
 { "tool": "vcs.commit", "arguments": { "message": "Fix the off-by-one in sum_of_squares" } }
 ```
+
+and drive the window itself: `vcs.select_change` selects a file in the tree, `vcs.window_state` returns the rows, the message and the diff shown.
+
+```json
+{ "tool": "vcs.select_change", "arguments": { "path": "go-demo/main.go" } }
+{ "tool": "vcs.window_state", "arguments": {} }
+```
+
+`vcs.window_state` answers with `{ "tab": "changes", "rows": [{ "key": "file:go-demo/main.go", "staged": "on", "state": "modified", "selected": true, ... }], "diff": { "path": "go-demo/main.go", "added": 2, "removed": 1, "lines": ["@@@ line 14 @@", "-    return out.String()", "+    return strings.TrimSpace(out.String())"] }, ... }`.
 
 ## Terminal
 

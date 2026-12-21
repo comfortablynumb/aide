@@ -21,6 +21,8 @@ pub enum Icon {
     Terminal,
     Branch,
     BottomPanel,
+    /// The tick of a checked box.
+    Check,
 }
 
 /// A row of an icon: `#` is drawn.
@@ -262,6 +264,25 @@ pub struct Run {
     pub len: usize,
 }
 
+const CHECK: Rows = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "...........##...",
+    "..........###...",
+    ".........###....",
+    "...##...###.....",
+    "...###.###......",
+    "....#####.......",
+    ".....###........",
+    "......#.........",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+
 impl Icon {
     fn rows(self) -> &'static Rows {
         match self {
@@ -277,6 +298,7 @@ impl Icon {
             Icon::Terminal => &TERMINAL,
             Icon::Branch => &BRANCH,
             Icon::BottomPanel => &BOTTOM_PANEL,
+            Icon::Check => &CHECK,
         }
     }
 
@@ -319,7 +341,8 @@ impl Painter<'_> {
 mod tests {
     use super::*;
 
-    const ALL_ICONS: [Icon; 12] = [
+    const ALL_ICONS: [Icon; 13] = [
+        Icon::Check,
         Icon::Run,
         Icon::Debug,
         Icon::Build,

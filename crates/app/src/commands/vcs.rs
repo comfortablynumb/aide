@@ -1,7 +1,6 @@
 use super::{fail, resolve_path, toggle_tool_window};
 use crate::ide::{Focus, Ide};
 use crate::popup::{Popup, PopupMode};
-use crate::vcs::GitView;
 use aide_tools::{JsonSchema, Level, NoArgs, Outcome, Registry, ToolError, ToolSpec};
 use aide_vcs::{blame_args, checkout_args, diff_args, log_args, parse_blame, parse_branches, parse_log, DiffTarget};
 use serde::Deserialize;
@@ -159,12 +158,7 @@ fn register_changes(registry: &mut Registry<Ide>) {
 
 fn rollback_file(ide: &mut Ide, path: &str) -> Result<Value, ToolError> {
     let path = ide.workspace_path(path).map_err(ToolError::failed)?;
-
-    if let Some((document, _)) = ide.editors.find_path(&path).and_then(|index| ide.editors.pair_mut(index)) {
-        document.mark_saved();
-    }
-
-    change(ide, text(&["checkout", "HEAD", "--", &path]))
+    ide.restore_paths(&[path]).map(|output| json!({ "output": output.trim() })).map_err(ToolError::failed)
 }
 
 fn register_commands(registry: &mut Registry<Ide>) {
@@ -177,9 +171,8 @@ fn register_commands(registry: &mut Registry<Ide>) {
     let changes =
         ToolSpec::new("vcs.show_changes", Level::Read, "Shows the changed files in the Git tool window and refreshes them.").command("Git: Show Changes");
     registry.add(changes, |ide: &mut Ide, _: NoArgs| {
-        ide.vcs.view = GitView::Changes;
-        ide.panels.remove("git");
-        ide.show_panel("git");
+        ide.dock.show("git");
+        ide.show_git_tab(crate::git::GitTab::Changes);
         ide.vcs_refresh();
         Ok(())
     });
@@ -214,8 +207,8 @@ fn register_file_commands(registry: &mut Registry<Ide>) {
         let spec =
             ToolSpec::new(name, Level::Edit, format!("{title}: acts on the selected row of the Git tool window or the active editor's file.")).command(title);
         registry.add(spec, move |ide: &mut Ide, _: NoArgs| {
-            let path = ide.vcs_target().map_err(ToolError::failed)?;
-            change(ide, path_command(ide, verb, &[path]))
+            let paths = ide.vcs_targets().map_err(ToolError::failed)?;
+            change(ide, path_command(ide, verb, &paths))
         });
     }
 

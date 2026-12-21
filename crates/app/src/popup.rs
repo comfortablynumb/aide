@@ -57,6 +57,8 @@ pub enum PopupMode {
     RenamePath,
     /// Asks before deleting; what is typed is ignored.
     DeletePath,
+    /// Asks before discarding uncommitted changes; what is typed is ignored.
+    Rollback,
     /// Folders to open as a project: recent ones and those matching a typed path.
     OpenProject,
     /// A one-line prompt for the command of a new run configuration.
@@ -96,6 +98,7 @@ impl PopupMode {
                     | PopupMode::FindInFiles
                     | PopupMode::GoToLine
                     | PopupMode::Commit
+                    | PopupMode::Rollback
                     | PopupMode::Checkout
                     | PopupMode::SetValue
                     | PopupMode::BreakpointCondition
@@ -114,6 +117,9 @@ impl PopupMode {
             PopupMode::NewFolder => ("Folder name", "Enter creates the folder in the selected folder"),
             PopupMode::RenamePath => ("New name", "Enter renames the file or folder on disk"),
             PopupMode::DeletePath => ("Press Enter to delete, Escape to keep", "Enter deletes it from disk for good; this cannot be undone"),
+            PopupMode::Rollback => {
+                ("Press Enter to roll back, Escape to keep the changes", "Enter restores the files from the last commit; their changes are lost")
+            }
             PopupMode::GoToLine => ("line or line:column", "Enter moves the caret"),
             PopupMode::Commit => ("Commit message", "Enter commits the staged files, or all changed tracked files when nothing is staged"),
             PopupMode::Checkout => ("Branch name", "Enter switches to the branch; start with + to create it"),
@@ -164,6 +170,7 @@ impl Popup {
             PopupMode::NewFolder => "New Folder",
             PopupMode::RenamePath => "Rename",
             PopupMode::DeletePath => "Delete",
+            PopupMode::Rollback => "Rollback Changes",
             PopupMode::OpenProject => "Open Project",
             PopupMode::AddRunConfig => "Add Run Configuration",
             PopupMode::DebugOffer => "Debugging Needs a Tool",

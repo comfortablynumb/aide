@@ -83,20 +83,35 @@ pub fn diff_lines(old: &str, new: &str) -> Vec<DiffLine> {
     lines
 }
 
+/// Indexes of the changed lines of `kinds` and of the `context` unchanged
+/// lines around each.
+pub(crate) fn kept(kinds: &[LineKind], context: usize) -> Vec<usize> {
+    let changed: Vec<usize> = kinds.iter().enumerate().filter(|(_, kind)| **kind != LineKind::Same).map(|(index, _)| index).collect();
+    let near = |index: &usize| {
+        let after = changed.partition_point(|at| at < index);
+        let close = |at: Option<&usize>| at.is_some_and(|at| at.abs_diff(*index) <= context);
+        close(changed.get(after)) || close(after.checked_sub(1).and_then(|before| changed.get(before)))
+    };
+    (0..kinds.len()).filter(near).collect()
+}
+
+/// Whether the kept line `index` starts a group: it does not follow the
+/// kept line before it.
+pub(crate) fn starts_group(previous: Option<usize>, index: usize) -> bool {
+    previous.is_none() || previous != index.checked_sub(1)
+}
+
 /// Keeps changed lines with `context` unchanged lines around them and puts
 /// a header before each group.
 pub fn hunks(lines: &[DiffLine], context: usize) -> Vec<DiffLine> {
-    let changed: Vec<usize> = lines.iter().enumerate().filter(|(_, line)| line.kind != LineKind::Same).map(|(index, _)| index).collect();
-    let near = |index: usize| {
-        let after = changed.partition_point(|at| *at < index);
-        let close = |at: Option<&usize>| at.is_some_and(|at| at.abs_diff(index) <= context);
-        close(changed.get(after)) || close(after.checked_sub(1).and_then(|before| changed.get(before)))
-    };
+    let kinds: Vec<LineKind> = lines.iter().map(|line| line.kind).collect();
     let mut result = Vec::new();
     let mut previous: Option<usize> = None;
 
-    for (index, line) in lines.iter().enumerate().filter(|(index, _)| near(*index)) {
-        if previous != index.checked_sub(1) || previous.is_none() {
+    for index in kept(&kinds, context) {
+        let line = &lines[index];
+
+        if starts_group(previous, index) {
             result.push(DiffLine { kind: LineKind::Hunk, text: format!("@@ line {} @@", line.new_line), new_line: line.new_line });
         }
 

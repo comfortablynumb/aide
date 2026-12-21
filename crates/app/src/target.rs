@@ -20,6 +20,8 @@ pub enum Target {
     Stripe(String),
     /// A toolbar button that runs a command.
     Command(String),
+    /// A recent project in the empty editor area: its folder.
+    OpenProject(String),
     PopupRow(usize),
     PopupArea,
     /// The draggable edge of a docked panel.
@@ -72,6 +74,17 @@ pub enum Target {
     DebugSplitter,
     DebugThread,
     DebugPane(crate::debug::DebugPane),
+    /// The Git tool window: a tab, a row of the tree with its arrow and
+    /// its checkbox, a commit, the message field, the edge between the
+    /// two halves, and the background of a half.
+    GitTab(crate::git::GitTab),
+    GitRow(usize),
+    GitArrow(usize),
+    GitCheck(usize),
+    GitCommitRow(usize),
+    GitMessage,
+    GitSplitter,
+    GitPane(crate::git::GitPane),
     /// The Agent tab of the tab row, and on its page: the background, a
     /// row that can be clicked, the message field, an agent to choose.
     AgentTab,
@@ -111,6 +124,12 @@ impl Target {
         )
     }
 
+    /// Whether the target is a part of the Git tool window.
+    pub fn is_git(&self) -> bool {
+        let row = matches!(self, Target::GitRow(_) | Target::GitArrow(_) | Target::GitCheck(_) | Target::GitCommitRow(_));
+        row || matches!(self, Target::GitTab(_) | Target::GitMessage | Target::GitSplitter | Target::GitPane(_))
+    }
+
     /// Whether the target is the Agent tab or a part of its page.
     pub fn is_agent(&self) -> bool {
         matches!(self, Target::AgentTab | Target::AgentArea | Target::AgentRow(_) | Target::AgentInput | Target::AgentChoice(_))
@@ -147,6 +166,10 @@ impl Target {
                 | Target::DebugPane(_)
                 | Target::AgentArea
                 | Target::AgentInput
+                | Target::GitMessage
+                | Target::GitSplitter
+                | Target::GitArrow(_)
+                | Target::GitPane(_)
         )
     }
 }

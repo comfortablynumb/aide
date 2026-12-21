@@ -71,7 +71,7 @@ impl Ide {
             return;
         }
 
-        if self.completion_key(&press) || self.agent_key(&press) || self.terminal_key(&press) || self.debug_key(&press) {
+        if self.completion_key(&press) || self.agent_key(&press) || self.terminal_key(&press) || self.debug_key(&press) || self.git_key(&press) {
             return;
         }
 
@@ -140,6 +140,7 @@ impl Ide {
             PopupMode::GoToLine => self.go_to_line(text),
             PopupMode::AddRunConfig => self.add_run_config_from_prompt(text),
             PopupMode::Commit => self.vcs_commit(text, None).map(|_| ()),
+            PopupMode::Rollback => self.finish_rollback(),
             PopupMode::SetValue => self.set_selected_value(text),
             PopupMode::BreakpointCondition => self.finish_breakpoint_condition(text),
             PopupMode::Checkout => {
@@ -297,7 +298,7 @@ impl Ide {
             return self.right_click(target, down.position);
         }
 
-        if down.button != MouseButton::Left || self.click_debug(&target, down.clicks) || self.click_agent(&target) {
+        if down.button != MouseButton::Left || self.click_debug(&target, down.clicks) || self.click_git(&target, down.clicks) || self.click_agent(&target) {
             return;
         }
 
@@ -317,6 +318,7 @@ impl Ide {
             Some(Target::TreeArea) => self.focus = Focus::Tree,
             Some(Target::Stripe(id)) => crate::commands::toggle_tool_window(self, &id),
             Some(Target::Command(command)) => self.run_bound(&command),
+            Some(Target::OpenProject(folder)) => self.open_recent_project(&folder),
             Some(Target::PopupRow(index)) => self.click_popup_row(index),
             Some(Target::Splitter(side)) => self.input.dragging = Some(Target::Splitter(side)),
             Some(Target::PanelRow { window, index }) => self.click_panel_row(&window, index),
@@ -327,7 +329,7 @@ impl Ide {
             Some(Target::PrefRow(_) | Target::PrefStep { .. } | Target::PrefClose | Target::PrefArea | Target::PrefBackdrop) => {}
             Some(Target::PrefCategory(_) | Target::ModalTitle(_) | Target::MemoryMeter) => {}
             Some(Target::ShortcutRow(_) | Target::ShortcutFilter) => {}
-            Some(target) => debug_assert!(target.is_debug() || target.is_agent() || target.is_form(), "a click on {target:?} does nothing"),
+            Some(target) => debug_assert!(target.is_debug() || target.is_git() || target.is_agent() || target.is_form(), "a click on {target:?} does nothing"),
         }
     }
 
@@ -339,6 +341,7 @@ impl Ide {
             Some(Target::Tab(index) | Target::TabClose(index)) => self.open_tab_menu(position, index),
             Some(Target::DebugLine(line) | Target::DebugArrow(line)) => self.open_debug_menu(position, Some(line)),
             Some(Target::DebugFrame(_)) => self.open_debug_menu(position, None),
+            Some(Target::GitRow(index) | Target::GitArrow(index) | Target::GitCheck(index)) => self.open_git_menu(position, index),
             Some(Target::Gutter(line)) => self.edit_breakpoint_condition(line + 1),
             _ => {}
         }
@@ -418,6 +421,7 @@ impl Ide {
             }
             Some(Target::Splitter(side)) => self.drag_splitter(side, position),
             Some(Target::DebugSplitter) => self.drag_debug_splitter(position.x),
+            Some(Target::GitSplitter) => self.drag_git_splitter(position.x),
             Some(Target::ModalTitle(modal)) => self.drag_modal(modal, position),
             _ => {
                 self.debug_hover_at(position);
@@ -479,6 +483,7 @@ impl Ide {
                 self.scroll_debug(crate::debug::DebugPane::Frames, delta)
             }
             Some(target) if target.is_debug() => self.scroll_debug(crate::debug::DebugPane::Tree, delta),
+            Some(target) if target.is_git() => self.scroll_git_at(&target, delta),
             Some(target) if target.is_agent() => self.scroll_agent(delta),
             Some(Target::ShortcutRow(_) | Target::ShortcutFilter | Target::PrefArea | Target::PrefRow(_)) => self.scroll_shortcuts(delta),
             Some(Target::OtherPane) => {

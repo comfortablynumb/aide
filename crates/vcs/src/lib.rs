@@ -4,10 +4,14 @@ mod commands;
 mod diff;
 mod linediff;
 mod log;
+mod rows;
 mod status;
+mod tree;
 
 pub use commands::{blame_args, checkout_args, commit_args, diff_args, log_args, DiffTarget, STATUS_ARGS};
 pub use diff::{parse_marks, LineMark, MarkKind};
 pub use linediff::{count_changes, diff_lines, hunks, DiffLine, LineKind};
 pub use log::{parse_blame, parse_branches, parse_log, BlameLine, Branch, Commit, LOG_FORMAT};
+pub use rows::{diff_rows, DiffRow};
 pub use status::{parse_status, FileState, Status, StatusEntry};
+pub use tree::{change_tree, paths_of, ChangeNode, ChangeRow, Check};

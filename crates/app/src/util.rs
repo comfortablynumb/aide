@@ -1,5 +1,7 @@
 //! Small shared helpers.
 
+use aide_ui::Rect;
+
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// Standard base64 with padding.
@@ -48,6 +50,16 @@ pub fn contains_word(text: &str, word: &str) -> bool {
     let free = |neighbour: Option<char>| !neighbour.is_some_and(is_part);
     let found = |(at, _): (usize, &str)| free(text[..at].chars().next_back()) && free(text[at + word.len()..].chars().next());
     !word.is_empty() && text.match_indices(word).any(found)
+}
+
+/// Rows of height `row` that fit in `area`.
+pub fn rows_in(area: Rect, row: f32) -> usize {
+    ((area.h / row).floor() as usize).max(1)
+}
+
+/// Scroll position that keeps `index` among `visible` rows.
+pub fn reveal(scroll: usize, index: usize, visible: usize) -> usize {
+    scroll.min(index).max((index + 1).saturating_sub(visible))
 }
 
 #[cfg(test)]
