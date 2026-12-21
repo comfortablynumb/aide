@@ -24,8 +24,10 @@ pub(crate) fn word_start(rope: &Rope, offset: usize) -> usize {
     start
 }
 
-/// Indices of the items matching `prefix`: prefix matches first, then
-/// subsequence matches, each group in the server's order.
+/// Indices of the items matching `prefix`: those that start with it
+/// first, then those that contain it, then those that start with its
+/// first letter and have the others in order (`tup` finds `ToUpper`);
+/// each group in the server's order.
 pub(crate) fn filter_items(items: &[CompletionItem], prefix: &str) -> Vec<usize> {
     let needle = prefix.to_lowercase();
     let mut ranked: Vec<(u8, &str, usize)> = items
@@ -35,7 +37,8 @@ pub(crate) fn filter_items(items: &[CompletionItem], prefix: &str) -> Vec<usize>
             let candidate = item.filter_text.to_lowercase();
             let rank = match () {
                 _ if candidate.starts_with(&needle) => 0,
-                _ if is_subsequence(&needle, &candidate) => 1,
+                _ if candidate.contains(&needle) => 1,
+                _ if candidate.chars().next() == needle.chars().next() && is_subsequence(&needle, &candidate) => 2,
                 _ => return None,
             };
             Some((rank, item.sort_text.as_str(), index))
@@ -85,9 +88,23 @@ impl Ide {
         sent.is_some()
     }
 
+    /// Takes away what floats over the text of a file: the completion
+    /// list, quick documentation and parameter info.
+    pub(crate) fn dismiss_assist(&mut self) {
+        self.lsp.hover = None;
+        self.lsp.completion = None;
+        self.lsp.signature = None;
+    }
+
+    /// Asks the language server what fits at the caret; without one
+    /// that can answer, the words of the file are listed.
     pub fn request_completion(&mut self) {
-        if let Some((index, path, position)) = self.caret_params() {
-            self.lsp_request(index, Request::Completion, aide_lsp::text_document_position(&path, position), false);
+        let params = self.caret_params();
+        let sent =
+            params.and_then(|(index, path, position)| self.lsp_request(index, Request::Completion, aide_lsp::text_document_position(&path, position), false));
+
+        if sent.is_none() && !self.complete_from_words() {
+            self.set_status("Nothing to complete here");
         }
     }
 
@@ -208,9 +225,12 @@ impl Ide {
         }
 
         let starts_word = typed.is_some() && prefix.chars().count() == 1;
+        let (single, ready) = (view.selections.len() == 1, self.lsp.is_ready(&language));
 
-        if view.selections.len() == 1 && (is_trigger || (starts_word && self.lsp.completion.is_none())) && self.lsp.is_ready(&language) {
+        if single && ready && (is_trigger || (starts_word && self.lsp.completion.is_none())) {
             self.request_completion();
+        } else if single && !ready && typed.is_some() {
+            self.words_after_edit(&prefix);
         }
     }
 
@@ -247,14 +267,20 @@ impl Ide {
         };
         let text = item.edit.as_ref().map_or(item.insert_text.clone(), |edit| edit.text.clone());
         let start = completion.anchor.min(caret);
+        let call = self.editors.active_document().and_then(|document| {
+            let rope = document.rope();
+            let before = rope.slice(rope.line_start(rope.offset_to_point(start).line)..start).to_string();
+            crate::complete::call_of(item, &before, rope.char_at(caret))
+        });
 
         match self.apply_edits_to_tab(index, vec![Edit::new(start, caret, text)]) {
             Ok(_) => self.edit(EditorAction::CollapseSelections),
-            Err(error) => {
-                self.set_status(error.to_string());
-                false
-            }
+            Err(error) => return self.set_status(error.to_string()),
         };
+
+        if let Some(call) = call {
+            self.complete_call(call);
+        }
     }
 
     fn show_hover(&mut self, text: Option<String>) {
@@ -360,6 +386,9 @@ mod tests {
         let items = [item("sprintf"), item("printf"), item("puts"), item("fprintf")];
         let shown: Vec<&str> = filter_items(&items, "pr").into_iter().map(|index| items[index].label.as_str()).collect();
         assert_eq!(shown, ["printf", "fprintf", "sprintf"]);
+        let named = |prefix: &str| filter_items(&items, prefix).into_iter().map(|index| items[index].label.as_str()).collect::<Vec<_>>();
+        assert_eq!(named("pf"), ["printf"], "letters in order count only from the first letter of the name");
+        assert_eq!(named("ut"), ["puts"], "a part of the name counts anywhere");
         assert_eq!(filter_items(&items, "").len(), 4);
         assert!(filter_items(&items, "zz").is_empty());
     }

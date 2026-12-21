@@ -21,6 +21,19 @@ pub struct FrameInfo {
 pub struct SceneRenderer {
     quads: QuadPipeline,
     text: TextLayer,
+    /// How long the stages of the last frame took.
+    pub stages: RenderStages,
+}
+
+/// Microseconds of the stages of drawing a frame: filling the buffers
+/// of the rectangles, shaping text and uploading glyphs, encoding and
+/// submitting the draw calls, and dropping what the caches no longer need.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RenderStages {
+    pub quads_us: u64,
+    pub text_us: u64,
+    pub submit_us: u64,
+    pub trim_us: u64,
 }
 
 /// What to draw in one frame.
@@ -32,17 +45,27 @@ pub struct FrameContent<'a> {
 
 impl SceneRenderer {
     pub fn new(gpu: &Gpu, fonts: SharedFonts) -> Self {
-        Self { quads: QuadPipeline::new(&gpu.device, TARGET_FORMAT), text: TextLayer::new(gpu, TARGET_FORMAT, fonts) }
+        Self { quads: QuadPipeline::new(&gpu.device, TARGET_FORMAT), text: TextLayer::new(gpu, TARGET_FORMAT, fonts), stages: RenderStages::default() }
     }
 
     /// Renders `content` into `view`.
     pub fn render(&mut self, gpu: &Gpu, view: &wgpu::TextureView, content: &FrameContent<'_>, info: FrameInfo) -> Result<(), GfxError> {
+        let mut lap = std::time::Instant::now();
+        let mut micros = || {
+            let passed = lap.elapsed().as_micros() as u64;
+            lap = std::time::Instant::now();
+            passed
+        };
         self.quads.prepare(gpu, content.rects, &info);
+        let quads_us = micros();
         self.text.prepare(gpu, content.texts, &info)?;
+        let text_us = micros();
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("aide frame") });
         self.draw_layers(&mut encoder, view, content.clear)?;
         gpu.queue.submit(Some(encoder.finish()));
+        let submit_us = micros();
         self.text.trim();
+        self.stages = RenderStages { quads_us, text_us, submit_us, trim_us: micros() };
         Ok(())
     }
 

@@ -12,7 +12,14 @@ impl Gpu {
     /// Opens a device on `instance`, preferring an adapter that can present
     /// to `surface` when one is given.
     pub fn new(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<Self, GfxError> {
-        let options = wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::LowPower, compatible_surface: surface, ..Default::default() };
+        // The adapter the system lists first: as a rule the one that drives
+        // the display. Asking for the low-power one picks an integrated
+        // adapter also where the screen hangs on another; frames then cross
+        // adapters, and an idle integrated adapter takes tens of
+        // milliseconds to wake, which delays the first key after a pause.
+        // `WGPU_POWER_PREF` (`low` or `high`) in the environment overrides it.
+        let power_preference = wgpu::PowerPreference::from_env().unwrap_or(wgpu::PowerPreference::None);
+        let options = wgpu::RequestAdapterOptions { power_preference, compatible_surface: surface, ..Default::default() };
         let adapter = pollster::block_on(instance.request_adapter(&options)).map_err(|error| GfxError::NoAdapter(error.to_string()))?;
         let (device, queue) = pollster::block_on(adapter.request_device(&device_descriptor())).map_err(|error| GfxError::Device(error.to_string()))?;
 

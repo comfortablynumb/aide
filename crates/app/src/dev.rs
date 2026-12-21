@@ -236,21 +236,36 @@ impl Ide {
     pub fn handle_input(&mut self, event: InputEvent) {
         let started = self.timer();
         let kind = kind_of(&event);
-        self.os.dev.input_at = self.os.dev.input_at.or(started);
+        let waiting = self.os.dev.input_at;
+        self.os.dev.input_at = waiting.or(started);
         self.dispatch_input(event);
+
+        // An input that changes nothing on screen has no frame to wait
+        // for: the latency of the next frame is not its latency.
+        if waiting.is_none() && !self.dirty {
+            self.os.dev.input_at = None;
+        }
+
         self.timed(kind, started);
     }
 
     /// A frame reached the screen (or, headless, was painted): `build`
     /// and `render` are the microseconds spent painting the scene and
     /// drawing it. Feeds the next event of a running benchmark.
-    pub fn frame_presented(&mut self, build: u64, render: u64) {
+    pub fn frame_presented(&mut self, times: aide_gfx::FrameTimes) {
         if !self.os.dev.enabled {
             return;
         }
 
-        self.os.dev.record("frame.build", build);
-        self.os.dev.record("frame.render", render);
+        let stages = times.stages;
+        let frame = [("build", times.build_us), ("render", times.render_us), ("acquire", times.acquire_us), ("present", times.present_us)];
+        let drawing = [("quads", stages.quads_us), ("text", stages.text_us), ("submit", stages.submit_us), ("trim", stages.trim_us)];
+        let parts = frame.into_iter().chain(drawing);
+
+        for (part, micros) in parts {
+            self.os.dev.record(&format!("frame.{part}"), micros);
+        }
+
         let input_at = self.os.dev.input_at.take();
         self.timed("latency.input_to_frame", input_at);
 
@@ -296,18 +311,33 @@ mod tests {
         ide.enable_dev(0);
         ide.start_bench(BenchAction::MouseMove, 3);
         ide.take_redraw();
-        ide.frame_presented(10, 20);
+        ide.frame_presented(aide_gfx::FrameTimes { build_us: 10, render_us: 20, ..Default::default() });
         assert!(ide.take_redraw(), "the next frame is asked for");
-        ide.frame_presented(10, 20);
-        ide.frame_presented(10, 20);
+        ide.frame_presented(aide_gfx::FrameTimes { build_us: 10, render_us: 20, ..Default::default() });
+        ide.frame_presented(aide_gfx::FrameTimes { build_us: 10, render_us: 20, ..Default::default() });
         assert!(!ide.os.dev.bench_running());
+    }
+
+    #[test]
+    fn latency_is_counted_only_from_inputs_that_change_the_screen() {
+        let mut ide = ide();
+        ide.enable_dev(0);
+        ide.paint();
+        let editor = Point::new(700.0, 300.0);
+        ide.handle_input(InputEvent::MouseMove { position: editor });
+        ide.frame_presented(aide_gfx::FrameTimes::default());
+        ide.take_redraw();
+        ide.handle_input(InputEvent::MouseMove { position: Point::new(editor.x + 1.0, editor.y) });
+        assert!(!ide.dirty && ide.os.dev.input_at.is_none(), "nothing changed: no frame will follow");
+        ide.handle_input(typed('x'));
+        assert!(ide.dirty && ide.os.dev.input_at.is_some());
     }
 
     #[test]
     fn nothing_is_measured_and_no_dev_tool_exists_without_developer_mode() {
         let mut ide = ide();
         ide.handle_input(typed('x'));
-        ide.frame_presented(10, 20);
+        ide.frame_presented(aide_gfx::FrameTimes { build_us: 10, render_us: 20, ..Default::default() });
         ide.dev_mark("stage");
         assert!(ide.timer().is_none() && ide.os.dev.timings("").is_empty() && ide.os.dev.marks().is_empty());
         assert!(ide.registry().get("dev.timings").is_none());
@@ -319,7 +349,7 @@ mod tests {
         ide.enable_dev(0);
         assert!(ide.registry().get("dev.timings").is_some());
         ide.handle_input(typed('x'));
-        ide.frame_presented(10, 20);
+        ide.frame_presented(aide_gfx::FrameTimes { build_us: 10, render_us: 20, ..Default::default() });
         let names: Vec<String> = ide.os.dev.timings("").into_iter().map(|timing| timing.name).collect();
         assert!(["frame.build", "frame.render", "input.key", "latency.input_to_frame"].iter().all(|name| names.contains(&name.to_string())), "{names:?}");
         assert_eq!(ide.os.dev.timings("frame.render")[0].max_us, 20);
@@ -334,7 +364,7 @@ mod tests {
         assert!(ide.os.dev.bench_running());
 
         for _ in 0..3 {
-            ide.frame_presented(1, 1);
+            ide.frame_presented(aide_gfx::FrameTimes { build_us: 1, render_us: 1, ..Default::default() });
         }
 
         assert!(!ide.os.dev.bench_running());

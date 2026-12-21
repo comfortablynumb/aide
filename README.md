@@ -8,10 +8,16 @@ A native IDE for **Rust, Go and C**, written in Rust. One process, GPU-rendered,
 aide my-project
 ```
 
+- [A quick tour](#a-quick-tour)
 - [Features](#features)
 - [Build and run](#build-and-run)
+  - [Command line](#command-line)
 - [Using the IDE](#using-the-ide)
+  - [Searching](#searching) · [Project tree](#project-tree) · [Completion](#completion) · [Editor tabs](#editor-tabs) · [Preferences](#preferences)
+  - [Run configurations of your own](#run-configurations-of-your-own) · [Mouse feedback, tooltips and moving dialogs](#mouse-feedback-tooltips-and-moving-dialogs)
+  - [Several projects](#several-projects) · [Large projects and large files](#large-projects-and-large-files) · [The Debug tool window](#the-debug-tool-window)
 - [Agents: the MCP server](#agents-the-mcp-server)
+- [Developer mode](#developer-mode)
 - [Problems and coverage](#problems-and-coverage)
 - [Version control](#version-control)
 - [Terminal](#terminal)
@@ -22,7 +28,38 @@ aide my-project
 - [Tool windows](#tool-windows)
 - [Toolchain](#toolchain)
 - [Project state](#project-state)
+- [Continuous integration and releases](#continuous-integration-and-releases)
 - [What is not included](#what-is-not-included)
+
+## A quick tour
+
+The screens below are AIDE on the `samples` folder of this repository (`aide samples`).
+
+**Edit, run.** The project tree on the left, tabs with the Agent tab first, inferred types and usage counts in the text, a green ▶ beside `main`, and the output of the run in the tool window below. The top bar has the run configuration, Run / Debug / Build / Stop, search and Preferences.
+
+![The editor with a Rust file, the project tree and the output of a run](docs/screens/editor.png)
+
+**Complete.** Functions and methods with their signatures while you type; Enter adds the parentheses and shows the parameters. See [Completion](#completion).
+
+![The completion list after typing strings.To in a Go file](docs/screens/completion.png)
+
+**Debug.** Breakpoints in the gutter, the paused line marked, values beside the code, frames and a variables tree below. See [The Debug tool window](#the-debug-tool-window).
+
+![The debugger paused at a breakpoint in a Go function, with frames and variables](docs/screens/debug.png)
+
+**Find.** Search Everywhere, Go to File, Find Action and Go to Symbol in one popup. See [Searching](#searching).
+
+![Go to File listing the files that match main](docs/screens/search.png)
+
+**Configure a run with a form.** Kinds for the languages found in the project come first; fields offer what the project has. See [Run configurations of your own](#run-configurations-of-your-own).
+
+![The Run Configurations dialog with the Cargo run form](docs/screens/run-configurations.png)
+
+**Work with an agent.** The Agent tab lists the coding agents installed and hosts the one you choose. See [The Agent tab](#the-agent-tab).
+
+![The Agent tab offering the coding agents found on the machine](docs/screens/agent.png)
+
+More screens: [the Open dialog](#several-projects), [Preferences](#preferences), [Git changes](#version-control).
 
 ## Features
 
@@ -160,11 +197,28 @@ Right-click a file or folder (or press Shift+F10) for its menu: New File, New Fo
 
 Buttons, tabs, tree rows and menu rows are highlighted while the mouse is over them.
 
+### Completion
+
+Functions, methods, types, fields, variables and keywords are offered while you type; the list comes from the language server of the file (rust-analyzer, gopls, clangd) and shows each entry with its signature or type.
+
+- It opens by itself when a word starts and after a character the server completes on (`.`, `:` ...); **Ctrl+Space** opens it anywhere.
+- Typing on narrows it: names that start with the typed letters first, then names that contain them, then names with the letters in order from their first letter (`tup` finds `ToUpper`).
+- Up/Down and Page Up/Down choose, **Enter** or **Tab** takes the entry, **Escape** closes the list.
+- Taking a function or method adds its parentheses and shows what it expects (parameter info, also on Ctrl+P); when it takes nothing the caret goes behind `()`. In an import or `use` line only the name is inserted.
+- Without a language server for a code file (not installed, still starting, or a language AIDE has none for) the words of the file are offered instead, nearest first, once two letters are typed; in other files Ctrl+Space lists them.
+
+```
+strings.ToU        list: ToUpper  func(s string) string
+Enter              strings.ToUpper(|)     tip: ToUpper(s string) string
+```
+
 ### Editor tabs
 
 Right-click a tab for its menu: Close, Close Other Tabs, Close All Tabs, Close Tabs to the Left, Close Tabs to the Right, Close Unmodified Tabs, Copy Path, Save, Split Right and Select in Project Tree. The commands that close several tabs never close one with unsaved changes; the status bar says how many were kept, e.g. `Closed 3 tabs; kept 1 tab with unsaved changes`. They are also in Find Action and available to agents as `file.close_others`, `file.close_all`, `file.close_left`, `file.close_right`, `file.close_unmodified` and `file.copy_path`.
 
 ### Preferences
+
+![The Preferences dialog: categories on the left, the General page of the editor on the right](docs/screens/preferences.png)
 
 The gear button in the top bar (or Ctrl+Alt+S, or **Preferences...** in Find Action) opens a dialog with two columns: a tree of categories on the left, and the settings of the chosen category on the right. Choosing a parent (Editor, Tools) shows the sections of all its children. A change applies to the open editors at once and is saved to the user `settings.toml`; a project's `.aide/settings.toml` and `.editorconfig` still take precedence.
 
@@ -259,6 +313,8 @@ program = "target/debug/api"        # the executable Debug starts, with the comm
 
 ### Several projects
 
+![The Open dialog: open a project, open a file, or type a path](docs/screens/open.png)
+
 Every project has its own AIDE window, and every window is its own process:
 
 - The **folder button beside the project name** in the top bar (or **Open...** in Find Action) opens the Open dialog: **Open Project…** and **Open File…** show the system's dialogs, **Path** takes a typed or pasted path (a folder opens as a project, a file in a tab; a relative path starts at the project folder; Enter opens it), and **Recent projects** lists the latest eight to click. Agents open it with `project.open_menu` and drive it with the `form.*` tools.
@@ -336,7 +392,9 @@ Measured on a checkout of the Rust compiler (65,500 files) on a desktop PC with 
 
 What keeps typing even, whatever the file size: the run markers are looked up only for the lines in view, with queries compiled once; the language server is asked for semantic colours 250 ms after the last key and for usage counts once it has been quiet for 1.5 s (the colours and counts already shown move with the text meanwhile). One case is slower: text that does not parse, typed at the very top of a file, makes the syntax tree recover over the whole file (about 0.1 ms per key for every KB of the file, up to the 128 KB where parsing moves to the background).
 
-Without a window (`--headless`) AIDE takes 17 MB on the sample projects; the GPU is only started when an agent asks for a screenshot. With a window it takes about 150 MB there, most of it the graphics driver. On Windows AIDE uses Vulkan when there is a driver (it starts faster and takes about 45 MB less than Direct3D 12) and falls back to the others; `WGPU_BACKEND=dx12` (or `vulkan`, `gl`) in the environment chooses one.
+A key shows as soon as its frame is drawn, not at the display's next refresh: frames are handed over without waiting for it (present mode `Mailbox`, else `Immediate`, else `Fifo`), at most one every 7 ms, and a change that falls inside those 7 ms is drawn when they end. In a window on the samples that is 1.3 ms on average from key to frame. AIDE draws on the adapter the system lists first, as a rule the one the display hangs on; on a machine with two adapters `WGPU_POWER_PREF=low` (or `high`) chooses the integrated (or the discrete) one. An idle integrated adapter that does not drive the display took 45 ms to draw the first key after a pause.
+
+Without a window (`--headless`) AIDE takes 17 MB on the sample projects; the GPU is only started when an agent asks for a screenshot. With a window it takes 100 to 170 MB there depending on the adapter, most of it the graphics driver. On Windows AIDE uses Vulkan when there is a driver (it starts faster and takes about 45 MB less than Direct3D 12) and falls back to the others; `WGPU_BACKEND=dx12` (or `vulkan`, `gl`) in the environment chooses one.
 
 The language servers are separate programs with their own memory: rust-analyzer takes several gigabytes on that checkout.
 
@@ -476,12 +534,12 @@ For working on AIDE itself, not for its users: `aide <folder> --dev` turns on ti
 | `dev.memory` | Memory of the process, the start-up stages with time and memory at each, open documents, size of the file index, size of the last frame's scene |
 | `dev.bench {action, count?}` | Feeds `type`, `scroll`, `caret_down` or `mouse_move` events through the real input path, one per frame, and returns the timers of that run |
 
-The timers: `input.key`, `input.mouse_move`, `input.scroll`, `input.click` (handling one event), `edit`, `frame.build` and its steps `paint.layout`, `paint.run_markers`, `paint.shell`, `paint.tree`, `paint.editor`, `paint.panel`, `paint.floating`, `frame.render` (GPU and presenting), `latency.input_to_frame` (from an input event to its frame on screen), `tick` and its steps `tick.lsp_events`, `tick.lsp_sync`, `tick.syntax`, ..., `lsp.decode` and `lsp.event.<kind>` per kind of language-server answer, `parse.background`, `search.project`, and `tool.<name>` for every tool an agent calls.
+The timers: `input.key`, `input.mouse_move`, `input.scroll`, `input.click` (handling one event), `edit`, `frame.build` and its steps `paint.layout`, `paint.run_markers`, `paint.shell`, `paint.tree`, `paint.editor`, `paint.panel`, `paint.floating`, `frame.render` (GPU and presenting) and its steps `frame.acquire` (waiting for the surface), `frame.quads`, `frame.text` (shaping text, uploading glyphs), `frame.submit` (handing the draw calls to the GPU), `frame.trim`, `frame.present`, `latency.input_to_frame` (from an input event that changes the screen to its frame on screen), `tick` and its steps `tick.lsp_events`, `tick.lsp_sync`, `tick.syntax`, ..., `lsp.decode` and `lsp.event.<kind>` per kind of language-server answer, `parse.background`, `search.project`, and `tool.<name>` for every tool an agent calls.
 
 ```
 aide big-project --dev --mcp-port 47110
 dev.bench {"action": "type", "count": 300}
-  -> [{"name": "latency.input_to_frame", "count": 299, "mean_us": 16432, "p95_us": 17338, "p99_us": 18831, "max_us": 19061},
+  -> [{"name": "latency.input_to_frame", "count": 299, "mean_us": 1297, "p95_us": 1492, "p99_us": 8414, "max_us": 8414},
       {"name": "frame.build", "count": 300, "mean_us": 748, ...}, {"name": "edit", "mean_us": 364, ...}, ...]
 dev.timings {"prefix": "paint."}
 dev.memory {}
@@ -505,6 +563,8 @@ The Problems window (Alt+6) groups problems by file, in line order, and merges a
 Both return `{ "summary": "Coverage 92.3% (24 of 26 lines)", "files": [{ "path": "stats.c", "covered": 17, "lines": 19 }] }`.
 
 ## Version control
+
+![The Git tool window listing a modified and a new file, with change marks in the gutter](docs/screens/git.png)
 
 AIDE uses the `git` on your `PATH`. In a repository the status bar shows the branch (with ↑/↓ counts against its upstream) and the gutter marks lines that differ from the last commit: green added, blue modified, a red notch where lines were deleted.
 
@@ -740,8 +800,8 @@ GitHub Actions, in `.github/workflows`:
 - `release.yml` runs when a tag starting with `v` is pushed: it tests and builds the release binary on the three systems and publishes a GitHub release with `aide-<tag>-windows-x86_64.zip`, `aide-<tag>-linux-x86_64.tar.gz` and `aide-<tag>-macos-arm64.tar.gz`.
 
 ```
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 ## What is not included

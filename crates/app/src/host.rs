@@ -87,7 +87,7 @@ impl WindowApp for WindowHost {
     }
 
     fn frame_presented(&mut self, times: FrameTimes) {
-        self.ide.frame_presented(times.build_us, times.render_us);
+        self.ide.frame_presented(times);
     }
 
     fn dialog(&self) -> Option<DialogSpec> {
@@ -175,7 +175,7 @@ impl HeadlessHost {
             let started = self.ide.services.clock.now_us();
             self.ide.paint();
             let build = self.ide.services.clock.now_us().saturating_sub(started);
-            self.ide.frame_presented(build, 0);
+            self.ide.frame_presented(FrameTimes { build_us: build, ..Default::default() });
         }
 
         if !self.ide.screenshot_waiters.is_empty() {

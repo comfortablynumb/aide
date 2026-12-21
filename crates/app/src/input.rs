@@ -283,9 +283,7 @@ impl Ide {
     }
 
     fn on_mouse_down(&mut self, down: MouseDown) {
-        self.lsp.hover = None;
-        self.lsp.signature = None;
-        self.lsp.completion = None;
+        self.dismiss_assist();
         let target = self.scene.hit_test(down.position).map(|hit| hit.target.clone());
 
         self.tooltip_dismiss();

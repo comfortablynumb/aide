@@ -3,6 +3,7 @@ use crate::error::GfxError;
 use crate::fonts::{FontMeasurer, Fonts, SharedFonts};
 use crate::gpu::Gpu;
 use crate::keys;
+use crate::pacer::FramePacer;
 use crate::readback::encode_png;
 use crate::renderer::{FrameContent, FrameInfo, SceneRenderer, TARGET_FORMAT};
 use aide_ui::{Color, DrawRect, DrawText, InputEvent, MouseButton, Point, TextMeasurer};
@@ -45,6 +46,11 @@ pub struct Frame<'a> {
 pub struct FrameTimes {
     pub build_us: u64,
     pub render_us: u64,
+    /// Parts of `render_us`: waiting for the surface, the stages of
+    /// drawing, and handing the frame to the system.
+    pub acquire_us: u64,
+    pub stages: crate::renderer::RenderStages,
+    pub present_us: u64,
 }
 
 pub trait WindowApp {
@@ -119,8 +125,8 @@ pub(crate) struct WindowState {
     clicks: ClickTracker,
     shift_alone: bool,
     title: String,
-    /// When the last frame was shown.
-    last_frame: Instant,
+    /// When frames are painted.
+    pacer: FramePacer,
     pub(crate) window: Arc<Window>,
 }
 
@@ -172,7 +178,7 @@ impl WindowState {
             clicks: ClickTracker::default(),
             shift_alone: false,
             title: config.title.clone(),
-            last_frame: Instant::now(),
+            pacer: FramePacer::new(Instant::now()),
             window,
         })
     }
@@ -193,7 +199,8 @@ impl WindowState {
 }
 
 pub(crate) fn surface_configuration(surface: &wgpu::Surface<'_>, gpu: &Gpu, size: (u32, u32)) -> Result<wgpu::SurfaceConfiguration, GfxError> {
-    let formats = surface.get_capabilities(&gpu.adapter).formats;
+    let capabilities = surface.get_capabilities(&gpu.adapter);
+    let formats = capabilities.formats;
     let (format, view_formats) = if formats.contains(&TARGET_FORMAT) {
         (TARGET_FORMAT, vec![])
     } else if formats.contains(&wgpu::TextureFormat::Bgra8Unorm) {
@@ -207,7 +214,7 @@ pub(crate) fn surface_configuration(surface: &wgpu::Surface<'_>, gpu: &Gpu, size
         format,
         width: size.0,
         height: size.1,
-        present_mode: wgpu::PresentMode::Fifo,
+        present_mode: crate::pacer::present_mode(&capabilities.present_modes),
         alpha_mode: wgpu::CompositeAlphaMode::Opaque,
         view_formats,
         desired_maximum_frame_latency: 1,
@@ -246,16 +253,10 @@ impl<A: WindowApp> Runner<A> {
             state.title = title;
         }
 
-        if !self.app.take_redraw() {
+        // A change is painted right away, or (when a frame was shown a
+        // moment ago) at the time `about_to_wait` wakes the loop for.
+        if !state.pacer.paint_now(self.app.take_redraw(), Instant::now()) {
             return;
-        }
-
-        // The system delivers repaint requests only once nothing else is
-        // queued, so under a stream of events (mouse moves, background
-        // wake-ups) they arrive late and hover feedback lags. Paint right
-        // away instead, unless a frame was shown a moment ago.
-        if state.last_frame.elapsed() < FRAME_INTERVAL {
-            return state.window.request_redraw();
         }
 
         if let Err(error) = self.redraw() {
@@ -276,11 +277,21 @@ impl<A: WindowApp> Runner<A> {
         let Some(surface_texture) = acquire(&state.surface, &state.surface_config, (&state.gpu.device, &state.window)) else {
             return Ok(());
         };
+        let acquired = Instant::now();
         let view = surface_texture.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(TARGET_FORMAT), ..Default::default() });
         state.renderer.render(&state.gpu, &view, &content, info)?;
+        let drawn = Instant::now();
         state.gpu.queue.present(surface_texture);
-        state.last_frame = Instant::now();
-        let times = FrameTimes { build_us: (built - started).as_micros() as u64, render_us: (state.last_frame - built).as_micros() as u64 };
+        let shown = Instant::now();
+        state.pacer.painted(shown);
+        let micros = |from: Instant, to: Instant| (to - from).as_micros() as u64;
+        let times = FrameTimes {
+            build_us: micros(started, built),
+            render_us: micros(built, shown),
+            acquire_us: micros(built, acquired),
+            stages: state.renderer.stages,
+            present_us: micros(drawn, shown),
+        };
         let png = wants_capture.then(|| capture(state, &content, info));
         self.app.frame_presented(times);
 
@@ -376,9 +387,6 @@ pub(crate) fn acquire(
 }
 
 /// Where the pointer is reported once it has left the window.
-/// Shortest time between two frames painted outside the system's own
-/// repaint requests.
-const FRAME_INTERVAL: Duration = Duration::from_millis(7);
 pub(crate) const OUTSIDE: Point = Point { x: -1.0, y: -1.0 };
 
 impl<A: WindowApp> ApplicationHandler<()> for Runner<A> {
@@ -417,8 +425,11 @@ impl<A: WindowApp> ApplicationHandler<()> for Runner<A> {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        match self.app.next_timer() {
-            Some(delay) => event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + delay)),
+        let timer = self.app.next_timer().map(|delay| Instant::now() + delay);
+        let frame = self.state.as_ref().and_then(|state| state.pacer.deadline());
+
+        match timer.into_iter().chain(frame).min() {
+            Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
             None => event_loop.set_control_flow(ControlFlow::Wait),
         }
     }

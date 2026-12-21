@@ -73,9 +73,7 @@ impl Ide {
         self.agent.page.shown = true;
         self.agent.page.wants_attention = false;
         self.agent.page.seen = self.active_tab_key();
-        self.lsp.hover = None;
-        self.lsp.completion = None;
-        self.lsp.signature = None;
+        self.dismiss_assist();
         self.focus = Focus::Panel("agent".into());
         self.request_redraw();
     }

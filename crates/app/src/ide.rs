@@ -162,7 +162,7 @@ pub struct Ide {
     pub pending: Vec<PendingCall>,
     pub(crate) registry: Rc<Registry<Ide>>,
     pub(crate) screenshot_waiters: Vec<Box<dyn FnOnce(Capture)>>,
-    dirty: bool,
+    pub(crate) dirty: bool,
     exit: bool,
 }
 
@@ -339,6 +339,7 @@ impl Ide {
 
     fn after_tab_change(&mut self) {
         self.focus = Focus::Editor;
+        self.dismiss_assist();
         let root = self.workspace.as_ref().map(|workspace| workspace.root.clone());
         let path = self.editors.active_document().and_then(|doc| doc.path.clone());
 
@@ -426,7 +427,7 @@ impl Ide {
             self.lsp_closed(&path, language.as_deref());
         }
 
-        self.lsp.completion = None;
+        self.dismiss_assist();
         self.editors.close(index);
         self.dirty = true;
     }

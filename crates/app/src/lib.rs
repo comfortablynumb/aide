@@ -9,6 +9,7 @@ mod assist;
 pub mod cli;
 mod close;
 pub mod commands;
+mod complete;
 mod coverage;
 pub mod debug;
 pub mod dev;
