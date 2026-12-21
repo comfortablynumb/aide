@@ -12,8 +12,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// How long a server must be quiet before the usages are counted again.
 const RECOUNT_REST_MS: u64 = 1500;
-/// Functions counted per file; more would flood the server.
+/// Functions counted at a time; more would flood the server.
 const MAX_FUNCTIONS: usize = 60;
+/// Lines above and below the ones shown whose functions are counted
+/// too, so that a short scroll finds its notes there.
+const MARGIN_LINES: usize = 30;
 
 type RequestKey = (String, u64);
 
@@ -22,6 +25,10 @@ pub struct LensState {
     /// Notes per file: offset of the function name and its label.
     pub(crate) by_path: BTreeMap<String, Vec<Hint>>,
     outlines: BTreeSet<RequestKey>,
+    /// Functions per file that have no count yet: they are counted when
+    /// their lines come into view. A file of thousands of lines costs
+    /// its server only what is looked at.
+    pending: BTreeMap<String, Vec<LspPosition>>,
     /// Files to count again once their server has been quiet.
     later: crate::refresh::Later,
     /// Usage counts on their way: the file and the offset they are for.
@@ -39,11 +46,30 @@ pub(crate) fn usages_label(count: usize) -> String {
     }
 }
 
-/// Where the functions that get a usage count are named: every function
-/// and method except those on the `started` lines.
-fn counted_functions(symbols: &[SymbolInfo], started: &BTreeSet<usize>) -> Vec<LspPosition> {
-    let counted = |symbol: &&SymbolInfo| matches!(symbol.kind, "function" | "method") && !started.contains(&symbol.location.range.start.line);
-    symbols.iter().filter(counted).take(MAX_FUNCTIONS).map(|symbol| symbol.location.range.start).collect()
+/// Where the functions and methods of a file are named.
+fn functions_of(symbols: &[SymbolInfo]) -> Vec<LspPosition> {
+    symbols.iter().filter(|symbol| matches!(symbol.kind, "function" | "method")).map(|symbol| symbol.location.range.start).collect()
+}
+
+/// The functions that get a count: all but those on the `started` lines.
+fn counted(functions: Vec<LspPosition>, started: &BTreeSet<usize>) -> Vec<LspPosition> {
+    functions.into_iter().filter(|position| !started.contains(&position.line)).collect()
+}
+
+/// Takes out of `pending` the functions named on `lines`, at most
+/// [`MAX_FUNCTIONS`] of them.
+fn take_shown(pending: &mut Vec<LspPosition>, lines: &std::ops::Range<usize>) -> Vec<LspPosition> {
+    let mut shown = Vec::new();
+    pending.retain(|position| {
+        let take = lines.contains(&position.line) && shown.len() < MAX_FUNCTIONS;
+
+        if take {
+            shown.push(*position);
+        }
+
+        !take
+    });
+    shown
 }
 
 impl Ide {
@@ -94,6 +120,57 @@ impl Ide {
         for path in self.lens.later.take_due(now) {
             self.request_lenses(&path);
         }
+
+        self.count_shown();
+    }
+
+    /// Asks for the counts of the functions that came into view, in the
+    /// active pane and in the other one of a split.
+    fn count_shown(&mut self) {
+        if self.lens.pending.is_empty() {
+            return;
+        }
+
+        let panes = [self.editors.active, self.editors.split.map(|split| split.other)];
+
+        for index in panes.into_iter().flatten() {
+            self.count_shown_in(index);
+        }
+    }
+
+    fn count_shown_in(&mut self, index: usize) {
+        let Some((document, view)) = self.editors.tabs.get(index).and_then(|tab| Some((self.editors.documents.get(&tab.doc)?, &tab.view))) else {
+            return;
+        };
+        let Some(path) = document.path.clone().filter(|path| self.lens.pending.contains_key(path)) else {
+            return;
+        };
+        let lines = view.scroll_line.saturating_sub(MARGIN_LINES)..view.scroll_line + view.visible_lines + MARGIN_LINES;
+        let shown = self.lens.pending.get_mut(&path).map(|pending| take_shown(pending, &lines)).unwrap_or_default();
+
+        if self.lens.pending.get(&path).is_some_and(Vec::is_empty) {
+            self.lens.pending.remove(&path);
+        }
+
+        if shown.is_empty() {
+            return;
+        }
+
+        let rope = document.rope().clone();
+        // `main` and tests are started by the runtime; "no usages" there
+        // would read as dead code. They are looked up among the lines
+        // in question only: the whole of a large file takes too long.
+        let last = lines.end.min(rope.len_lines());
+        let bytes = rope.line_to_byte(lines.start.min(last))..rope.line_to_byte(last);
+        let started: BTreeSet<usize> = self.entry_points_in(document, Some(bytes)).iter().map(|entry| entry.line).collect();
+
+        for position in counted(shown, &started) {
+            let params = json!({ "textDocument": aide_lsp::text_document(&path), "position": position, "context": { "includeDeclaration": false } });
+
+            if let Some(key) = self.lsp_request(index, Request::References, params, false) {
+                self.lens.counts.insert(key, (path.clone(), position.to_offset(&rope)));
+            }
+        }
     }
 
     /// Milliseconds until [`Ide::lens_tick`] has something to do.
@@ -106,6 +183,10 @@ impl Ide {
         if let Some(lenses) = self.lens.by_path.get_mut(path) {
             crate::hints::shift_hints(lenses, changes);
         }
+
+        // Their lines are no longer right; the count that follows the
+        // edit lists the functions anew.
+        self.lens.pending.remove(path);
 
         let lens = &mut self.lens;
         let outdated: Vec<RequestKey> = lens.counts.iter().filter(|(_, (file, _))| file == path).map(|(key, _)| key.clone()).collect();
@@ -150,25 +231,13 @@ impl Ide {
     }
 
     fn count_usages(&mut self, path: &str, symbols: &[SymbolInfo]) {
-        let Some(index) = self.editors.find_path(path) else {
+        if self.editors.find_path(path).is_none() {
             return;
-        };
-        let Some(document) = self.editors.document(index) else {
-            return;
-        };
-        let rope = document.rope().clone();
-        // `main` and tests are started by the runtime; "no usages" there
-        // would read as dead code.
-        let started: BTreeSet<usize> = self.entry_points_of(document).iter().map(|entry| entry.line).collect();
-        self.lens.by_path.remove(path);
-
-        for position in counted_functions(symbols, &started) {
-            let params = json!({ "textDocument": aide_lsp::text_document(path), "position": position, "context": { "includeDeclaration": false } });
-
-            if let Some(key) = self.lsp_request(index, Request::References, params, false) {
-                self.lens.counts.insert(key, (path.to_string(), position.to_offset(&rope)));
-            }
         }
+
+        self.lens.by_path.remove(path);
+        self.lens.pending.insert(path.to_string(), functions_of(symbols));
+        self.count_shown();
     }
 
     /// A click on a note: lists the usages of its function.
@@ -204,7 +273,7 @@ mod tests {
     }
 
     #[test]
-    fn entry_points_and_other_symbols_are_not_counted() {
+    fn only_functions_and_methods_are_counted() {
         let symbol = |kind: &'static str, line: usize| SymbolInfo {
             name: "x".into(),
             kind,
@@ -212,13 +281,19 @@ mod tests {
             depth: 0,
             location: LspLocation { path: "/w/main.rs".into(), range: range(line, 3) },
         };
-        let symbols = [symbol("function", 0), symbol("struct", 2), symbol("function", 4), symbol("method", 6)];
-        let lines: Vec<usize> = counted_functions(&symbols, &BTreeSet::from([4])).iter().map(|position| position.line).collect();
-        assert_eq!(lines, [0, 6]);
+        let symbols = [symbol("function", 0), symbol("struct", 1), symbol("function", 2), symbol("method", 3)];
+        let lines: Vec<usize> = functions_of(&symbols).iter().map(|position| position.line).collect();
+        assert_eq!(lines, [0, 2, 3]);
+        let kept: Vec<usize> = counted(functions_of(&symbols), &BTreeSet::from([2])).iter().map(|position| position.line).collect();
+        assert_eq!(kept, [0, 3], "what the runtime starts gets no count");
         let mut ide = Ide::new(test_services(MemoryFs::new().with_file("/w/main.rs", "fn helper() {}\n\nfn main() {}\n")));
         let index = ide.open_file("/w/main.rs").unwrap();
         let entries = ide.entry_points_of(ide.editors.document(index).unwrap());
         assert_eq!(entries.iter().map(|entry| entry.line).collect::<Vec<_>>(), [2]);
+        ide.editors.tabs[0].view.visible_lines = 40;
+        ide.count_usages("/w/main.rs", &symbols);
+        assert!(ide.lens.pending.is_empty(), "every function in view was taken");
+        assert!(ide.lens.counts.is_empty(), "without a server nothing is asked");
     }
 
     #[test]
@@ -260,6 +335,43 @@ mod tests {
         ide.lens.later.defer("/w/a.c", 0);
         ide.lens_tick();
         assert_eq!(ide.lens_wait(), None);
+    }
+
+    #[test]
+    fn only_the_functions_in_view_are_taken_and_the_rest_wait() {
+        let at = |line: usize| LspPosition { line, character: 3 };
+        let mut pending: Vec<LspPosition> = [2, 40, 90, 400, 2000].map(at).to_vec();
+        let lines = |shown: &[LspPosition]| shown.iter().map(|position| position.line).collect::<Vec<_>>();
+        assert_eq!(lines(&take_shown(&mut pending, &(0..100))), [2, 40, 90]);
+        assert_eq!(lines(&pending), [400, 2000]);
+        assert!(take_shown(&mut pending, &(0..100)).is_empty(), "taken once");
+        assert_eq!(lines(&take_shown(&mut pending, &(1950..2050))), [2000]);
+        let mut many: Vec<LspPosition> = (0..200).map(at).collect();
+        assert_eq!(take_shown(&mut many, &(0..200)).len(), MAX_FUNCTIONS);
+        assert_eq!(many.len(), 200 - MAX_FUNCTIONS, "the others are taken at the next look");
+    }
+
+    #[test]
+    fn functions_wait_for_their_count_until_their_lines_are_shown() {
+        let text = format!("int f();\n{}int g();\n", "\n".repeat(500));
+        let mut ide = Ide::new(test_services(MemoryFs::new().with_file("/w/a.c", &text)));
+        ide.open_file("/w/a.c").unwrap();
+        ide.editors.tabs[0].view.visible_lines = 40;
+        let symbol = |line: usize| SymbolInfo {
+            name: "x".into(),
+            kind: "function",
+            detail: String::new(),
+            depth: 0,
+            location: LspLocation { path: "/w/a.c".into(), range: range(line, 4) },
+        };
+        ide.count_usages("/w/a.c", &[symbol(0), symbol(501)]);
+        assert_eq!(ide.lens.pending["/w/a.c"].iter().map(|position| position.line).collect::<Vec<_>>(), [501], "the one in view was taken");
+        ide.editors.tabs[0].view.scroll_line = 480;
+        ide.lens_tick();
+        assert!(ide.lens.pending.is_empty());
+        ide.lens.pending.insert("/w/a.c".into(), vec![LspPosition { line: 0, character: 4 }]);
+        ide.lenses_follow("/w/a.c", &[]);
+        assert!(ide.lens.pending.is_empty(), "an edit drops what waits; the next count lists the functions anew");
     }
 
     #[test]

@@ -118,7 +118,7 @@ fn register_tools(registry: &mut Registry<Ide>) {
     let counts = ToolSpec::new(
         "nav.usage_counts",
         Level::Read,
-        "Usage counts shown after the function declarations of an open file (counted when it is opened or saved).",
+        "Usage counts shown after the function declarations of an open file. They are counted for the functions in view, when the file is opened or saved and as it is scrolled.",
     );
     registry.add(counts, |ide: &mut Ide, args: FileArgs| {
         let index = tab_for(ide, args.path.as_deref())?;

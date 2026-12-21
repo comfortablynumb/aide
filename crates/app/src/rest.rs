@@ -13,7 +13,8 @@ pub const DEFAULT_IDLE_MINUTES: u64 = 30;
 /// When the instance was used last and whether its servers rest.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Rest {
-    pub last_used_ms: u64,
+    /// `None` until the first tick: starting the instance is a use.
+    pub last_used_ms: Option<u64>,
     pub resting: bool,
 }
 
@@ -35,7 +36,7 @@ impl Ide {
 
     /// The instance was used: by a key, a click, the wheel or a tool.
     pub(crate) fn note_use(&mut self) {
-        self.lsp.rest.last_used_ms = self.services.clock.now_ms();
+        self.lsp.rest.last_used_ms = Some(self.services.clock.now_ms());
 
         if self.lsp.rest.resting {
             self.lsp.rest.resting = false;
@@ -48,15 +49,15 @@ impl Ide {
     pub(crate) fn rest_tick(&mut self) {
         let now = self.services.clock.now_ms();
 
-        if self.works_alone() {
-            self.lsp.rest.last_used_ms = now;
+        if self.works_alone() || self.lsp.rest.last_used_ms.is_none() {
+            self.lsp.rest.last_used_ms = Some(now);
         }
 
         let Some(limit) = self.rest_after_ms().filter(|_| !self.lsp.rest.resting && !self.lsp.status().is_empty()) else {
             return;
         };
 
-        if now.saturating_sub(self.lsp.rest.last_used_ms) < limit {
+        if now.saturating_sub(self.lsp.rest.last_used_ms.unwrap_or(now)) < limit {
             return;
         }
 
@@ -102,6 +103,16 @@ mod tests {
         ide.rest_tick();
         ide.note_use();
         assert!(!ide.lsp.rest.resting && ide.lsp.status().len() == 1);
+    }
+
+    #[test]
+    fn an_instance_that_was_just_started_does_not_rest() {
+        let (mut ide, clock) = ide("");
+        ide.rest_tick();
+        assert!(!ide.lsp.rest.resting && ide.lsp.status().len() == 1, "the servers of a restored session keep running");
+        clock.advance_ms(30 * 60_000);
+        ide.rest_tick();
+        assert!(ide.lsp.rest.resting, "the time is counted from the start");
     }
 
     #[test]

@@ -17,7 +17,7 @@ pub use error::WorkspaceError;
 pub use fileops::{copy_tree, free_path, FileMask};
 pub use fs::{FileKind, FileStat, FileSystem, MemoryFs, RealFs};
 pub use fuzzy::{fuzzy_score, FuzzyMatch};
-pub use index::{FileIndex, FileMatch};
+pub use index::{FileIndex, FileMatch, Paths};
 pub use language::{IndentStyle, LanguageConfig, LanguageRegistry};
 pub use paths::{extension_of, file_name_of, glob_match, normalize_path, parent_of, relative_to};
 pub use scan::{IgnoreScanner, ScanEntry, WorkspaceScanner, PROJECT_MARKERS};

@@ -23,6 +23,31 @@ pub(crate) struct Candidate {
     pub text: Option<String>,
 }
 
+/// Which files of a project a search covers. Made on the UI thread from
+/// what is cheap to take there; the list of files is drawn up by the
+/// search's own thread, so that starting a search in a project of a
+/// hundred thousand files does not hold up the window.
+pub(crate) struct Scope {
+    pub paths: std::sync::Arc<aide_workspace::Paths>,
+    pub root: String,
+    /// Only files below this folder (it ends with `/`).
+    pub folder: Option<String>,
+    pub mask: aide_workspace::FileMask,
+    /// The text of the files that are open, as edited.
+    pub open: std::collections::HashMap<String, String>,
+}
+
+impl Scope {
+    /// The files to search, in the order of the index.
+    pub fn candidates(mut self) -> Vec<Candidate> {
+        let (folder, mask, root) = (self.folder.take(), &self.mask, &self.root);
+        let wanted =
+            |path: &&str| folder.as_ref().is_none_or(|folder| path.starts_with(folder.as_str())) && mask.matches(aide_workspace::relative_to(path, root));
+        let paths: Vec<&str> = self.paths.files().filter(wanted).collect();
+        paths.into_iter().map(|path| Candidate { path: path.to_string(), text: self.open.remove(path) }).collect()
+    }
+}
+
 /// What every file is searched for.
 pub(crate) struct Wanted<'a> {
     pub pattern: &'a Regex,

@@ -197,7 +197,7 @@ impl Ide {
     }
 
     /// The entry points among the given bytes of a document.
-    fn entry_points_in(&self, document: &aide_editor::Document, range: Option<std::ops::Range<usize>>) -> Vec<aide_lang::EntryPoint> {
+    pub(crate) fn entry_points_in(&self, document: &aide_editor::Document, range: Option<std::ops::Range<usize>>) -> Vec<aide_lang::EntryPoint> {
         let support = document.language.as_deref().and_then(|name| self.languages.entry(name)).map(|entry| entry.support.clone());
         let parsed = document.grammar().zip(document.tree()).zip(document.path.as_deref());
 

@@ -503,7 +503,9 @@ impl Ide {
         laps.lap("tick.syntax");
         self.tooltip_tick();
         self.debug_hover_tick();
+        laps.lap("tick.hover");
         self.rest_tick();
+        laps.lap("tick.rest");
         self.memory_tick();
         laps.lap("tick.status");
         self.record_laps(laps);

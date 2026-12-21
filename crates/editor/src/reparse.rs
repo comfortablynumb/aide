@@ -10,7 +10,7 @@ use aide_text::{Change, Rope};
 use std::sync::Arc;
 
 /// Documents larger than this (in bytes) are parsed in the background.
-pub const BACKGROUND_PARSE_BYTES: usize = 512 * 1024;
+pub const BACKGROUND_PARSE_BYTES: usize = 128 * 1024;
 
 /// Where a document is with its background parse.
 #[derive(Default)]

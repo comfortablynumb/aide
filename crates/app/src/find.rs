@@ -1,6 +1,6 @@
 //! Text search: in the active editor, and across the files of the project.
 
-use crate::find_files::{search_files, Candidate, Wanted};
+use crate::find_files::{search_files, Scope, Wanted};
 use crate::ide::Ide;
 use crate::lsp::Usage;
 use crate::run::Location;
@@ -166,17 +166,14 @@ impl Ide {
         let (query, limit) = (&search.query, search.limit);
         let pattern = query.compile()?;
         let workspace = self.workspace.as_ref().ok_or("no folder is open")?;
-        let mask = aide_workspace::FileMask::parse(search.mask.as_deref().unwrap_or_default());
-        let folder = search.scope.as_ref().map(|scope| format!("{}/", scope.trim_end_matches('/')));
-        let wanted = |path: &&str| {
-            folder.as_ref().is_none_or(|folder| path.starts_with(folder.as_str())) && mask.matches(aide_workspace::relative_to(path, &workspace.root))
+        let open = self.editors.documents().filter_map(|document| Some((document.path.clone()?, document.rope().to_string()))).collect();
+        let scope = Scope {
+            paths: workspace.index.snapshot(),
+            root: workspace.root.clone(),
+            folder: search.scope.as_ref().map(|scope| format!("{}/", scope.trim_end_matches('/'))),
+            mask: aide_workspace::FileMask::parse(search.mask.as_deref().unwrap_or_default()),
+            open,
         };
-        let candidates: Vec<Candidate> = workspace
-            .index
-            .files()
-            .filter(wanted)
-            .map(|path| Candidate { path: path.to_string(), text: self.rope_of(path).map(|rope| rope.to_string()) })
-            .collect();
         self.find.started = self.timer();
         let find = &mut self.find;
         find.generation += 1;
@@ -188,7 +185,7 @@ impl Ide {
         let (outbox, waker, generation, fs, query) = (find.outbox.clone(), self.waker.clone(), find.generation, self.services.fs.clone(), query.clone());
         self.services.background.spawn(Box::new(move || {
             let wanted = Wanted { pattern: &pattern, prefilter: query.line_independent(), limit, stop: &stop };
-            let mut found = search_files(&candidates, &wanted, fs.as_ref());
+            let mut found = search_files(&scope.candidates(), &wanted, fs.as_ref());
             found.query = query.text;
 
             if let Ok(outbox) = outbox.lock() {

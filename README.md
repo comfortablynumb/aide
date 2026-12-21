@@ -1,5 +1,7 @@
 # AIDE
 
+<img src="assets/aide.png" alt="The AIDE icon" width="96">
+
 A native IDE for **Rust, Go and C**, written in Rust. One process, GPU-rendered, keyboard-first, and built to be driven by AI agents: every action a person can take is a tool an agent can call.
 
 ```
@@ -251,13 +253,30 @@ Measured with the Rust compiler and Go's standard library open at the same time,
 
 Unused, each instance takes no processor time.
 
+Six projects open at once, each in its own instance, 40 tabs each, all six opening files and searching at the same time (Windows 11, 24 cores, no window):
+
+| Project | Files | AIDE idle | AIDE with 40 tabs | Opening a file | Longest step of the UI thread |
+| --- | --- | --- | --- | --- | --- |
+| Linux kernel (C) | 103,726 | 34 MB | 66 MB | 14 ms | 6.4 ms |
+| Rust compiler | 70,487 | 30 MB | 45 MB | 14 ms | 0.8 ms |
+| Kubernetes (Go) | 38,308 | 26 MB | 45 MB | 12 ms | 0.7 ms |
+| Moby (Go) | 16,370 | 25 MB | 38 MB | 13 ms | 0.3 ms |
+| Go standard library | 12,256 | 19 MB | 33 MB | 14 ms | 0.4 ms |
+| PostgreSQL (C) | 8,490 | 20 MB | 49 MB | 14 ms | 3.2 ms |
+
+A search of every file for a word that is nowhere takes 0.2 s (PostgreSQL) to 1.9 s (Linux kernel) once the system has the files in its cache, and several times that the first time or while the other instances search too. What keeps the window responsive there:
+
+- The list of files a search covers is drawn up by the search's own thread; starting one in the Linux kernel held the window for 135 ms before and takes under 3 ms now.
+- Usage counts are asked for the functions in view (and 30 lines around), not for the whole file: a file of thousands of lines costs its server what is looked at, and the rest is counted as it is scrolled to.
+- The paths of the project take exactly the memory they need (13 MB for the Linux kernel; twice that before).
+
 ### Large projects and large files
 
 - The Project tree keeps each folder's children sorted in the file index and reuses its rows between frames, so expanding a folder costs the size of that folder, not of the project. Creating, renaming, deleting or pasting reads only what changed from disk.
 - A file is read into a rope without intermediate copies; a 150 MB log opens in about 0.2 s and uses about 1.2 times its size in memory.
 - Only the lines in view are laid out, and of a very long line (over 10,000 characters, such as minified JSON) only the columns in view; such lines are drawn without colours.
 - Files over 4 MB are not parsed for syntax highlighting (a syntax tree costs about 30 times the file's size in memory, freed when the tab closes). Files over 2 MB keep completion, navigation and diagnostics but skip the language-server features that process the whole file after every edit: inlay hints, semantic highlighting and usage counts.
-- Files over 512 KB are parsed on a background thread: the file shows at once and is coloured when the parse arrives, and while you type the existing colours move with the text and the tree is brought up to date 120 ms after the last key. Agents' tools always see an exact tree.
+- Files over 128 KB are parsed on a background thread: the file shows at once and is coloured when the parse arrives, and while you type the existing colours move with the text and the tree is brought up to date 120 ms after the last key. Agents' tools always see an exact tree.
 - A tab that has been out of sight for a minute gives up its syntax tree and gets it back when it is shown (or when an agent's tool reads the file); the text, carets and undo history stay.
 - Find in Files reads and matches on up to 32 threads (twice the cores), in batches that grow, so a search with few wanted results ends early; results keep the order of the files. Files over 2 MB and binary files are skipped. A search stops when a newer one starts. The first search after opening a large project reads every file from disk and can take a minute where a virus scanner checks each file; `search.find_in_files` gives up after 60 s with `"timed_out": true` and no matches.
 
@@ -276,7 +295,7 @@ Measured on a checkout of the Rust compiler (65,500 files) on a desktop PC with 
 | Scroll or move the mouse | frame built in 0.8 ms |
 | Work between frames (workers, language servers) | 0.02 ms typical, 0.16 ms at the 99th percentile |
 
-What keeps typing even, whatever the file size: the run markers are looked up only for the lines in view, with queries compiled once; the language server is asked for semantic colours 250 ms after the last key and for usage counts once it has been quiet for 1.5 s (the colours and counts already shown move with the text meanwhile). One case is slower: text that does not parse, typed at the very top of a file, makes the syntax tree recover over the whole file (about 15 ms per key in a 140 KB file).
+What keeps typing even, whatever the file size: the run markers are looked up only for the lines in view, with queries compiled once; the language server is asked for semantic colours 250 ms after the last key and for usage counts once it has been quiet for 1.5 s (the colours and counts already shown move with the text meanwhile). One case is slower: text that does not parse, typed at the very top of a file, makes the syntax tree recover over the whole file (about 0.1 ms per key for every KB of the file, up to the 128 KB where parsing moves to the background).
 
 Without a window (`--headless`) AIDE takes 17 MB on the sample projects; the GPU is only started when an agent asks for a screenshot. With a window it takes about 150 MB there, most of it the graphics driver. On Windows AIDE uses Vulkan when there is a driver (it starts faster and takes about 45 MB less than Direct3D 12) and falls back to the others; `WGPU_BACKEND=dx12` (or `vulkan`, `gl`) in the environment chooses one.
 
