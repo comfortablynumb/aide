@@ -3,8 +3,10 @@
 //! instances are found and brought to the front as applications.
 //!
 //! The menu is built each time it opens. Choosing a project starts the
-//! app on it; a project that already has a window gets that window
-//! brought to the front by the instance that just started.
+//! app on it; for a project that already has a window, the instance
+//! that just started asks the one with the window to come to the front.
+//! It asks with a notification between processes, because macOS lets an
+//! application bring itself forward but not always another one.
 
 use crate::taskbar::{ProjectLists, ProjectSource};
 use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, Sel};
@@ -112,6 +114,50 @@ extern "C" fn open_project(_target: &AnyObject, _selector: Sel, sender: *mut Any
     }
 }
 
+/// The name of the notification that asks the instance `pid` to come
+/// to the front.
+///
+/// # Safety
+/// Call with an autorelease pool in place, as on the main thread.
+unsafe fn raise_request(pid: u32) -> *mut AnyObject {
+    text(&format!("aide.instance.raise.{pid}"))
+}
+
+/// `raise:` of the menu's target: another instance asked this one to
+/// come to the front. Windows in the Dock are taken out of it first.
+extern "C" fn raise(_target: &AnyObject, _selector: Sel, _notification: *mut AnyObject) {
+    // SAFETY: notifications are delivered on the main thread, where
+    // these are plain messages to the application and its windows.
+    unsafe {
+        let application: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let windows: *mut AnyObject = msg_send![application, windows];
+        let count: usize = msg_send![windows, count];
+
+        for index in 0..count {
+            let window: *mut AnyObject = msg_send![windows, objectAtIndex: index];
+            let minimised: bool = msg_send![window, isMiniaturized];
+
+            if minimised {
+                let _: () = msg_send![window, deminiaturize: std::ptr::null_mut::<AnyObject>()];
+            }
+        }
+
+        let _: () = msg_send![application, activateIgnoringOtherApps: true];
+    }
+}
+
+/// Makes the menu's target hear the requests to come to the front that
+/// are meant for this process.
+///
+/// # Safety
+/// Call on the main thread, after the class of the target is registered.
+unsafe fn listen_for_raise() {
+    let center: *mut AnyObject = msg_send![class!(NSDistributedNotificationCenter), defaultCenter];
+    let target: *mut AnyObject = msg_send![class!(AideDockTarget), shared];
+    let name = raise_request(std::process::id());
+    let _: () = msg_send![center, addObserver: target, selector: sel!(raise:), name: name, object: std::ptr::null_mut::<AnyObject>()];
+}
+
 /// `+shared` of the menu's target: the one object of the class.
 extern "C" fn shared(class: &AnyClass, _selector: Sel) -> *mut AnyObject {
     static OBJECT: OnceLock<usize> = OnceLock::new();
@@ -134,8 +180,10 @@ unsafe fn install() -> bool {
         return false;
     };
     builder.add_method(sel!(openProject:), open_project as extern "C" fn(_, _, _));
+    builder.add_method(sel!(raise:), raise as extern "C" fn(_, _, _));
     builder.add_class_method(sel!(shared), shared as extern "C" fn(_, _) -> _);
     builder.register();
+    listen_for_raise();
     let application: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
     let delegate: *mut AnyObject = msg_send![application, delegate];
 
@@ -174,11 +222,26 @@ pub fn has_window(pid: u32) -> bool {
     unsafe { !application(pid).is_null() }
 }
 
-/// Brings the windows of the instance `pid` to the front.
+/// Brings the windows of the instance `pid` to the front: asks it to
+/// do so itself, at once even while it is in the background, and also
+/// asks the system, which older versions of macOS obey.
 pub fn show_window(pid: u32) -> bool {
-    // SAFETY: see `application`; activating is a plain message to it.
+    // SAFETY: see `application`; the rest are plain messages, sent
+    // inside a pool of their own because this runs before the
+    // application has one.
     unsafe {
         let application = application(pid);
-        !application.is_null() && msg_send![application, activateWithOptions: ACTIVATE]
+
+        if application.is_null() {
+            return false;
+        }
+
+        let pool: *mut AnyObject = msg_send![class!(NSAutoreleasePool), new];
+        let center: *mut AnyObject = msg_send![class!(NSDistributedNotificationCenter), defaultCenter];
+        let nothing = std::ptr::null_mut::<AnyObject>();
+        let _: () = msg_send![center, postNotificationName: raise_request(pid), object: nothing, userInfo: nothing, deliverImmediately: true];
+        let _: bool = msg_send![application, activateWithOptions: ACTIVATE];
+        let _: () = msg_send![pool, drain];
+        true
     }
 }
