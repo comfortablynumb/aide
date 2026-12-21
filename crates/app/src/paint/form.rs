@@ -2,18 +2,25 @@
 //! optional list on the left, the rows of the form, a help line and
 //! the buttons.
 
+use super::icons::Icon;
 use super::painter::Painter;
 use crate::form::{Control, Field, Form};
 use crate::ide::Ide;
 use crate::modal::Modal;
 use crate::target::Target;
-use aide_ui::{Color, Layer, Point, Rect};
+use aide_ui::{Color, DrawTextSpec, Font, Layer, Point, Rect};
 
 const TITLE: f32 = 40.0;
 const SIDE: f32 = 230.0;
 const SIDE_ROW: f32 = 26.0;
 const BODY: f32 = 560.0;
 const ROW: f32 = 36.0;
+/// Height of the help under a field, and the size of its text.
+const HELP: f32 = 16.0;
+const HELP_SIZE: f32 = 11.5;
+/// Height of the rows of a dialog with a tree: every form of it is as
+/// tall as the tallest one.
+const TREE_BODY: f32 = 480.0;
 const HEADING: f32 = 34.0;
 const FOOTER: f32 = 100.0;
 const LABEL: f32 = 170.0;
@@ -29,16 +36,23 @@ fn row_height(field: &Field) -> f32 {
         0.0
     } else if field.control == Control::Heading {
         HEADING
+    } else if has_help(field) {
+        ROW + HELP
     } else {
         ROW
     }
 }
 
+/// Whether the help of the field is written under it; an action row
+/// has it beside its label.
+fn has_help(field: &Field) -> bool {
+    !field.hint.is_empty() && !field.corner && !matches!(field.control, Control::Action | Control::Heading)
+}
+
 /// Size of the dialog; in a window of its own it has no title row.
 pub(crate) fn size(ide: &Ide, form: &Form) -> Point {
     let rows: f32 = form.fields.iter().map(row_height).sum();
-    // Every form of a dialog with a list is as tall as its tallest one.
-    let body = if form.side.is_empty() { rows + 14.0 } else { (form.side.len() as f32 * SIDE_ROW + 16.0).clamp(9.0 * ROW, BODY) };
+    let body = if form.side.is_empty() { rows + 14.0 } else { (rows + ROW + 14.0).clamp(TREE_BODY, BODY) };
     let width = if form.side.is_empty() { 640.0 } else { 880.0 };
     Point::new(width, body + FOOTER + if ide.modals.detached { 0.0 } else { TITLE })
 }
@@ -95,30 +109,51 @@ fn paint_title(painter: &mut Painter, bar: Rect, title: &str) {
     painter.widget(close, Target::FormClose, "button", "Close");
 }
 
-/// The list on the left, scrolled so that the chosen entry is in view.
+/// The tree on the left: groups with an arrow that opens and closes
+/// them, their entries indented under them; scrolled so that the
+/// chosen entry is in view.
 fn paint_side(painter: &mut Painter, side: Rect, form: &Form) {
     painter.fill(Rect::new(side.right() - 1.0, side.y, 1.0, side.h), painter.theme.separator);
+    let shown: Vec<usize> = (0..form.side.len()).filter(|index| form.side_shown(*index)).collect();
     let fits = ((side.h - 16.0) / SIDE_ROW).floor().max(1.0) as usize;
-    let first = (form.side_selected + 1).saturating_sub(fits);
+    let chosen = shown.iter().position(|index| *index == form.side_selected).unwrap_or(0);
+    let first = (chosen + 1).saturating_sub(fits);
 
-    for (position, (index, item)) in form.side.iter().enumerate().skip(first).take(fits).enumerate() {
+    for (position, index) in shown.into_iter().skip(first).take(fits).enumerate() {
+        let item = &form.side[index];
         let row = Rect::new(side.x, side.y + 8.0 + position as f32 * SIDE_ROW, side.w - 1.0, SIDE_ROW);
 
-        if item.heading {
-            painter.ui_text(row, row.x + MARGIN - 4.0, &item.label.to_uppercase(), painter.theme.accent);
-            continue;
-        }
-
-        if index == form.side_selected {
+        if index == form.side_selected && !item.heading {
             painter.fill(row, painter.theme.selection);
         }
 
         let detail_x = row.right() - painter.ui_width(&item.detail) - 10.0;
         let name = Rect::new(row.x, row.y, (detail_x - row.x - 6.0).max(0.0), row.h);
-        painter.ui_text(name, row.x + MARGIN + 10.0, &item.label, painter.theme.text);
         painter.ui_text(row, detail_x, &item.detail, painter.theme.text_dim);
-        painter.widget(row, Target::FormSide(index), "category", &item.label);
+
+        if item.heading {
+            paint_group(painter, name, item);
+        } else {
+            painter.ui_text(name, row.x + MARGIN + 22.0, &item.label, painter.theme.text);
+        }
+
+        painter.widget(row, Target::FormSide(index), if item.heading { "group" } else { "category" }, &item.label);
     }
+}
+
+/// A group of the tree: its arrow and its name in bold.
+fn paint_group(painter: &mut Painter, name: Rect, item: &crate::form::SideItem) {
+    let icon = if item.open { Icon::ChevronDown } else { Icon::ChevronRight };
+    painter.icon(Rect::new(name.x + 8.0, name.y, 18.0, name.h), icon, painter.theme.text_dim);
+    let size = painter.metrics.ui_size;
+    let origin = Point::new(name.x + MARGIN + 10.0, name.y + painter.metrics.center(name.h, size));
+    painter.scene.label(DrawTextSpec { origin, clip: name, font: Font::UiBold, size }, &item.label, painter.theme.text);
+}
+
+/// The help of a field, in small dimmed text under its value.
+fn paint_help(painter: &mut Painter, line: Rect, help: &str) {
+    let origin = Point::new(line.x + 1.0, line.y + painter.metrics.center(line.h, HELP_SIZE) - 2.0);
+    painter.scene.label(DrawTextSpec { origin, clip: line, font: Font::Ui, size: HELP_SIZE }, help, painter.theme.text_dim);
 }
 
 /// Paints the rows; returns where the text field that has the keyboard is.
@@ -151,11 +186,17 @@ fn paint_fields(painter: &mut Painter, mut area: Rect, form: &Form) -> Option<Re
             painter.fill(Rect::new(row.x, row.y + 4.0, 3.0, row.h - 8.0), painter.theme.accent);
         }
 
-        painter.ui_text(row, row.x + MARGIN, &field.label, painter.theme.text);
+        let top = Rect::new(row.x, row.y, row.w, ROW);
+        painter.ui_text(top, row.x + MARGIN, &field.label, painter.theme.text);
         // The row first: the arrows of a choice are clicked over it.
         painter.widget(row, Target::FormField(index), "field", &format!("{}: {}", field.label, form.value(&field.key)));
-        let control = Rect::new(row.x + MARGIN + LABEL, row.y + 4.0, row.w - LABEL - MARGIN * 2.0, row.h - 8.0);
+        let control = Rect::new(row.x + MARGIN + LABEL, row.y + 4.0, row.w - LABEL - MARGIN * 2.0, ROW - 8.0);
         paint_control(painter, control, (index, field, focused));
+
+        if has_help(field) {
+            paint_help(painter, Rect::new(control.x, control.bottom(), control.w, HELP + 4.0), &field.hint);
+        }
+
         typing = typing.or((focused && matches!(field.control, Control::Text(_))).then_some(control));
     }
 
@@ -185,6 +226,10 @@ fn paint_control(painter: &mut Painter, control: Rect, (index, field, focused): 
     match &field.control {
         Control::Text(text) => {
             paint_text(painter, control, (text, focused));
+
+            if text.is_empty() {
+                painter.ui_text(control, control.x + 8.0 + if focused { 5.0 } else { 0.0 }, &field.placeholder, painter.theme.text_dim);
+            }
 
             if !field.options.is_empty() {
                 let arrow = Rect::new(control.right() - 24.0, control.y, 24.0, control.h);
@@ -297,7 +342,7 @@ fn paint_footer(painter: &mut Painter, footer: Rect, form: &Form) {
     let room = footer.w - MARGIN * 2.0;
 
     match form.error.is_empty() {
-        true => painter.ui_text(line(0.0), footer.x + MARGIN, form.hint(), painter.theme.text),
+        true => painter.ui_text(line(0.0), footer.x + MARGIN, form.tip(), painter.theme.text_dim),
         false => painter.ui_text(line(0.0), footer.x + MARGIN, &form.error, painter.theme.error),
     }
 

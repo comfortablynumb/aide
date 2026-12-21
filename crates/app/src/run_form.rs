@@ -15,6 +15,8 @@ use std::collections::BTreeMap;
 const SAVED: &str = "saved:";
 const NEW: &str = "new:";
 const SCOPE: &str = "scope";
+/// The group of the tree that holds the saved configurations.
+const SAVED_GROUP: &str = "Saved";
 
 fn buttons(saved: bool) -> Vec<FormButton> {
     let button = |key, label, primary| FormButton { key, label, primary };
@@ -35,9 +37,10 @@ fn common_fields(facts: &Facts, language: &str) -> Vec<Field> {
     let scope = Field::choice(SCOPE, "Applies to", &labels).in_corner();
     let about =
         "All projects: kept in AIDE's user folder. This project: kept in its .aide folder, and used instead of one of the same name kept for all projects";
+    let cwd = Field::text("cwd", "Working folder", "The folder the command runs in, relative to the project");
     vec![
-        Field::text("cwd", "Working folder", "Folder to run in, relative to the project; empty: the project folder").offering(facts.folders(language)),
-        Field::text("env", "Environment", "Extra variables, e.g. RUST_LOG=debug; PORT=8080"),
+        cwd.placeholder("the project folder").offering(facts.folders(language)),
+        Field::text("env", "Environment", "Extra variables as NAME=value, separated by semicolons, e.g. PORT=8080; DEBUG=1").placeholder("none"),
         Field { hint: about.to_string(), ..scope },
     ]
 }
@@ -77,7 +80,7 @@ fn kind_name(kind: CustomKind) -> &'static str {
 /// The form that changes a saved configuration.
 fn saved_fields(facts: &Facts, (scope, entry): (Scope, &CustomConfig)) -> Vec<Field> {
     let mut fields = run_templates::command_fields(facts);
-    fields.extend(common_fields(facts, "Any project"));
+    fields.extend(common_fields(facts, run_templates::OTHER));
     let values = [
         ("name", entry.name.clone()),
         ("command", entry.command.clone()),
@@ -147,31 +150,28 @@ impl Ide {
             false => scope.label().to_string(),
         };
         let entries = |scope: Scope| self.saved_configs(scope).into_iter().map(move |entry| (scope, entry.name));
-        let item = |(scope, name): (Scope, String)| SideItem { key: saved_key(scope, &name), detail: detail(scope, &name), label: name, heading: false };
+        let item = |(scope, name): (Scope, String)| SideItem::entry(saved_key(scope, &name), &name, &detail(scope, &name));
         entries(Scope::All).chain(entries(Scope::Project)).map(item).collect()
     }
 
-    /// The list on the left: the saved configurations, then the kinds a
-    /// new one can be, those for the project's languages first.
+    /// The tree on the left: the saved configurations, then a group per
+    /// language with the kinds a new one can be. The groups of the
+    /// languages found in the project come first and are open; those
+    /// of the other languages are closed.
     fn run_form_side(&self) -> Vec<SideItem> {
         let detected = self.project_languages();
-        let heading = |label: String| SideItem { key: String::new(), label, heading: true, detail: String::new() };
         let kinds = |language: &'static str| {
             let of_language = TEMPLATES.iter().filter(move |template| template.language == language);
-            let item = |template: &Template| SideItem {
-                key: format!("{NEW}{}", template.key),
-                label: template.label.to_string(),
-                heading: false,
-                detail: String::new(),
-            };
-            of_language.map(item)
+            of_language.map(|template: &Template| SideItem::entry(format!("{NEW}{}", template.key), template.label, ""))
         };
         let saved = self.saved_side();
-        let mut side: Vec<SideItem> = (!saved.is_empty()).then(|| heading("Run configurations".to_string())).into_iter().chain(saved).collect();
-        let others = run_templates::LANGUAGES.iter().filter(|language| !detected.contains(language));
+        let mut side: Vec<SideItem> = (!saved.is_empty()).then(|| SideItem::group(SAVED_GROUP, "", true)).into_iter().chain(saved).collect();
+        let found = |language: &&'static str| detected.contains(language);
+        let others = run_templates::LANGUAGES.iter().filter(|language| !found(language));
 
-        for (language, note) in detected.iter().map(|language| (language, " \u{2014} in this project")).chain(others.map(|language| (language, ""))) {
-            side.push(heading(format!("New: {language}{note}")));
+        for language in detected.iter().chain(others) {
+            let open = found(language) || *language == run_templates::OTHER;
+            side.push(SideItem::group(language, if found(language) { "in this project" } else { "" }, open));
             side.extend(kinds(language));
         }
 
@@ -209,14 +209,19 @@ impl Ide {
         let saved = saved_of(&key).and_then(|(scope, name)| self.saved_configs(scope).into_iter().find(|entry| entry.name == name).map(|entry| (scope, entry)));
         let fields = match (&saved, key.strip_prefix(NEW).and_then(run_templates::find)) {
             (Some((scope, entry)), _) => saved_fields(&facts, (*scope, entry)),
-            (None, Some(template)) => (template.fields)(&facts).into_iter().chain(common_fields(&facts, template.language)).collect(),
+            (None, Some(template)) => {
+                let mut fields: Vec<Field> = (template.fields)(&facts).into_iter().chain(common_fields(&facts, template.language)).collect();
+                // A package filled in from the project brings its folder along.
+                crate::form::fill_linked(&mut fields);
+                fields
+            }
             (None, None) => return,
         };
         let Some(form) = &mut self.modals.form else {
             return;
         };
         form.buttons = buttons(saved.is_some());
-        form.side_selected = index;
+        form.choose_side(index);
         form.set_fields(fields);
         (form.note, form.error) = preview(form);
         // Nothing is wrong with a form nobody has filled in yet.
@@ -336,8 +341,11 @@ mod tests {
         ide.open_run_form(None).unwrap();
         let form = ide.modals.form.as_ref().unwrap();
         let labels: Vec<&str> = form.side.iter().map(|item| item.label.as_str()).collect();
-        assert_eq!(&labels[..5], ["New: Rust \u{2014} in this project", "Cargo run", "Cargo test", "Cargo command", "New: Go \u{2014} in this project"]);
-        assert!(labels.contains(&"New: C / C++") && labels.contains(&"New: Any project") && !labels.contains(&"Run configurations"));
+        assert_eq!(&labels[..5], ["Rust", "Cargo run", "Cargo test", "Cargo command", "Go"]);
+        assert!(labels.contains(&"C / C++") && labels.contains(&"Other") && !labels.contains(&"Saved"));
+        let group = |label: &str| form.side.iter().find(|item| item.heading && item.label == label).map(|item| (item.open, item.detail.as_str()));
+        assert_eq!((group("Rust"), group("Go")), (Some((true, "in this project")), Some((true, "in this project"))));
+        assert_eq!((group("C / C++"), group("Other")), (Some((false, "")), Some((true, ""))), "a language the project has not is closed");
         assert_eq!((form.side_selected, form.fields[0].key.as_str()), (1, "name"));
         assert!(form.error.is_empty(), "an untouched form shows no complaint");
         assert!(Ide::new(crate::services::test_services(MemoryFs::new())).open_run_form(None).is_err(), "a project is needed");
@@ -347,7 +355,7 @@ mod tests {
     fn a_filled_form_shows_its_command_and_is_saved_and_selected() {
         let mut ide = ide();
         ide.open_run_form(None).unwrap();
-        fill(&mut ide, "package", "api");
+        ide.modals.form.as_mut().unwrap().set("package", "api").unwrap();
         fill(&mut ide, "args", "--port 8080");
         fill(&mut ide, "env", "RUST_LOG=debug; PORT=1");
         let exe = std::env::consts::EXE_SUFFIX;
@@ -370,11 +378,16 @@ mod tests {
         let mut ide = ide();
         ide.open_run_form(None).unwrap();
         choose(&mut ide, "Go run");
-        fill(&mut ide, "cwd", "tools");
+        let form = ide.modals.form.as_ref().unwrap();
+        assert_eq!(
+            (form.value("package"), form.value("cwd")),
+            ("./gen".to_string(), "tools".to_string()),
+            "the project's main package is filled in, with its folder"
+        );
         ide.click_form(Some(Target::FormButton(1)));
         assert!(ide.modals.form.is_none());
         let started = ide.run.running.as_ref().map(|config| (config.name.clone(), config.steps[0].cwd.clone()));
-        assert_eq!(started, Some(("go run .".to_string(), Some("/w/tools".to_string()))), "it does not wait for the configurations to be detected again");
+        assert_eq!(started, Some(("go run ./gen".to_string(), Some("/w/tools".to_string()))), "it does not wait for the configurations to be detected again");
     }
 
     #[test]
@@ -418,6 +431,51 @@ mod tests {
     }
 
     #[test]
+    fn a_group_of_the_tree_opens_and_closes_and_choosing_an_entry_opens_its_group() {
+        let mut ide = ide();
+        ide.open_run_form(None).unwrap();
+        let at = |ide: &Ide, label: &str| ide.modals.form.as_ref().unwrap().side.iter().position(|item| item.label == label).unwrap();
+        let shown = |ide: &Ide, label: &str| ide.modals.form.as_ref().unwrap().side_shown(at(ide, label));
+        assert!(shown(&ide, "Cargo run") && shown(&ide, "C / C++") && !shown(&ide, "Make target"));
+        let (rust, c) = (at(&ide, "Rust"), at(&ide, "C / C++"));
+        ide.click_form(Some(Target::FormSide(rust)));
+        ide.click_form(Some(Target::FormSide(c)));
+        assert!(!shown(&ide, "Cargo run") && shown(&ide, "Make target"));
+        assert_eq!(ide.modals.form.as_ref().unwrap().side_selected, 1, "opening and closing chooses nothing");
+        ide.click_form(Some(Target::FormSide(c)));
+        ide.paint();
+        let drawn = |ide: &Ide, role: &str, label: &str| ide.scene.nodes.iter().any(|node| node.role == role && node.label == label);
+        assert!(drawn(&ide, "group", "C / C++") && !drawn(&ide, "category", "Make target") && drawn(&ide, "category", "Go run"));
+        ide.drive_form(|form| Ok(FormEvent::Side(form.side.iter().position(|item| item.label == "Make target").unwrap()))).unwrap();
+        assert!(shown(&ide, "Make target"), "an entry chosen by name has its group opened");
+    }
+
+    #[test]
+    fn every_field_has_help_and_says_what_empty_means() {
+        let mut ide = ide();
+        ide.open_run_form(None).unwrap();
+        let kinds: Vec<String> = TEMPLATES.iter().map(|template| template.label.to_string()).collect();
+
+        for kind in kinds {
+            choose(&mut ide, &kind);
+            let form = ide.modals.form.as_ref().unwrap();
+
+            for field in form.fields.iter().filter(|field| !field.corner) {
+                assert!(!field.hint.is_empty() && field.hint.len() <= 90, "{kind}: {} needs a short help", field.label);
+                let text = matches!(field.control, crate::form::Control::Text(_));
+                assert!(!text || !field.placeholder.is_empty(), "{kind}: {} says nothing when empty", field.label);
+            }
+        }
+
+        choose(&mut ide, "Cargo command");
+        assert_eq!(ide.modals.form.as_ref().unwrap().value("subcommand"), "check");
+        choose(&mut ide, "Cargo run");
+        ide.paint();
+        let text = |ide: &Ide, text: &str| ide.scene.texts.iter().any(|drawn| drawn.spans.iter().any(|span| span.text == text));
+        assert!(text(&ide, "Given to the program when it starts, e.g. --port 8080") && text(&ide, "the project folder"));
+    }
+
+    #[test]
     fn environment_text_is_read_and_written() {
         let env = parse_env(" A=1 ;B = two words; ").unwrap();
         assert_eq!(show_env(&env), "A=1; B=two words");
@@ -437,10 +495,7 @@ mod tests {
         ide.tick();
         ide.open_run_form(Some("make lint")).unwrap();
         let form = ide.modals.form.as_ref().unwrap();
-        assert_eq!(
-            (form.side[0].label.as_str(), form.side[1].label.as_str(), form.side[1].detail.as_str()),
-            ("Run configurations", "make lint", "all projects")
-        );
+        assert_eq!((form.side[0].label.as_str(), form.side[1].label.as_str(), form.side[1].detail.as_str()), ("Saved", "make lint", "all projects"));
         assert_eq!((form.side_selected, form.value("scope")), (1, "all projects".to_string()));
         assert!(form.note.ends_with("saved for all projects"), "{}", form.note);
         ide.modals.form.as_mut().unwrap().set("scope", "this project").unwrap();
@@ -468,11 +523,11 @@ mod tests {
         let form = ide.modals.form.as_ref().unwrap();
         let shown: Vec<(&str, &str)> = form.side.iter().take(5).map(|item| (item.label.as_str(), item.detail.as_str())).collect();
         let expected = [
-            ("Run configurations", ""),
+            ("Saved", ""),
             ("make lint", "all projects \u{00B7} replaced here"),
             ("make docs", "all projects"),
             ("make lint", "this project"),
-            ("New: Rust \u{2014} in this project", ""),
+            ("Rust", "in this project"),
         ];
         assert_eq!(shown, expected);
         assert_eq!((form.side_selected, form.value("scope"), form.value("command")), (3, "this project".to_string(), "make lint --strict".to_string()));

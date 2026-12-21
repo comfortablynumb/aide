@@ -25,6 +25,10 @@ pub enum MenuAction {
     SelectConfig(String),
     /// Colours SQL files as a dialect.
     SqlDialect(aide_syntax::SqlDialect),
+    /// Nothing: the row is the title of the rows under it.
+    Heading,
+    /// Lists every run configuration of a language in the menu.
+    MoreConfigs(&'static str),
 }
 
 impl MenuItem {
@@ -32,7 +36,7 @@ impl MenuItem {
     pub fn command(&self) -> Option<&'static str> {
         match &self.action {
             MenuAction::Command(command) => Some(command),
-            MenuAction::SelectConfig(_) | MenuAction::SqlDialect(_) => None,
+            MenuAction::SelectConfig(_) | MenuAction::SqlDialect(_) | MenuAction::Heading | MenuAction::MoreConfigs(_) => None,
         }
     }
 }
@@ -124,11 +128,21 @@ impl ContextMenu {
 
     fn move_selection(&mut self, delta: isize) {
         let count = self.items.len() as isize;
-        let next = match self.selected {
+        let mut next = match self.selected {
             Some(current) => (current as isize + delta).rem_euclid(count),
             None if delta > 0 => 0,
             None => count - 1,
         };
+
+        // Titles are passed over.
+        for _ in 0..count {
+            if self.items[next as usize].action != MenuAction::Heading {
+                break;
+            }
+
+            next = (next + delta.signum()).rem_euclid(count);
+        }
+
         self.selected = Some(next as usize);
     }
 }
@@ -176,26 +190,6 @@ impl Ide {
         }
     }
 
-    /// Opens the list under the run configuration selector: every
-    /// configuration by name, the one in use ticked, and after a line
-    /// the way to the dialog that changes them.
-    pub(crate) fn open_config_menu(&mut self) {
-        let selector = Target::Command("run.configuration_menu".into());
-        let under = self.scene.hits.iter().find(|hit| hit.target == selector).map(|hit| Point::new(hit.rect.x, hit.rect.bottom() + 2.0));
-        let current = self.run.current().map(|config| config.name.clone());
-        let row = |name: &String| MenuItem {
-            label: name.clone(),
-            action: MenuAction::SelectConfig(name.clone()),
-            separated: false,
-            checked: Some(name) == current.as_ref(),
-        };
-        let mut items: Vec<MenuItem> = self.run.configs.iter().map(|config| row(&config.name)).collect();
-        let edit = MenuAction::Command("run.edit_configurations");
-        items.push(MenuItem { label: "Edit Configurations...".to_string(), action: edit, separated: !items.is_empty(), checked: false });
-        self.menu = Some(ContextMenu { origin: under.unwrap_or(Point::new((self.size.x - 420.0).max(0.0), 40.0)), items, selected: None });
-        self.request_redraw();
-    }
-
     /// Opens the menu of an editor tab, which becomes the active tab.
     pub(crate) fn open_tab_menu(&mut self, origin: Point, index: usize) {
         self.activate_tab(index);
@@ -238,7 +232,11 @@ impl Ide {
             Some(MenuAction::Command(command)) => self.run_command(command, Value::Null).map(|_| ()).map_err(|error| error.to_string()),
             Some(MenuAction::SelectConfig(name)) => self.select_run_config(&name),
             Some(MenuAction::SqlDialect(dialect)) => self.set_sql_dialect(dialect),
-            None => Ok(()),
+            Some(MenuAction::MoreConfigs(language)) => {
+                self.open_config_menu_showing(Some(language));
+                Ok(())
+            }
+            Some(MenuAction::Heading) | None => Ok(()),
         };
 
         if let Err(error) = done {
@@ -293,14 +291,16 @@ mod tests {
         ide.tick();
         ide.open_config_menu();
         let rows = |ide: &Ide| ide.menu.as_ref().unwrap().items.iter().map(|item| (item.label.clone(), item.checked, item.separated)).collect::<Vec<_>>();
-        assert_eq!(rows(&ide), [("Lint".into(), true, false), ("Docs".into(), false, false), ("Edit Configurations...".into(), false, true)]);
+        let expected =
+            [("Saved".into(), false, false), ("Lint".into(), true, false), ("Docs".into(), false, false), ("Edit Configurations...".into(), false, true)];
+        assert_eq!(rows(&ide), expected);
 
-        ide.click_menu(Some(Target::MenuRow(1)));
+        ide.click_menu(Some(Target::MenuRow(2)));
         assert!(ide.menu.is_none() && ide.run.running.is_none(), "choosing selects; nothing is started");
         assert_eq!((ide.run.selected.as_deref(), ide.status.as_str()), (Some("Docs"), "Run configuration: Docs"));
         ide.open_config_menu();
-        assert_eq!(rows(&ide)[..2], [("Lint".into(), false, false), ("Docs".into(), true, false)]);
-        ide.click_menu(Some(Target::MenuRow(2)));
+        assert_eq!(rows(&ide)[1..3], [("Lint".into(), false, false), ("Docs".into(), true, false)]);
+        ide.click_menu(Some(Target::MenuRow(3)));
         assert_eq!(ide.modals.form.as_ref().map(|form| form.title.as_str()), Some("Run Configurations"), "the last row opens the dialog");
     }
 

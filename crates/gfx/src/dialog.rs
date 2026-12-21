@@ -44,13 +44,39 @@ fn owned_by(attributes: WindowAttributes, owner: &Window) -> WindowAttributes {
 }
 
 /// Other systems have no owner windows in winit: the dialog floats above
-/// all windows instead.
+/// all windows instead, while the app is the one in use (see `float`).
 #[cfg(not(windows))]
 fn owned_by(attributes: WindowAttributes, _owner: &Window) -> WindowAttributes {
     attributes.with_window_level(winit::window::WindowLevel::AlwaysOnTop)
 }
 
+/// Which of the app's windows have the keyboard. The app is taken to
+/// be in use until the system says otherwise.
+pub(crate) struct AppFocus {
+    main: bool,
+    dialog: bool,
+}
+
+impl Default for AppFocus {
+    fn default() -> Self {
+        Self { main: true, dialog: false }
+    }
+}
+
 impl DialogWindow {
+    /// Where the system has no owner windows the dialog floats above
+    /// every window: it does so only while the app is in use, so that
+    /// it does not cover the windows of another app one switches to.
+    #[cfg(not(windows))]
+    fn float(&self, in_use: bool) {
+        use winit::window::WindowLevel;
+        self.window.set_window_level(if in_use { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal });
+    }
+
+    /// An owned window already stays above its owner only.
+    #[cfg(windows)]
+    fn float(&self, _in_use: bool) {}
+
     fn open(event_loop: &ActiveEventLoop, main: &WindowState, spec: DialogSpec) -> Result<Self, GfxError> {
         let size = LogicalSize::new(f64::from(spec.size.x), f64::from(spec.size.y));
         let attributes = Window::default_attributes().with_title(&spec.title).with_inner_size(size).with_resizable(false).with_visible(false);
@@ -109,6 +135,19 @@ impl DialogWindow {
 impl<A: WindowApp> Runner<A> {
     pub(crate) fn is_dialog(&self, id: WindowId) -> bool {
         self.dialog.as_ref().is_some_and(|dialog| dialog.window.id() == id)
+    }
+
+    /// One of the app's windows got or lost the keyboard: the dialog
+    /// floats above other windows only while one of them has it.
+    pub(crate) fn window_focused(&mut self, id: WindowId, focused: bool) {
+        match self.is_dialog(id) {
+            true => self.focus.dialog = focused,
+            false => self.focus.main = focused,
+        }
+
+        if let Some(dialog) = &self.dialog {
+            dialog.float(self.focus.main || self.focus.dialog);
+        }
     }
 
     /// Opens, updates or hides the dialog window to match what the app

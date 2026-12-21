@@ -97,7 +97,7 @@ pub fn run_window<A: WindowApp>(config: WindowConfig, app: A) -> Result<(), GfxE
             let _ = proxy.send_event(());
         }
     });
-    let mut runner = Runner { config, app, waker, wake_queued, state: None, dialog: None, error: None };
+    let mut runner = Runner { config, app, waker, wake_queued, state: None, dialog: None, focus: Default::default(), error: None };
     event_loop.run_app(&mut runner).map_err(|error| GfxError::Window(error.to_string()))?;
 
     match runner.error {
@@ -114,6 +114,7 @@ pub(crate) struct Runner<A: WindowApp> {
     wake_queued: Arc<AtomicBool>,
     pub(crate) state: Option<WindowState>,
     pub(crate) dialog: Option<DialogWindow>,
+    pub(crate) focus: crate::dialog::AppFocus,
     error: Option<GfxError>,
 }
 
@@ -443,6 +444,10 @@ impl<A: WindowApp> ApplicationHandler<()> for Runner<A> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if let WindowEvent::Focused(focused) = &event {
+            self.window_focused(id, *focused);
+        }
+
         if self.is_dialog(id) {
             self.dialog_event(event_loop, event);
             return self.after_event(event_loop);

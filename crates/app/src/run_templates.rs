@@ -17,7 +17,9 @@ pub struct Template {
 
 /// The groups of the dialog's list, in the order they are shown when
 /// the project has none of them.
-pub const LANGUAGES: [&str; 4] = ["Rust", "Go", "C / C++", "Any project"];
+pub const LANGUAGES: [&str; 4] = ["Rust", "Go", "C / C++", OTHER];
+/// The group of the kinds that are for no language in particular.
+pub const OTHER: &str = "Other";
 
 /// Every kind; the last one takes any command.
 pub const TEMPLATES: [Template; 9] = [
@@ -29,7 +31,7 @@ pub const TEMPLATES: [Template; 9] = [
     Template { key: "go-build", label: "Go build", language: "Go", fields: go_build_fields, build: go_build },
     Template { key: "cmake", label: "CMake target", language: "C / C++", fields: cmake_fields, build: cmake },
     Template { key: "make", label: "Make target", language: "C / C++", fields: make_fields, build: make },
-    Template { key: "command", label: "Command", language: "Any project", fields: command_fields, build: command },
+    Template { key: "command", label: "Command", language: OTHER, fields: command_fields, build: command },
 ];
 
 pub fn find(key: &str) -> Option<&'static Template> {
@@ -37,7 +39,21 @@ pub fn find(key: &str) -> Option<&'static Template> {
 }
 
 fn name_field() -> Field {
-    Field::text("name", "Name", "Shown in the run configuration chooser; empty: the command")
+    Field::text("name", "Name", "What the configuration is called in the toolbar's list").placeholder("the command it runs")
+}
+
+fn args_field() -> Field {
+    Field::text("args", "Program arguments", "Given to the program when it starts, e.g. --port 8080").placeholder("none")
+}
+
+fn tags_field() -> Field {
+    Field::text("tags", "Build tags", "Build constraints to turn on (-tags), separated by commas").placeholder("none")
+}
+
+fn features_field(facts: &Facts) -> Field {
+    Field::text("features", "Features", "Cargo features to turn on (--features), separated by commas")
+        .placeholder("the default ones")
+        .offering(facts.features.clone())
 }
 
 /// The words that are not empty, joined by spaces.
@@ -77,11 +93,16 @@ fn built_program(build: String, program: &str, args: String) -> CustomConfig {
 fn cargo_run_fields(facts: &Facts) -> Vec<Field> {
     vec![
         name_field(),
-        Field::text("package", "Package", "The crate to run (-p); needed in a workspace of several crates").offering(facts.packages.clone()),
-        Field::text("bin", "Binary", "The program of the crate (--bin), when it has several").offering(facts.bins.clone()),
-        Field::text("features", "Features", "Cargo features to turn on, separated by commas").offering(facts.features.clone()),
-        Field::check("release", "Release build", "Optimised and without debug checks (--release)"),
-        Field::text("args", "Program arguments", "Given to the program, e.g. --port 8080"),
+        Field::text("package", "Package", "The crate to run (-p); a workspace of several crates needs it")
+            .placeholder("the crate of the working folder")
+            .offering(facts.packages.clone())
+            .preset(),
+        Field::text("bin", "Binary", "Which program of the crate (--bin), when it has several")
+            .placeholder("the crate's only program")
+            .offering(facts.bins.clone()),
+        features_field(facts),
+        Field::check("release", "Release build", "On: optimised, slower to build (--release). Off: a debug build"),
+        args_field(),
     ]
 }
 
@@ -108,9 +129,9 @@ fn cargo_run(form: &Form) -> Result<CustomConfig, String> {
 fn cargo_test_fields(facts: &Facts) -> Vec<Field> {
     vec![
         name_field(),
-        Field::text("package", "Package", "The crate to test (-p); empty: every crate").offering(facts.packages.clone()),
-        Field::text("filter", "Tests named", "Only the tests whose name contains this; empty: all"),
-        Field::text("features", "Features", "Cargo features to turn on, separated by commas").offering(facts.features.clone()),
+        Field::text("package", "Package", "The crate whose tests run (-p)").placeholder("every crate").offering(facts.packages.clone()),
+        Field::text("filter", "Tests named", "Only the tests whose name contains this text").placeholder("all tests"),
+        features_field(facts),
     ]
 }
 
@@ -132,7 +153,13 @@ fn cargo_fields(_: &Facts) -> Vec<Field> {
         ("clean", "remove what was built"),
     ];
     let usual = usual.iter().map(|(arguments, what)| Suggestion::new(arguments, what)).collect();
-    vec![name_field(), Field::text("subcommand", "Cargo arguments", "What follows `cargo`, e.g. clippy --all-targets").offering(usual)]
+    vec![
+        name_field(),
+        Field::text("subcommand", "Cargo arguments", "What follows `cargo` on the command line, e.g. clippy --all-targets")
+            .placeholder("e.g. clippy --all-targets")
+            .offering(usual)
+            .preset(),
+    ]
 }
 
 fn cargo(form: &Form) -> Result<CustomConfig, String> {
@@ -151,9 +178,12 @@ fn go_package(form: &Form, default: &str) -> String {
 fn go_run_fields(facts: &Facts) -> Vec<Field> {
     vec![
         name_field(),
-        Field::text("package", "Package", "The main package, e.g. ./cmd/server; empty: the working folder").offering(facts.go_mains.clone()),
-        Field::text("tags", "Build tags", "Build constraints to turn on (-tags)"),
-        Field::text("args", "Program arguments", "Given to the program, e.g. --port 8080"),
+        Field::text("package", "Package", "The main package to run, e.g. ./cmd/server")
+            .placeholder(". (the working folder)")
+            .offering(facts.go_mains.clone())
+            .preset(),
+        tags_field(),
+        args_field(),
     ]
 }
 
@@ -164,10 +194,12 @@ fn go_run(form: &Form) -> Result<CustomConfig, String> {
 fn go_test_fields(facts: &Facts) -> Vec<Field> {
     vec![
         name_field(),
-        Field::text("package", "Packages", "What to test, e.g. ./internal/...; empty: every package (./...)").offering(facts.go_packages.clone()),
-        Field::text("filter", "Tests matching", "Only the tests whose name matches this pattern (-run)"),
-        Field::check("verbose", "Verbose", "List every test as it runs (-v)"),
-        Field::text("tags", "Build tags", "Build constraints to turn on (-tags)"),
+        Field::text("package", "Packages", "The packages whose tests run, e.g. ./internal/...")
+            .placeholder("./... (every package)")
+            .offering(facts.go_packages.clone()),
+        Field::text("filter", "Tests matching", "Only the tests whose name matches this pattern (-run), e.g. TestLogin").placeholder("all tests"),
+        Field::check("verbose", "Verbose", "On: every test is listed as it runs (-v). Off: only failures"),
+        tags_field(),
     ]
 }
 
@@ -179,9 +211,9 @@ fn go_test(form: &Form) -> Result<CustomConfig, String> {
 fn go_build_fields(facts: &Facts) -> Vec<Field> {
     vec![
         name_field(),
-        Field::text("package", "Packages", "What to build, e.g. ./cmd/server; empty: every package (./...)").offering(facts.go_mains.clone()),
-        Field::text("output", "Output", "Where the program is written (-o); empty: Go decides"),
-        Field::text("tags", "Build tags", "Build constraints to turn on (-tags)"),
+        Field::text("package", "Packages", "The packages to build, e.g. ./cmd/server").placeholder("./... (every package)").offering(facts.go_mains.clone()),
+        Field::text("output", "Output", "The file the program is written to (-o), e.g. bin/server").placeholder("Go decides"),
+        tags_field(),
     ]
 }
 
@@ -193,10 +225,7 @@ fn go_build(form: &Form) -> Result<CustomConfig, String> {
 /// The fields of the kinds that build with a tool and may start the
 /// program it made.
 fn program_fields() -> [Field; 2] {
-    [
-        Field::text("program", "Program to run", "The program the build makes, e.g. build/app; empty: only build"),
-        Field::text("args", "Program arguments", "Given to the program, e.g. --port 8080"),
-    ]
+    [Field::text("program", "Program to run", "The program the build makes, started after it, e.g. build/app").placeholder("none: only build"), args_field()]
 }
 
 /// Only builds when no program is named; else builds and starts it.
@@ -212,8 +241,11 @@ fn build_then_run(build: String, form: &Form) -> CustomConfig {
 fn cmake_fields(facts: &Facts) -> Vec<Field> {
     let fields = [
         name_field(),
-        Field::text("folder", "Build folder", "Where CMake has configured the project; empty: build").offering(facts.build_folders.clone()),
-        Field::text("target", "Target", "The target to build (--target); empty: everything").offering(facts.cmake_targets.clone()),
+        Field::text("folder", "Build folder", "The folder CMake has configured the project in")
+            .placeholder("build")
+            .offering(facts.build_folders.clone())
+            .preset(),
+        Field::text("target", "Target", "The target to build (--target)").placeholder("every target").offering(facts.cmake_targets.clone()),
     ];
     fields.into_iter().chain(program_fields()).collect()
 }
@@ -226,8 +258,9 @@ fn cmake(form: &Form) -> Result<CustomConfig, String> {
 fn make_fields(facts: &Facts) -> Vec<Field> {
     let fields = [
         name_field(),
-        Field::text("target", "Target", "The make target; empty: the default one").offering(facts.make_targets.clone()),
-        Field::text("options", "Make options", "E.g. -j8 or CFLAGS=-O2")
+        Field::text("target", "Target", "The target of the Makefile to make").placeholder("the default target").offering(facts.make_targets.clone()),
+        Field::text("options", "Make options", "Options and variables for make, e.g. -j8 or CFLAGS=-O2")
+            .placeholder("none")
             .offering(vec![Suggestion::new("-j8", "eight jobs at once"), Suggestion::new("-k", "keep going after an error")]),
     ];
     fields.into_iter().chain(program_fields()).collect()
@@ -241,10 +274,13 @@ fn make(form: &Form) -> Result<CustomConfig, String> {
 pub fn command_fields(_: &Facts) -> Vec<Field> {
     vec![
         name_field(),
-        Field::text("command", "Command", "The program and its arguments; quote arguments that have spaces"),
-        Field::choice("kind", "Kind", &["run", "build", "test"]),
-        Field::text("build", "Build first", "A command to run before; the configuration starts only if it succeeds"),
-        Field::text("program", "Program to debug", "The program Debug starts, with the command's arguments"),
+        Field::text("command", "Command", "The program and its arguments; quote arguments that have spaces").placeholder("e.g. npm run dev"),
+        Field {
+            hint: "run: started by Run. build: started by Build. test: output read as test results".into(),
+            ..Field::choice("kind", "Kind", &["run", "build", "test"])
+        },
+        Field::text("build", "Build first", "A command run before; the configuration starts only if it succeeds").placeholder("nothing"),
+        Field::text("program", "Program to debug", "The program Debug starts, with the command's arguments").placeholder("none: Debug is not offered"),
     ]
 }
 

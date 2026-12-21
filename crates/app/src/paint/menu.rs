@@ -31,6 +31,12 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
 
         let rect = Rect::new(frame.x, y, frame.w, row);
 
+        if item.action == crate::menu::MenuAction::Heading {
+            painter.ui_text(rect, rect.x + 10.0, &item.label, painter.theme.text_dim);
+            y += row;
+            continue;
+        }
+
         if menu.selected == Some(index) {
             painter.fill(rect, painter.theme.selection);
         }

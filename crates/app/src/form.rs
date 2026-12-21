@@ -50,21 +50,34 @@ pub struct Field {
     /// Drawn at the top right of the form instead of as a row: a choice
     /// that is about the whole form.
     pub corner: bool,
+    /// Shown dimmed in an empty text field: what leaving it empty means.
+    pub placeholder: String,
 }
 
 impl Field {
     pub fn text(key: &str, label: &str, hint: &str) -> Self {
-        Self { key: key.into(), label: label.into(), hint: hint.into(), control: Control::Text(String::new()), options: Vec::new(), corner: false }
+        let (control, options) = (Control::Text(String::new()), Vec::new());
+        Self { key: key.into(), label: label.into(), hint: hint.into(), control, options, corner: false, placeholder: String::new() }
     }
 
     /// The same text field offering `options`.
     pub fn offering(mut self, options: Vec<Suggestion>) -> Self {
-        if !options.is_empty() {
-            self.hint = format!("{} \u{2014} Down lists what the project has", self.hint);
-        }
-
         self.options = options;
         self
+    }
+
+    /// The same text field saying, while empty, what empty means.
+    pub fn placeholder(mut self, text: &str) -> Self {
+        self.placeholder = text.to_string();
+        self
+    }
+
+    /// The same text field holding the first value it offers.
+    pub fn preset(self) -> Self {
+        match self.options.first().map(|option| option.value.clone()) {
+            Some(value) => self.with(&value),
+            None => self,
+        }
     }
 
     pub fn check(key: &str, label: &str, hint: &str) -> Self {
@@ -73,7 +86,7 @@ impl Field {
 
     pub fn choice(key: &str, label: &str, options: &[&str]) -> Self {
         let options = options.iter().map(|option| option.to_string()).collect();
-        Self { control: Control::Choice { options, selected: 0 }, ..Self::text(key, label, "Left and Right change the value") }
+        Self { control: Control::Choice { options, selected: 0 }, ..Self::text(key, label, "") }
     }
 
     pub fn action(key: &str, label: &str, hint: &str) -> Self {
@@ -103,7 +116,8 @@ impl Field {
     }
 }
 
-/// An entry of the list on the left.
+/// An entry of the tree on the left: a group (`heading`), or one of
+/// the entries under the group before it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideItem {
     pub key: String,
@@ -111,6 +125,36 @@ pub struct SideItem {
     pub heading: bool,
     /// Shown dimmed at the right of the entry: what it applies to.
     pub detail: String,
+    /// Of a group: whether its entries are shown.
+    pub open: bool,
+}
+
+impl SideItem {
+    /// A group of the tree, with its entries shown or not.
+    pub fn group(label: &str, detail: &str, open: bool) -> Self {
+        Self { key: String::new(), label: label.into(), heading: true, detail: detail.into(), open }
+    }
+
+    pub fn entry(key: String, label: &str, detail: &str) -> Self {
+        Self { key, label: label.into(), heading: false, detail: detail.into(), open: false }
+    }
+}
+
+/// Fills in what the values already in `fields` bring along: a field
+/// holding a suggestion that names another field's value sets that
+/// field, when it is empty.
+pub fn fill_linked(fields: &mut [Field]) {
+    let chosen = |field: &Field| match &field.control {
+        Control::Text(text) => field.options.iter().find(|option| option.value == *text).and_then(|option| option.fills.clone()),
+        _ => None,
+    };
+    let fills: Vec<(String, String)> = fields.iter().filter_map(chosen).collect();
+
+    for (key, value) in fills {
+        if let Some(field) = fields.iter_mut().find(|field| field.key == key && field.control == Control::Text(String::new())) {
+            field.control = Control::Text(value);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -256,9 +300,39 @@ impl Form {
         self.value(key) == "true"
     }
 
-    /// The help line: of the row that has the keyboard.
+    /// The help of the row that has the keyboard.
     pub fn hint(&self) -> &str {
         self.fields.get(self.focus).map(|field| field.hint.as_str()).unwrap_or_default()
+    }
+
+    /// The line above the buttons: which keys work on the row that has
+    /// the keyboard. A choice at the top right has its help there too.
+    pub fn tip(&self) -> &str {
+        match self.fields.get(self.focus) {
+            Some(field) if field.corner => &field.hint,
+            Some(Field { control: Control::Text(_), options, .. }) if !options.is_empty() => "Down lists what the project has; anything else may be typed",
+            Some(Field { control: Control::Choice { .. }, .. }) => "Left and Right change the value",
+            Some(Field { control: Control::Check(_), .. }) => "Space or a click switches it",
+            _ => "",
+        }
+    }
+
+    /// Whether the `index`-th entry of the tree is shown: a group
+    /// always, an entry when the group it is under is open.
+    pub fn side_shown(&self, index: usize) -> bool {
+        let group = self.side[..index.min(self.side.len())].iter().rfind(|item| item.heading);
+        self.side.get(index).is_some_and(|item| item.heading) || group.is_none_or(|group| group.open)
+    }
+
+    /// Makes the `index`-th entry the chosen one, its group open.
+    pub fn choose_side(&mut self, index: usize) {
+        let before = index.min(self.side.len());
+
+        if let Some(group) = self.side[..before].iter_mut().rfind(|item| item.heading) {
+            group.open = true;
+        }
+
+        self.side_selected = index;
     }
 
     fn move_focus(&mut self, delta: isize) {
@@ -407,7 +481,14 @@ impl Form {
                 self.focus = *field;
                 self.step(*field, *forward)
             }
-            Some(Target::FormSide(index)) => FormEvent::Side(*index),
+            // A group opens and closes; an entry is chosen.
+            Some(Target::FormSide(index)) => match self.side.get_mut(*index).filter(|item| item.heading) {
+                Some(group) => {
+                    group.open = !group.open;
+                    FormEvent::None
+                }
+                None => FormEvent::Side(*index),
+            },
             Some(Target::FormButton(index)) => self.buttons.get(*index).map_or(FormEvent::None, |button| FormEvent::Button(button.key)),
             Some(Target::FormArea | Target::ModalTitle(_)) => FormEvent::None,
             _ => FormEvent::Close,
@@ -496,7 +577,7 @@ mod tests {
         form.buttons = vec![FormButton { key: "cancel", label: "Cancel", primary: false }, FormButton { key: "save", label: "Save", primary: true }];
         form.side = ["Rust", "Cargo run", "Cargo test"]
             .into_iter()
-            .map(|label| SideItem { detail: String::new(), key: label.into(), label: label.into(), heading: label == "Rust" })
+            .map(|label| SideItem { detail: String::new(), key: label.into(), label: label.into(), heading: label == "Rust", open: true })
             .collect();
         form.side_selected = 1;
         form
@@ -534,7 +615,7 @@ mod tests {
             Field::text("package", "Package", "the crate").offering(vec![api, Suggestion::new("app", ""), Suggestion::new("web", "")]),
             Field::text("folder", "Folder", ""),
         ]);
-        assert!(form.offered().is_empty() && form.hint().ends_with("Down lists what the project has"));
+        assert!(form.offered().is_empty() && form.tip().starts_with("Down lists what the project has"));
         assert_eq!(form.key(&press(Key::Down)), FormEvent::None);
         assert_eq!((form.offered().len(), form.picked, form.focus), (3, Some(0), 0), "Down opens the list instead of leaving the field");
         form.key(&press(Key::Up));
