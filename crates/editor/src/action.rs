@@ -1,8 +1,9 @@
-use crate::comment::toggle_line_comment;
+use crate::brackets::matching_bracket;
+use crate::comment::{toggle_block_comment, toggle_line_comment};
 use crate::document::Document;
 use crate::editing::Ctx;
 use crate::view::View;
-use crate::{lines, multicursor, typing};
+use crate::{lines, multicursor, transform, typing};
 use aide_text::{movement, Rope, RopeExt, Selection, SelectionSet};
 
 /// Cursor motions shared by move and select commands.
@@ -36,9 +37,17 @@ pub enum EditorAction {
     Tab,
     Indent,
     Outdent,
-    Move { motion: Motion, extend: bool },
-    SetCursor { offset: usize, extend: bool },
-    AddCursor { offset: usize },
+    Move {
+        motion: Motion,
+        extend: bool,
+    },
+    SetCursor {
+        offset: usize,
+        extend: bool,
+    },
+    AddCursor {
+        offset: usize,
+    },
     SetSelections(SelectionSet),
     SelectAll,
     SelectWordAt(usize),
@@ -55,6 +64,16 @@ pub enum EditorAction {
     MoveLinesUp,
     MoveLinesDown,
     ToggleLineComment,
+    ToggleBlockComment,
+    JoinLines,
+    SortLines,
+    ChangeCase {
+        upper: bool,
+    },
+    /// A new line below the caret's, wherever in it the caret is.
+    StartNewLine,
+    /// From a bracket to the one that belongs to it.
+    GoToBracket,
 }
 
 /// Runs `action`. Returns true when the document text changed.
@@ -77,6 +96,14 @@ pub fn apply_action(doc: &mut Document, view: &mut View, action: EditorAction) -
         EditorAction::MoveLinesUp => lines::move_lines(&mut ctx, -1),
         EditorAction::MoveLinesDown => lines::move_lines(&mut ctx, 1),
         EditorAction::ToggleLineComment => toggle_line_comment(&mut ctx),
+        EditorAction::ToggleBlockComment => toggle_block_comment(&mut ctx),
+        EditorAction::JoinLines => transform::join_lines(&mut ctx),
+        EditorAction::SortLines => transform::sort_lines(&mut ctx),
+        EditorAction::ChangeCase { upper } => transform::change_case(&mut ctx, upper),
+        EditorAction::StartNewLine => {
+            move_all(&mut ctx, Motion::LineEnd, false);
+            typing::newline(&mut ctx)
+        }
         EditorAction::Undo => restore(&mut ctx, Document::undo),
         EditorAction::Redo => restore(&mut ctx, Document::redo),
         other => {
@@ -118,6 +145,11 @@ fn navigate(ctx: &mut Ctx, action: EditorAction) {
         EditorAction::AddNextOccurrence => multicursor::add_next_occurrence(ctx),
         EditorAction::SelectAllOccurrences => multicursor::select_all_occurrences(ctx),
         EditorAction::CollapseSelections => collapse(ctx),
+        EditorAction::GoToBracket => {
+            if let Some((_, other)) = matching_bracket(ctx.doc.rope(), ctx.view.selections.primary().head) {
+                set_cursor(ctx, other, false);
+            }
+        }
         _ => {}
     }
 

@@ -142,7 +142,7 @@ impl Ide {
             return Err("Type a commit message first".to_string());
         }
 
-        let message = self.vcs.ui.message.clone();
+        let message = self.vcs.ui.message.to_string();
         self.vcs_commit(&message, None)?;
         self.vcs.ui.message.clear();
         self.vcs.ui.typing = false;

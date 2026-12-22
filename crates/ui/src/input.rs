@@ -87,4 +87,11 @@ pub enum InputEvent {
         height: f32,
     },
     Focus(bool),
+    /// The wheel turned with Ctrl (Cmd) held: steps, positive for larger.
+    Zoom(f32),
+    /// A file or folder was dropped on the window: its path.
+    DropFile(String),
+    /// Text that is being composed (a dead key, an input method) and not
+    /// typed yet; empty when it ends.
+    Compose(String),
 }

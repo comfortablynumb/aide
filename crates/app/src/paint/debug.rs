@@ -1,7 +1,9 @@
 //! Paints the Debug tool window: toolbar, frames, tree and console.
 
 use super::painter::Painter;
+use super::text_field::{self, FieldLook};
 use crate::debug::{DebugPane, DebugView, TreeKind, TreeLine};
+use crate::fields::FieldId;
 use crate::ide::{Focus, Ide};
 use crate::target::Target;
 use aide_ui::{Color, Point, Rect, TextSpan};
@@ -161,18 +163,9 @@ fn paint_input(ide: &Ide, painter: &mut Painter, input: Rect) {
     let typing = ui.typing && ide.focus == Focus::Panel("debug".into());
     painter.fill(Rect::new(field.x, field.bottom() - 1.0, field.w, 1.0), if typing { painter.theme.accent } else { painter.theme.border });
     let hint = "Evaluate expression (Enter) or add a watch (Ctrl+Enter)";
-
-    match ui.input.is_empty() {
-        true => painter.ui_text(field, field.x + 8.0, hint, painter.theme.text_dim),
-        false => painter.ui_text(field, field.x + 8.0, &ui.input, painter.theme.text),
-    }
-
-    if typing {
-        let caret = field.x + 8.0 + painter.ui_width(&ui.input);
-        painter.fill(Rect::new(caret + 1.0, field.y + 4.0, 2.0, field.h - 9.0), painter.theme.caret);
-    }
-
     painter.scene.hit(input, Target::DebugInput);
+    let area = Rect::new(field.x + 8.0, field.y, field.w - 16.0, field.h);
+    text_field::paint(painter, area, &ui.input, FieldLook { id: FieldId::Expression, focused: typing, hint });
     painter.scene.node("debug-input", if ui.input.is_empty() { hint } else { &ui.input }, input);
 }
 

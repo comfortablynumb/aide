@@ -5,6 +5,8 @@ use aide_ui::DockSide;
 pub enum Target {
     /// Text area of the active editor.
     EditorText,
+    /// The scroll bar of the active editor.
+    Scrollbar,
     /// The rendered view of a Markdown file.
     MarkdownView,
     /// The editor pane without keyboard focus, when the editor is split.
@@ -65,6 +67,14 @@ pub enum Target {
     SearchField {
         mask: bool,
     },
+    /// The replacement field of the Replace prompt, and its buttons.
+    SearchReplacement,
+    ReplaceButton {
+        all: bool,
+    },
+    /// The text of a field; what else a press there does is up to the
+    /// place the field is in.
+    TextField(crate::fields::FieldId),
     /// The Debug tool window: a view tab, a frame, a line of the tree
     /// and its arrow, the expression field, the edge between frames and
     /// tree, the thread chooser, and the background of a list.
@@ -113,6 +123,11 @@ pub enum Target {
 }
 
 impl Target {
+    /// Whether the mouse is over text that it can select.
+    pub fn is_text(&self) -> bool {
+        matches!(self, Target::EditorText | Target::OtherPane | Target::TextField(_))
+    }
+
     /// Whether the target is a part of the Debug tool window.
     pub fn is_debug(&self) -> bool {
         matches!(
@@ -152,6 +167,7 @@ impl Target {
         !matches!(
             self,
             Target::EditorText
+                | Target::Scrollbar
                 | Target::OtherPane
                 | Target::Gutter(_)
                 | Target::TreeArea
@@ -164,6 +180,8 @@ impl Target {
                 | Target::FormBackdrop
                 | Target::ModalTitle(_)
                 | Target::SearchField { .. }
+                | Target::SearchReplacement
+                | Target::TextField(_)
                 | Target::DebugInput
                 | Target::DebugArrow(_)
                 | Target::DebugPane(_)

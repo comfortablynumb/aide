@@ -6,14 +6,14 @@ use crate::keys;
 use crate::pacer::FramePacer;
 use crate::readback::encode_png;
 use crate::renderer::{FrameContent, FrameInfo, SceneRenderer, TARGET_FORMAT};
-use aide_ui::{Color, DrawRect, DrawText, InputEvent, MouseButton, Point, TextMeasurer};
+use aide_ui::{Color, DrawRect, DrawText, InputEvent, Key, KeyPress, Modifiers, MouseButton, Point, Rect, TextMeasurer};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseScrollDelta, StartCause, WindowEvent};
+use winit::dpi::{LogicalPosition, LogicalSize};
+use winit::event::{ElementState, Ime, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
@@ -51,6 +51,8 @@ pub enum Pointer {
     ResizeRows,
     /// Over an edge that is dragged left and right.
     ResizeColumns,
+    /// Over text that can be selected.
+    Text,
 }
 
 /// What the window loop needs from the application.
@@ -73,6 +75,12 @@ pub trait WindowApp {
         Pointer::Arrow
     }
 
+    /// Where the caret was painted last, in the main window or in the
+    /// dialog: the system shows what is being composed beside it.
+    fn caret(&self, _dialog: bool) -> Option<Rect> {
+        None
+    }
+
     /// Called once, when the window exists and background work may start.
     /// The measurer shares the renderer's fonts and stays valid for the run.
     fn start(&mut self, waker: Waker, measurer: Rc<dyn TextMeasurer>);
@@ -85,6 +93,9 @@ pub trait WindowApp {
     /// Called when a frame of the main window reached the screen.
     fn frame_presented(&mut self, _times: FrameTimes) {}
     fn title(&self) -> String;
+    /// The window's close button was pressed; [`WindowApp::should_exit`]
+    /// says when the window may go.
+    fn close_requested(&mut self);
     fn should_exit(&self) -> bool;
     /// Delay until the app wants a `wake` call (caret blink, debounce).
     fn next_timer(&self) -> Option<Duration>;
@@ -133,6 +144,7 @@ impl WindowState {
                 Pointer::Arrow => CursorIcon::Default,
                 Pointer::ResizeRows => CursorIcon::NsResize,
                 Pointer::ResizeColumns => CursorIcon::EwResize,
+                Pointer::Text => CursorIcon::Text,
             });
         }
     }
@@ -192,6 +204,10 @@ impl WindowState {
         let attributes = Window::default_attributes().with_inner_size(LogicalSize::new(config.width, config.height)).with_title(&config.title);
         let attributes = crate::icon::in_taskbar(attributes.with_window_icon(icon.clone()), icon);
         let window = Arc::new(event_loop.create_window(attributes).map_err(|error| GfxError::Window(error.to_string()))?);
+
+        // Accents typed with a dead key arrive this way on a Mac.
+        window.set_ime_allowed(true);
+        crate::keys::repeat_held_keys();
 
         if let Some(png) = config.dock_png {
             crate::icon::show_in_dock(png);
@@ -297,6 +313,8 @@ impl<A: WindowApp> Runner<A> {
             state.title = title;
         }
 
+        state.show_pointer(self.app.pointer());
+
         // A change is painted right away, or (when a frame was shown a
         // moment ago) at the time `about_to_wait` wakes the loop for.
         if !state.pacer.paint_now(self.app.take_redraw(), Instant::now()) {
@@ -337,7 +355,7 @@ impl<A: WindowApp> Runner<A> {
             present_us: micros(drawn, shown),
         };
         let png = wants_capture.then(|| capture(state, &content, info));
-        state.show_pointer(self.app.pointer());
+        show_composing(&state.window, self.app.caret(false));
         self.app.frame_presented(times);
 
         if let Some(png) = png {
@@ -401,7 +419,38 @@ impl<A: WindowApp> Runner<A> {
             MouseScrollDelta::LineDelta(x, y) => (-x * 3.0, -y * 3.0),
             MouseScrollDelta::PixelDelta(pixels) => (-pixels.x as f32 / 20.0, -pixels.y as f32 / 20.0),
         };
-        self.send(InputEvent::Scroll { position: state.cursor, dx, dy });
+        let held = keys::modifiers(state.modifiers);
+        // Ctrl zooms; Shift turns the wheel sideways, where the system
+        // did not do so itself.
+        let event = match (held.ctrl, held.shift && dx == 0.0) {
+            (true, _) => InputEvent::Zoom((-dy / 3.0).clamp(-3.0, 3.0)),
+            (false, true) => InputEvent::Scroll { position: state.cursor, dx: dy, dy: 0.0 },
+            (false, false) => InputEvent::Scroll { position: state.cursor, dx, dy },
+        };
+        self.send(event);
+    }
+
+    /// Text typed through an input method or a dead key.
+    pub(crate) fn on_ime(&mut self, ime: Ime) {
+        match ime {
+            Ime::Preedit(text, _) => self.send(InputEvent::Compose(text)),
+            Ime::Commit(text) => {
+                self.send(InputEvent::Compose(String::new()));
+
+                if let Some(first) = text.chars().next().filter(|first| !first.is_control()) {
+                    self.send(InputEvent::Key(KeyPress { key: Key::Char(first), modifiers: Modifiers::NONE, text: Some(text) }));
+                }
+            }
+            Ime::Enabled | Ime::Disabled => {}
+        }
+    }
+}
+
+/// Tells the system where the caret is, for the list of candidates of an
+/// input method.
+pub(crate) fn show_composing(window: &Window, caret: Option<Rect>) {
+    if let Some(caret) = caret {
+        window.set_ime_cursor_area(LogicalPosition::new(caret.x, caret.y), LogicalSize::new(caret.w.max(1.0), caret.h));
     }
 }
 
@@ -490,7 +539,7 @@ impl<A: WindowApp> ApplicationHandler<()> for Runner<A> {
         }
 
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => self.app.close_requested(),
             WindowEvent::RedrawRequested => {
                 if let Err(error) = self.redraw() {
                     self.fail(event_loop, error);
@@ -504,6 +553,8 @@ impl<A: WindowApp> ApplicationHandler<()> for Runner<A> {
             WindowEvent::CursorLeft { .. } => self.send(InputEvent::MouseMove { position: OUTSIDE }),
             WindowEvent::MouseInput { state, button, .. } => self.on_mouse(state == ElementState::Pressed, button),
             WindowEvent::MouseWheel { delta, .. } => self.on_scroll(delta),
+            WindowEvent::Ime(ime) => self.on_ime(ime),
+            WindowEvent::DroppedFile(path) => self.send(InputEvent::DropFile(path.to_string_lossy().into_owned())),
             WindowEvent::Focused(focused) => self.send(InputEvent::Focus(focused)),
             _ => {}
         }

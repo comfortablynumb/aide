@@ -4,6 +4,7 @@
 use crate::ide::{Focus, Ide};
 use crate::lsp::{Completion, HoverInfo, Usage};
 use crate::popup::{Popup, PopupAction, PopupItem, PopupMode};
+use crate::text_field::TextField;
 use aide_editor::EditorAction;
 use aide_lsp::{CompletionItem, LspEvent, LspLocation, LspPosition, Pending, Request, SymbolInfo};
 use aide_text::{is_word_char, Edit, Rope, RopeExt};
@@ -146,7 +147,7 @@ impl Ide {
         };
         let word = aide_text::movement::word_range_at(document.rope(), view.selections.primary().head);
         let mut popup = Popup::new(PopupMode::Rename);
-        popup.query = document.rope().slice(word).to_string();
+        popup.query = TextField::selected(document.rope().slice(word).to_string());
         self.lsp.rename_at = Some((path, position));
         self.popup = Some(popup);
         self.focus = Focus::Popup;

@@ -13,15 +13,37 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
     let bar = center.take_top(TAB_BAR_HEIGHT);
     painter.fill(bar, painter.theme.panel_bg);
     painter.fill(Rect::new(bar.x, bar.bottom() - 1.0, bar.w, 1.0), painter.theme.border);
-    let mut x = bar.x + paint_agent_tab(ide, painter, bar);
+    let left = bar.x + paint_agent_tab(ide, painter, bar);
+    let titles: Vec<String> = (0..ide.editors.tabs.len()).map(|index| tab_title(ide, index)).collect();
+    let widths: Vec<f32> = titles.iter().map(|title| painter.ui_width(title) + PADDING * 2.0 + CLOSE_SIZE + 6.0).collect();
+    let room = bar.right() - left;
 
-    for index in 0..ide.editors.tabs.len() {
-        let title = tab_title(ide, index);
-        let width = painter.ui_width(&title) + PADDING * 2.0 + CLOSE_SIZE + 6.0;
-        let tab = Rect::new(x, bar.y, width, bar.h - 1.0).intersect(&bar);
-        paint_tab(ide, painter, tab, TabInfo { index, title: &title });
-        x += width;
+    let first = first_shown(&widths, (ide.editors.active, room));
+    let mut x = left;
+
+    for index in first..titles.len() {
+        if x >= bar.right() {
+            break;
+        }
+
+        let tab = Rect::new(x, bar.y, widths[index], bar.h - 1.0).intersect(&bar);
+        paint_tab(ide, painter, tab, TabInfo { index, title: &titles[index] });
+        x += widths[index];
     }
+}
+
+/// The first tab shown when they do not all fit in `room`: as few as
+/// needed are left out on the left for the active one to be in view.
+fn first_shown(widths: &[f32], (active, room): (Option<usize>, f32)) -> usize {
+    let Some(active) = active.filter(|active| *active < widths.len()) else {
+        return 0;
+    };
+    let mut used = 0.0;
+    let fitting = (0..=active).rev().take_while(|index| {
+        used += widths[*index];
+        used <= room
+    });
+    active + 1 - fitting.count().max(1)
 }
 
 /// The first tab, always there: the conversation with the coding agent.
@@ -87,4 +109,19 @@ fn paint_tab(ide: &Ide, painter: &mut Painter, tab: Rect, info: TabInfo) {
     let close = Rect::new(tab.right() - PADDING - CLOSE_SIZE + 4.0, tab.y + (tab.h - CLOSE_SIZE) / 2.0, CLOSE_SIZE, CLOSE_SIZE);
     painter.ui_text_centered(close, "\u{00D7}", painter.theme.text_dim);
     painter.widget(close, Target::TabClose(info.index), "button", "Close tab");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_shown;
+
+    #[test]
+    fn the_active_tab_is_always_in_view() {
+        let widths = [100.0, 100.0, 100.0, 100.0];
+        assert_eq!(first_shown(&widths, (Some(1), 250.0)), 0);
+        assert_eq!(first_shown(&widths, (Some(3), 250.0)), 2);
+        assert_eq!(first_shown(&widths, (Some(2), 50.0)), 2, "even when it does not fit itself");
+        assert_eq!(first_shown(&widths, (None, 50.0)), 0);
+        assert_eq!(first_shown(&[], (Some(0), 50.0)), 0);
+    }
 }

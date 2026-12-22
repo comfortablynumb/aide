@@ -4,7 +4,7 @@
 
 use crate::error::GfxError;
 use crate::renderer::{FrameContent, FrameInfo, TARGET_FORMAT};
-use crate::window::{acquire, surface_configuration, ClickTracker, Runner, WindowApp, WindowState, OUTSIDE};
+use crate::window::{acquire, show_composing, surface_configuration, ClickTracker, Runner, WindowApp, WindowState, OUTSIDE};
 use aide_ui::{InputEvent, MouseButton, Point};
 use std::sync::Arc;
 use winit::dpi::{LogicalSize, PhysicalPosition};
@@ -82,6 +82,7 @@ impl DialogWindow {
         let attributes = Window::default_attributes().with_title(&spec.title).with_inner_size(size).with_resizable(false).with_visible(false);
         let attributes = owned_by(attributes.with_enabled_buttons(WindowButtons::CLOSE), &main.window);
         let window = Arc::new(event_loop.create_window(attributes).map_err(|error| GfxError::Window(error.to_string()))?);
+        window.set_ime_allowed(true);
         let surface = main.gpu.instance.create_surface(window.clone()).map_err(|error| GfxError::Window(error.to_string()))?;
         let size = window.inner_size();
         let surface_config = surface_configuration(&surface, &main.gpu, (size.width.max(1), size.height.max(1)))?;
@@ -182,6 +183,7 @@ impl<A: WindowApp> Runner<A> {
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(TARGET_FORMAT), ..Default::default() });
         main.renderer.render(&main.gpu, &view, &content, FrameInfo { width, height, scale })?;
         main.gpu.queue.present(texture);
+        show_composing(&dialog.window, self.app.caret(true));
         Ok(())
     }
 
@@ -234,6 +236,7 @@ impl<A: WindowApp> Runner<A> {
             WindowEvent::Resized(size) => self.dialog_resized(size.width, size.height),
             WindowEvent::ModifiersChanged(modifiers) => self.set_modifiers(modifiers.state()),
             WindowEvent::KeyboardInput { event, .. } => self.on_key(event),
+            WindowEvent::Ime(ime) => self.on_ime(ime),
             WindowEvent::CursorMoved { position, .. } => self.dialog_cursor(Some(position)),
             WindowEvent::CursorLeft { .. } => self.dialog_cursor(None),
             WindowEvent::MouseInput { state, button, .. } => self.dialog_mouse(state == ElementState::Pressed, button),

@@ -8,9 +8,9 @@ mod rollback;
 #[cfg(test)]
 mod tests;
 
-use crate::panels::PanelLine;
+use crate::panels::{PanelLine, Tone};
 use aide_ui::Rect;
-use aide_vcs::{Commit, DiffRow};
+use aide_vcs::{Commit, DiffRow, LineKind};
 use std::collections::BTreeSet;
 
 pub(crate) use load::Loads;
@@ -94,6 +94,19 @@ pub struct FileDiff {
     pub removed: usize,
 }
 
+impl FileDiff {
+    /// The diff as lines of text that start with `+`, `-` or a space.
+    pub fn as_text(&self) -> Vec<PanelLine> {
+        let mark = |kind: LineKind| match kind {
+            LineKind::Added => "+",
+            LineKind::Removed => "-",
+            LineKind::Same => " ",
+            LineKind::Hunk => "",
+        };
+        self.rows.iter().map(|row| PanelLine { text: format!("{}{}", mark(row.kind), row.text), tone: Tone::Normal, location: None }).collect()
+    }
+}
+
 /// The history: the commits, and the selected one as text.
 #[derive(Debug, Clone, Default)]
 pub struct LogView {
@@ -116,7 +129,7 @@ pub struct GitUi {
     /// Keys of the closed groups and folders.
     pub collapsed: BTreeSet<String>,
     /// The commit message being typed, and whether the keys go to it.
-    pub message: String,
+    pub message: crate::text_field::TextField,
     pub typing: bool,
     /// Show the whole file in the diff, not only what changed.
     pub whole_file: bool,
@@ -140,7 +153,7 @@ impl Default for GitUi {
             content_scroll: 0,
             selected: None,
             collapsed: BTreeSet::new(),
-            message: String::new(),
+            message: Default::default(),
             typing: false,
             whole_file: false,
             stale: true,

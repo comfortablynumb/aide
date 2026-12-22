@@ -104,6 +104,27 @@ const CHANGE_MENU: [(&str, &str, bool); 6] = [
     ("Refresh", "vcs.refresh", true),
 ];
 
+/// What the right button offers over the text of the editor.
+const EDITOR_MENU: [(&str, &str, bool); 13] = [
+    ("Cut", "editor.cut", false),
+    ("Copy", "editor.copy", false),
+    ("Paste", "editor.paste", false),
+    ("Select All", "editor.select_all", false),
+    ("Go to Declaration or Usages", "nav.go_to_definition", true),
+    ("Find Usages", "nav.find_usages", false),
+    ("Quick Documentation", "editor.quick_documentation", false),
+    ("Rename...", "refactor.rename_symbol", true),
+    ("Quick Fixes", "editor.show_quick_fixes", false),
+    ("Reformat Code", "editor.reformat", false),
+    ("Comment with Line Comment", "editor.toggle_line_comment", false),
+    ("Run to Cursor", "debug.run_to_cursor", true),
+    ("Select in Project Tree", "window.show_project", true),
+];
+/// Over the rows of a tool window, and over the agent's terminal.
+const PANEL_MENU: [(&str, &str, bool); 3] =
+    [("Copy", "panel.copy", false), ("Select All", "panel.select_all", false), ("Jump to Source", "panel.activate", true)];
+const TERMINAL_MENU: [(&str, &str, bool); 2] = [("Copy", "agent.copy_selection", false), ("Paste", "agent.paste", false)];
+
 const FRAME_MENU: [(&str, &str, bool); 1] = [("Copy Stack", "debug.copy_stack", false)];
 
 impl ContextMenu {
@@ -176,6 +197,49 @@ impl Ide {
             (Some(_), true) => &WATCH_MENU,
             (Some(_), false) => &VARIABLE_MENU,
         };
+        self.menu = Some(ContextMenu::new(origin, rows));
+        self.request_redraw();
+    }
+
+    /// Opens the menu of the editor's text. The caret goes to the mouse,
+    /// unless that is on the selected text.
+    pub(crate) fn open_editor_menu(&mut self, origin: Point) {
+        self.focus = Focus::Editor;
+        let selected = self.editors.active_view().map(|view| view.selections.primary().start()..view.selections.primary().end());
+
+        if let Some(offset) = self.editor_offset_at(origin).filter(|offset| !selected.is_some_and(|selected| selected.contains(offset))) {
+            self.edit(aide_editor::EditorAction::SetCursor { offset, extend: false });
+        }
+
+        self.open_menu(origin, &EDITOR_MENU);
+    }
+
+    /// Opens the menu of a list-like tool window; the row under the mouse
+    /// is selected unless it is among the selected ones.
+    pub(crate) fn open_panel_menu(&mut self, origin: Point, (window, row): (String, Option<usize>)) {
+        self.focus = Focus::Panel(window.clone());
+        let state = self.panels.entry(window).or_default();
+
+        if let Some(row) = row.filter(|row| !state.selection().is_some_and(|rows| rows.contains(row))) {
+            (state.selected, state.anchor) = (Some(row), None);
+        }
+
+        self.open_menu(origin, &PANEL_MENU);
+    }
+
+    /// The menu of the editor's text, opened with the keyboard.
+    pub(crate) fn open_menu_at_caret(&mut self) {
+        let text = self.geometry.editor_text;
+        let origin = self.scene.caret.map_or(Point::new(text.x + 40.0, text.y + 40.0), |caret| Point::new(caret.x, caret.bottom()));
+        self.open_menu(origin, &EDITOR_MENU);
+    }
+
+    pub(crate) fn open_terminal_menu(&mut self, origin: Point) {
+        self.focus = Focus::Panel("agent".to_string());
+        self.open_menu(origin, &TERMINAL_MENU);
+    }
+
+    fn open_menu(&mut self, origin: Point, rows: &[(&'static str, &'static str, bool)]) {
         self.menu = Some(ContextMenu::new(origin, rows));
         self.request_redraw();
     }

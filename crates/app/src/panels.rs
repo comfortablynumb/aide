@@ -1,6 +1,6 @@
 //! List-style tool windows: their rows, selection, scrolling and jumps.
 
-use crate::ide::{Focus, Ide};
+use crate::ide::{Focus, Ide, PanelState};
 use crate::run::Location;
 use aide_lang::ParsedFile;
 use aide_runner::{Problem, Severity, Stream};
@@ -26,6 +26,15 @@ pub struct PanelLine {
     pub text: String,
     pub tone: Tone,
     pub location: Option<Location>,
+}
+
+impl PanelState {
+    /// The selected rows, first to last.
+    pub fn selection(&self) -> Option<std::ops::RangeInclusive<usize>> {
+        let selected = self.selected?;
+        let anchor = self.anchor.unwrap_or(selected);
+        Some(selected.min(anchor)..=selected.max(anchor))
+    }
 }
 
 impl Ide {
@@ -118,10 +127,116 @@ impl Ide {
         self.focus = Focus::Panel(window.to_string());
     }
 
-    pub(crate) fn click_panel_row(&mut self, window: &str, index: usize) {
+    /// A press on a row selects it and opens its place in the source;
+    /// with Shift it selects the rows up to it. Dragging selects more.
+    pub(crate) fn click_panel_row(&mut self, window: &str, (index, extend): (usize, bool)) {
         self.focus = Focus::Panel(window.to_string());
-        self.panels.entry(window.to_string()).or_default().selected = Some(index);
+        self.input.dragging = Some(crate::target::Target::PanelRow { window: window.to_string(), index });
+
+        if extend {
+            return self.extend_panel_selection(window, index);
+        }
+
+        let state = self.panels.entry(window.to_string()).or_default();
+        (state.selected, state.anchor) = (Some(index), None);
         self.activate_panel_selection();
+    }
+
+    /// Selects the rows from the one selected first to `index`.
+    pub(crate) fn extend_panel_selection(&mut self, window: &str, index: usize) {
+        let last = self.panel_len(window).saturating_sub(1);
+        let state = self.panels.entry(window.to_string()).or_default();
+        state.anchor = state.anchor.or(state.selected).or(Some(index));
+        state.selected = Some(index.min(last));
+        state.detached = true;
+        self.request_redraw();
+    }
+
+    /// Shift+Up and Shift+Down: one row more or less.
+    pub(crate) fn step_panel_selection(&mut self, delta: isize) {
+        let Some(window) = self.focused_panel() else {
+            return;
+        };
+        let at = self.panels.get(&window).and_then(|state| state.selected).unwrap_or(0);
+        self.extend_panel_selection(&window, (at as isize + delta).max(0) as usize);
+    }
+
+    pub(crate) fn select_whole_panel(&mut self) {
+        let Some(window) = self.focused_panel() else {
+            return;
+        };
+        let last = self.panel_len(&window).saturating_sub(1);
+        let state = self.panels.entry(window).or_default();
+        (state.anchor, state.selected, state.detached) = (Some(0), Some(last), true);
+        self.request_redraw();
+    }
+
+    pub(crate) fn panel_has_selection(&self, window: &str) -> bool {
+        self.panels.get(window).is_some_and(|state| state.selected.is_some())
+    }
+
+    /// Copies the selected rows of the tool window with the keyboard, or
+    /// all of them when none is selected. Returns how many.
+    pub fn copy_panel(&mut self) -> Result<usize, String> {
+        let window = self.focused_panel().ok_or("no tool window is open")?;
+
+        if window == "git" {
+            return self.copy_git_content();
+        }
+
+        let selection = self.panels.get(&window).and_then(PanelState::selection).unwrap_or(0..=self.panel_len(&window).saturating_sub(1));
+        let rows = self.panel_lines(&window, *selection.start(), selection.end() + 1 - selection.start());
+
+        if rows.is_empty() {
+            return Err("there is nothing to copy".to_string());
+        }
+
+        self.copy_rows(&rows);
+        Ok(rows.len())
+    }
+
+    /// Copies what the Git tool window shows on the right: the diff, the
+    /// commit, or the output.
+    fn copy_git_content(&mut self) -> Result<usize, String> {
+        use crate::git::GitTab;
+        let rows = match self.vcs.ui.tab {
+            GitTab::Changes => self.vcs.ui.diff.as_text(),
+            GitTab::Log => self.vcs.ui.log.lines.clone(),
+            GitTab::Output => self.git_lines(),
+        };
+
+        if rows.is_empty() {
+            return Err("there is nothing to copy".to_string());
+        }
+
+        self.copy_rows(&rows);
+        Ok(rows.len())
+    }
+
+    /// Puts rows of text on the clipboard.
+    pub(crate) fn copy_rows(&mut self, rows: &[PanelLine]) {
+        let text: Vec<&str> = rows.iter().map(|row| row.text.as_str()).collect();
+        self.services.clipboard.set(&text.join("\n"));
+        self.set_status(format!("Copied {} line{}", rows.len(), if rows.len() == 1 { "" } else { "s" }));
+    }
+
+    /// Ctrl+C over rows selected in a window whose keys go to a field;
+    /// the selection is then dropped, so that the next one is the field's.
+    pub(crate) fn panel_copy_key(&mut self, window: &str, press: &aide_ui::KeyPress) -> bool {
+        let copies = press.key == aide_ui::Key::Char('c') && press.modifiers.ctrl;
+
+        if !copies || !self.panel_has_selection(window) || self.copy_panel().is_err() {
+            return false;
+        }
+
+        self.drop_panel_selection(window);
+        true
+    }
+
+    pub(crate) fn drop_panel_selection(&mut self, window: &str) {
+        if let Some(state) = self.panels.get_mut(window) {
+            (state.selected, state.anchor) = (None, None);
+        }
     }
 
     pub(crate) fn scroll_panel(&mut self, window: &str, delta: isize) {
@@ -139,7 +254,7 @@ impl Ide {
         let state = self.panels.entry(window).or_default();
         let current = state.selected.map_or(if delta > 0 { -1 } else { last + 1 }, |selected| selected as isize);
         let selected = (current + delta).clamp(0, last.max(0)) as usize;
-        state.selected = Some(selected);
+        (state.selected, state.anchor) = (Some(selected), None);
         state.detached = true;
         state.scroll = state.scroll.min(selected);
         self.request_redraw();

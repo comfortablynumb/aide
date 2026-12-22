@@ -4,6 +4,8 @@
 
 use super::icons::Icon;
 use super::painter::Painter;
+use super::text_field::{self, FieldLook};
+use crate::fields::FieldId;
 use crate::form::{Control, Field, Form};
 use crate::ide::Ide;
 use crate::modal::Modal;
@@ -224,12 +226,8 @@ fn paint_corner(painter: &mut Painter, line: Rect, (index, field, form): (usize,
 /// The part of a row that holds its value.
 fn paint_control(painter: &mut Painter, control: Rect, (index, field, focused): (usize, &Field, bool)) {
     match &field.control {
-        Control::Text(text) => {
-            paint_text(painter, control, (text, focused));
-
-            if text.is_empty() {
-                painter.ui_text(control, control.x + 8.0 + if focused { 5.0 } else { 0.0 }, &field.placeholder, painter.theme.text_dim);
-            }
+        Control::Text(_) => {
+            paint_text(painter, control, (index, field, focused));
 
             if !field.options.is_empty() {
                 let arrow = Rect::new(control.right() - 24.0, control.y, 24.0, control.h);
@@ -299,16 +297,16 @@ pub(super) fn tail(painter: &Painter, text: &str, width: f32) -> String {
 
 /// A text field: a frame in the accent colour and a caret when it has
 /// the keyboard. Text too long for it shows its end.
-fn paint_text(painter: &mut Painter, field: Rect, (text, focused): (&str, bool)) {
+fn paint_text(painter: &mut Painter, field: Rect, (index, value, focused): (usize, &Field, bool)) {
+    let Control::Text(text) = &value.control else {
+        return;
+    };
+    let arrow = if value.options.is_empty() { 0.0 } else { 20.0 };
+
     painter.fill(field, if focused { painter.theme.accent } else { painter.theme.separator });
     painter.fill(field.inset(1.0), painter.theme.editor_bg);
-    let shown = tail(painter, text, field.w - 20.0);
-    painter.ui_text(field, field.x + 8.0, &shown, painter.theme.text);
-
-    if focused {
-        let caret = field.x + 8.0 + painter.ui_width(&shown) + 1.0;
-        painter.fill(Rect::new(caret, field.y + 5.0, 1.5, field.h - 10.0), painter.theme.text);
-    }
+    let area = Rect::new(field.x + 8.0, field.y, field.w - 16.0 - arrow, field.h);
+    text_field::paint(painter, area, text, FieldLook { id: FieldId::Form(index), focused, hint: &value.placeholder });
 }
 
 /// `‹ value ›`: the arrows step back and forth through the values.

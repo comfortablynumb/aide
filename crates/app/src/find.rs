@@ -48,7 +48,7 @@ impl Query {
         let pattern = if self.regex { self.text.clone() } else { regex::escape(&self.text) };
         let pattern = if self.whole_word { format!(r"\b(?:{pattern})\b") } else { pattern };
         let sensitive = self.case_sensitive.unwrap_or_else(|| self.text.chars().any(char::is_uppercase));
-        RegexBuilder::new(&pattern).case_insensitive(!sensitive).build().map_err(|error| error.to_string())
+        RegexBuilder::new(&pattern).case_insensitive(!sensitive).multi_line(true).build().map_err(|error| error.to_string())
     }
 
     /// True when the pattern matches a line exactly where it matches the
@@ -91,6 +91,8 @@ pub struct Found {
 pub struct FindState {
     /// The text of the last find, repeated by Find Next.
     pub last: Option<Query>,
+    /// The matches highlighted in the editor.
+    pub marks: Option<crate::replace::FindMarks>,
     pub searching: bool,
     /// Counts finished project searches; tools wait for it to change.
     pub finished: u64,
@@ -109,6 +111,7 @@ impl Default for FindState {
         let (outbox, inbox) = channel();
         Self {
             last: None,
+            marks: None,
             searching: false,
             finished: 0,
             results: Found::default(),
@@ -127,6 +130,7 @@ impl Ide {
     pub fn find_in_file(&mut self, query: &Query, forward: bool) -> Result<bool, String> {
         let pattern = query.compile()?;
         self.find.last = Some(query.clone());
+        self.mark_matches(query);
         let Some((document, view)) = self.editors.active_document().zip(self.editors.active_view()) else {
             return Ok(false);
         };

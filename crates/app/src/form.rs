@@ -2,15 +2,17 @@
 //! fields, choices, switches and actions on the right, and buttons at
 //! the bottom. The Run Configurations and the Open dialogs are forms.
 
+use crate::fields::FieldId;
 use crate::ide::Ide;
 use crate::target::Target;
+use crate::text_field::{FieldKey, TextField};
 use aide_ui::{Key, KeyPress};
 
 /// What a row of the form is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Control {
     /// A line of text to type.
-    Text(String),
+    Text(TextField),
     /// One of a few values, stepped through with arrows.
     Choice { options: Vec<String>, selected: usize },
     /// On or off.
@@ -56,7 +58,7 @@ pub struct Field {
 
 impl Field {
     pub fn text(key: &str, label: &str, hint: &str) -> Self {
-        let (control, options) = (Control::Text(String::new()), Vec::new());
+        let (control, options) = (Control::Text(TextField::default()), Vec::new());
         Self { key: key.into(), label: label.into(), hint: hint.into(), control, options, corner: false, placeholder: String::new() }
     }
 
@@ -106,7 +108,7 @@ impl Field {
     /// The same field holding `value`.
     pub fn with(mut self, value: &str) -> Self {
         match &mut self.control {
-            Control::Text(text) => *text = value.to_string(),
+            Control::Text(text) => *text = value.into(),
             Control::Choice { options, selected } => *selected = options.iter().position(|option| option == value).unwrap_or(0),
             Control::Check(on) => *on = value == "true",
             Control::Action | Control::Heading => {}
@@ -145,14 +147,14 @@ impl SideItem {
 /// field, when it is empty.
 pub fn fill_linked(fields: &mut [Field]) {
     let chosen = |field: &Field| match &field.control {
-        Control::Text(text) => field.options.iter().find(|option| option.value == *text).and_then(|option| option.fills.clone()),
+        Control::Text(text) => field.options.iter().find(|option| option.value == text.as_str()).and_then(|option| option.fills.clone()),
         _ => None,
     };
     let fills: Vec<(String, String)> = fields.iter().filter_map(chosen).collect();
 
     for (key, value) in fills {
-        if let Some(field) = fields.iter_mut().find(|field| field.key == key && field.control == Control::Text(String::new())) {
-            field.control = Control::Text(value);
+        if let Some(field) = fields.iter_mut().find(|field| field.key == key && field.control == Control::Text(TextField::default())) {
+            field.control = Control::Text(value.into());
         }
     }
 }
@@ -169,6 +171,8 @@ pub struct FormButton {
 pub enum FormKind {
     RunConfigs,
     Open,
+    /// Asks what to do with unsaved changes.
+    Unsaved,
 }
 
 /// What the person did with the form, for the dialog that owns it.
@@ -244,10 +248,10 @@ impl Form {
         let Some(chosen) = self.offered().get(index).map(|option| (*option).clone()) else {
             return FormEvent::None;
         };
-        self.fields[self.focus].control = Control::Text(chosen.value);
+        self.fields[self.focus].control = Control::Text(chosen.value.into());
 
         if let Some((at, value)) = chosen.fills.and_then(|(key, value)| self.fields.iter().position(|field| field.key == key).map(|at| (at, value))) {
-            self.fields[at].control = Control::Text(value);
+            self.fields[at].control = Control::Text(value.into());
         }
 
         self.close_list();
@@ -385,10 +389,8 @@ impl Form {
     pub fn insert(&mut self, text: &str) -> FormEvent {
         match self.fields.get_mut(self.focus).map(|field| &mut field.control) {
             Some(Control::Text(value)) => {
-                value.extend(text.chars().filter(|c| !c.is_control()));
-                // Typing narrows the suggestions down.
-                (self.listing, self.picked) = (true, None);
-                FormEvent::Changed
+                value.insert(&text.chars().filter(|c| !c.is_control()).collect::<String>());
+                self.typed()
             }
             _ => FormEvent::None,
         }
@@ -397,12 +399,17 @@ impl Form {
     fn erase(&mut self) -> FormEvent {
         match self.fields.get_mut(self.focus).map(|field| &mut field.control) {
             Some(Control::Text(value)) => {
-                value.pop();
-                (self.listing, self.picked) = (true, None);
-                FormEvent::Changed
+                value.backspace();
+                self.typed()
             }
             _ => FormEvent::None,
         }
+    }
+
+    /// The text of the field was edited: that narrows the suggestions down.
+    fn typed(&mut self) -> FormEvent {
+        (self.listing, self.picked) = (true, None);
+        FormEvent::Changed
     }
 
     /// Enter: the action of the row, else the main button.
@@ -437,6 +444,7 @@ impl Form {
 
         match press.key {
             Key::Escape => return FormEvent::Close,
+            Key::Delete if self.kind == FormKind::Unsaved => return FormEvent::Button("discard"),
             Key::Up | Key::Down if press.modifiers.alt => {
                 return self.side_step(if press.key == Key::Up { -1 } else { 1 }).map_or(FormEvent::None, FormEvent::Side);
             }
@@ -506,16 +514,20 @@ impl Ide {
         self.request_redraw();
     }
 
-    /// Keys while a form is open; nothing reaches the editor. Ctrl+V
-    /// pastes into the text field.
+    /// Keys while a form is open; nothing reaches the editor. A text
+    /// field takes the ones that edit it.
     pub(crate) fn form_key(&mut self, press: &KeyPress) {
-        let pasted = (press.modifiers.ctrl && press.key == Key::Char('v')).then(|| self.services.clipboard.get());
+        let Some(focus) = self.modals.form.as_ref().map(|form| form.focus) else {
+            return;
+        };
+        let done = self.type_in(FieldId::Form(focus), press);
         let Some(form) = &mut self.modals.form else {
             return;
         };
-        let event = match pasted {
-            Some(text) => form.insert(&text.unwrap_or_default()),
-            None => form.key(press),
+        let event = match done {
+            FieldKey::Changed => form.typed(),
+            FieldKey::Moved => FormEvent::None,
+            FieldKey::Ignored => form.key(press),
         };
         self.form_event(event);
     }
@@ -546,6 +558,7 @@ impl Ide {
             (FormEvent::None, _) => {}
             (event, Some(FormKind::RunConfigs)) => self.run_form_event(event),
             (event, Some(FormKind::Open)) => self.open_form_event(event),
+            (event, Some(FormKind::Unsaved)) => self.unsaved_form_event(event),
         }
 
         self.request_redraw();

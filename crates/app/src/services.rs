@@ -49,10 +49,12 @@ impl Background for InlineBackground {
 }
 
 /// What the operating system's file dialog is asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pick {
     Folder,
     File,
+    /// Where to save a file; the path suggested first.
+    Save(String),
 }
 
 /// What only the operating system can tell or do for the app itself.
@@ -65,7 +67,17 @@ pub trait System: Send + Sync {
     /// Shows the system's dialog for choosing a folder or a file and waits
     /// for the answer: `Ok(None)` when it was cancelled, `Err` when the
     /// system has no such dialog.
-    fn pick(&self, what: Pick) -> Result<Option<String>, String>;
+    fn pick(&self, what: &Pick) -> Result<Option<String>, String>;
+    /// Where the system can end the program without the window closing
+    /// (Quit in the menu of macOS): `waker` is called when it wants to
+    /// and [`System::set_unsaved`] said that work would be lost.
+    fn watch_quit(&self, _waker: Arc<dyn Fn() + Send + Sync>) {}
+    /// Whether ending the program now would lose changes.
+    fn set_unsaved(&self, _unsaved: bool) {}
+    /// True once after the system was kept from ending the program.
+    fn quit_asked(&self) -> bool {
+        false
+    }
     /// An environment variable of the process.
     fn env(&self, name: &str) -> Option<String>;
     /// Whether shortcuts are pressed with Command, as on a Mac, where
@@ -151,7 +163,7 @@ impl System for TestSystem {
         Ok(())
     }
 
-    fn pick(&self, _: Pick) -> Result<Option<String>, String> {
+    fn pick(&self, _: &Pick) -> Result<Option<String>, String> {
         self.picked.lock().unwrap().take().unwrap_or(Ok(None))
     }
 

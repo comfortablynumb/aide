@@ -11,6 +11,7 @@ mod file;
 mod find;
 mod form;
 mod git_window;
+mod history;
 mod lsp;
 mod plugins;
 mod project;
@@ -55,6 +56,7 @@ pub fn build_registry() -> Registry<Ide> {
     project::register(&mut registry);
     agent::register(&mut registry);
     find::register(&mut registry);
+    history::register(&mut registry);
     form::register(&mut registry);
     vcs::register(&mut registry);
     git_window::register(&mut registry);

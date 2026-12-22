@@ -55,4 +55,23 @@ mod tests {
         assert_eq!(resolve(&load("emacs"), "ctrl+x", "editor"), Resolution::Pending);
         assert_eq!(resolve(&load("emacs"), "ctrl+x ctrl+s", "editor"), Resolution::Command("file.save".into()));
     }
+
+    #[test]
+    fn presets_win_over_the_shared_keys() {
+        assert_eq!(resolve(&load("default"), "ctrl+n", "editor"), Resolution::Command("file.new".into()));
+        assert_eq!(resolve(&load("emacs"), "ctrl+n", "editor"), Resolution::Command("editor.down".into()));
+        assert_eq!(resolve(&load("default"), "shift+f10", "editor"), Resolution::Command("run.run".into()));
+        assert_eq!(resolve(&load("vscode"), "ctrl+shift+m", "editor"), Resolution::Command("window.toggle_problems".into()));
+    }
+
+    #[test]
+    fn every_preset_can_copy_paste_and_replace() {
+        for preset in PRESETS {
+            let commands: Vec<String> = load(preset).list().into_iter().map(|(_, command, _)| command).collect();
+
+            for needed in ["editor.copy", "editor.cut", "editor.paste", "editor.undo", "editor.select_all", "search.replace", "nav.back", "panel.copy"] {
+                assert!(commands.iter().any(|command| command == needed), "{preset} has no key for {needed}");
+            }
+        }
+    }
 }

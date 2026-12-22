@@ -2,6 +2,8 @@
 //! with its shortcut.
 
 use super::painter::Painter;
+use super::text_field::{self, FieldLook};
+use crate::fields::FieldId;
 use crate::ide::Ide;
 use crate::shortcuts::{ShortcutList, ShortcutRow, VISIBLE};
 use crate::target::Target;
@@ -44,13 +46,9 @@ fn paint_filter(painter: &mut Painter, row: Rect, (list, focused): (&ShortcutLis
     let field = Rect::new(row.x + 18.0, row.y + 2.0, row.w - 36.0, row.h - 4.0);
     painter.fill(field, painter.theme.editor_bg);
     let typing = focused && list.selected.is_some() && !list.capturing;
-
-    match (list.filter.is_empty(), typing) {
-        (true, false) => painter.ui_text(field, field.x + 8.0, "Filter by name or shortcut", painter.theme.text_dim),
-        (_, caret) => painter.ui_text(field, field.x + 8.0, &format!("{}{}", list.filter, if caret { "\u{2502}" } else { "" }), painter.theme.text),
-    }
-
     painter.widget(field, Target::ShortcutFilter, "field", "Filter shortcuts");
+    let area = Rect::new(field.x + 8.0, field.y, field.w - 16.0, field.h);
+    text_field::paint(painter, area, &list.filter, FieldLook { id: FieldId::Shortcuts, focused: typing, hint: "Filter by name or shortcut" });
 }
 
 fn paint_row(painter: &mut Painter, row: Rect, (shortcut, index, selected, capturing): (&ShortcutRow, usize, bool, bool)) {

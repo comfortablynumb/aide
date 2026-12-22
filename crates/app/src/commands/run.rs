@@ -66,11 +66,33 @@ fn register_commands(registry: &mut Registry<Ide>) {
         });
     }
 
+    register_panel_text(registry);
     let activate =
         ToolSpec::new("panel.activate", Level::Edit, "Jumps to the source position of the selected tool window row.").command("Tool Window: Jump to Source");
     registry.add(activate, |ide: &mut Ide, _: NoArgs| {
         ide.activate_panel_selection();
         Ok(())
+    });
+}
+
+/// Selecting and copying the text of the tool windows.
+fn register_panel_text(registry: &mut Registry<Ide>) {
+    for (name, title, delta) in [("panel.extend_up", "Tool Window: Extend Selection Up", -1), ("panel.extend_down", "Tool Window: Extend Selection Down", 1)] {
+        let spec = ToolSpec::new(name, Level::Edit, format!("{title} by one row.")).command(title);
+        registry.add(spec, move |ide: &mut Ide, _: NoArgs| {
+            ide.step_panel_selection(delta);
+            Ok(())
+        });
+    }
+
+    let all = ToolSpec::new("panel.select_all", Level::Edit, "Selects every row of the tool window.").command("Tool Window: Select All");
+    registry.add(all, |ide: &mut Ide, _: NoArgs| {
+        ide.select_whole_panel();
+        Ok(())
+    });
+    let copy = "Copies the selected rows of the tool window (all of them when none is selected; in the Git tool window, the diff or commit shown). Returns how many lines.";
+    registry.add(ToolSpec::new("panel.copy", Level::Edit, copy).command("Tool Window: Copy"), |ide: &mut Ide, _: NoArgs| {
+        ide.copy_panel().map_err(ToolError::failed)
     });
 }
 

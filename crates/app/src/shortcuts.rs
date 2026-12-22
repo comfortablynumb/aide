@@ -1,7 +1,9 @@
 //! The user's own shortcuts: kept in `<user dir>/keymap.toml`, applied on
 //! top of the chosen preset, and edited in Preferences ▸ Keymap.
 
+use crate::fields::FieldId;
 use crate::ide::Ide;
+use crate::text_field::{FieldKey, TextField};
 use aide_ui::{Key, KeyPress, Keymap, Stroke};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -20,7 +22,7 @@ struct ShortcutFile {
 /// The shortcut list of the Preferences dialog.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ShortcutList {
-    pub filter: String,
+    pub filter: TextField,
     /// The row the keyboard is on; `None` while it is on the preset above.
     pub selected: Option<usize>,
     pub scroll: usize,
@@ -203,33 +205,25 @@ impl Ide {
     /// A key while the keyboard is on row `row` of `len`: moving, typing
     /// into the filter, or Enter to change the shortcut.
     fn shortcut_list_key(&mut self, press: &KeyPress, (row, len): (usize, usize)) -> bool {
-        let typed = press.text.clone().filter(|_| !press.modifiers.ctrl && !press.modifiers.alt);
         let row = row as isize;
 
-        match (press.key, typed) {
-            (Key::Up, _) if row == 0 => self.edit_shortcut_list(|list| list.selected = None),
-            (Key::Up, _) => self.edit_shortcut_list(|list| list.select(row - 1, len)),
-            (Key::Down, _) => self.edit_shortcut_list(|list| list.select(row + 1, len)),
-            (Key::PageUp, _) => self.edit_shortcut_list(|list| list.select(row - VISIBLE as isize, len)),
-            (Key::PageDown, _) => self.edit_shortcut_list(|list| list.select(row + VISIBLE as isize, len)),
-            (Key::Enter, _) => self.edit_shortcut_list(|list| list.capturing = len > 0),
-            (Key::Backspace, _) => {
-                self.filter_shortcuts(|filter| filter.truncate(filter.len().saturating_sub(filter.chars().next_back().map_or(0, char::len_utf8))))
+        match press.key {
+            Key::Up if row == 0 => self.edit_shortcut_list(|list| list.selected = None),
+            Key::Up => self.edit_shortcut_list(|list| list.select(row - 1, len)),
+            Key::Down => self.edit_shortcut_list(|list| list.select(row + 1, len)),
+            Key::PageUp => self.edit_shortcut_list(|list| list.select(row - VISIBLE as isize, len)),
+            Key::PageDown => self.edit_shortcut_list(|list| list.select(row + VISIBLE as isize, len)),
+            Key::Enter => self.edit_shortcut_list(|list| list.capturing = len > 0),
+            Key::Escape | Key::Tab => return false,
+            _ => {
+                if self.type_in(FieldId::Shortcuts, press) == FieldKey::Changed {
+                    // Back to the first match.
+                    self.edit_shortcut_list(|list| (list.selected, list.scroll) = (Some(0), 0));
+                }
             }
-            (Key::Escape | Key::Tab, _) => return false,
-            (_, Some(text)) => self.filter_shortcuts(|filter| filter.push_str(&text)),
-            _ => {}
         }
 
         true
-    }
-
-    /// Changes the filter and goes back to the first match.
-    fn filter_shortcuts(&mut self, edit: impl FnOnce(&mut String)) {
-        self.edit_shortcut_list(|list| {
-            edit(&mut list.filter);
-            (list.selected, list.scroll) = (Some(0), 0);
-        });
     }
 
     /// A click on row `row` selects it and waits for its new shortcut; a

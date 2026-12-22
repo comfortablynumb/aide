@@ -9,6 +9,7 @@ mod editor;
 mod form;
 mod git;
 mod git_diff;
+mod highlights;
 mod icons;
 mod markdown;
 mod menu;
@@ -20,6 +21,7 @@ mod search;
 mod shell;
 mod shortcuts;
 mod tabs;
+mod text_field;
 mod tooltip;
 mod tree;
 mod welcome;
@@ -27,7 +29,9 @@ mod welcome;
 use crate::ide::Ide;
 use crate::metrics::Metrics;
 use aide_ui::Rect;
+pub(crate) use editor::SCROLLBAR_WIDTH;
 use painter::Painter;
+pub(crate) use text_field::{message_rows, scroll_of};
 
 pub(crate) const TAB_BAR_HEIGHT: f32 = 34.0;
 
@@ -51,8 +55,7 @@ impl Ide {
 
     fn paint_scene(&mut self) {
         let measurer = self.measurer.clone();
-        let code_size = self.editors.active_document().map(|doc| doc.settings.font_size).unwrap_or(14.0);
-        self.metrics = Metrics::new(code_size, measurer.as_ref());
+        self.metrics = Metrics::new(self.code_size(), measurer.as_ref());
         let window = Rect::new(0.0, 0.0, self.size.x, self.size.y);
         self.geometry.dock = self.dock.compute(window);
         let mut laps = self.laps();
@@ -115,6 +118,20 @@ impl Ide {
         }
 
         tooltip::paint(self, painter);
+        self.paint_composing(painter);
+    }
+
+    /// The text being composed, underlined, over what follows the caret.
+    fn paint_composing(&self, painter: &mut Painter) {
+        let Some(caret) = painter.scene.caret.filter(|_| !self.input.composing.is_empty()) else {
+            return;
+        };
+        let area = Rect::new(caret.x, caret.y, painter.ui_width(&self.input.composing) + 2.0, caret.h);
+        painter.scene.set_layer(aide_ui::Layer::Floating);
+        painter.fill(area, painter.theme.popup_bg);
+        painter.fill(Rect::new(area.x, area.bottom() - 1.0, area.w, 1.0), painter.theme.text);
+        painter.ui_text(area, area.x, &self.input.composing, painter.theme.text);
+        painter.scene.node("composing", &self.input.composing, area);
     }
 
     /// Rebuilds the scene of the dialog window: the popup or the
@@ -131,6 +148,7 @@ impl Ide {
         prefs::paint(self, &mut painter);
         form::paint(self, &mut painter);
         tooltip::paint(self, &mut painter);
+        self.paint_composing(&mut painter);
         self.scene = scene;
 
         if self.refresh_hot() {

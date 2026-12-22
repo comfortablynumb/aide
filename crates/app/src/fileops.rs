@@ -3,6 +3,7 @@
 
 use crate::ide::{Focus, Ide};
 use crate::popup::{Popup, PopupMode};
+use crate::text_field::TextField;
 use aide_workspace::{copy_tree, file_name_of, free_path, parent_of, relative_to, FileKind, ScanEntry};
 
 impl PopupMode {
@@ -54,7 +55,7 @@ impl Ide {
 
         if matches!(mode, PopupMode::RenamePath | PopupMode::DeletePath) {
             let entry = self.tree_entry()?;
-            popup.query = if mode == PopupMode::RenamePath { file_name_of(&entry).to_string() } else { String::new() };
+            popup.query = if mode == PopupMode::RenamePath { file_name_of(&entry).into() } else { TextField::default() };
         } else {
             self.tree_folder()?;
         }

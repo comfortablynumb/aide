@@ -1,5 +1,7 @@
 use super::painter::Painter;
 use super::search;
+use super::text_field::{self, FieldLook};
+use crate::fields::FieldId;
 use crate::ide::Ide;
 use crate::modal::Modal;
 use crate::popup::{Popup, PopupMode, POPUP_ROWS};
@@ -19,11 +21,19 @@ fn options_height(popup: &Popup) -> f32 {
     }
 }
 
+fn replace_height(popup: &Popup) -> f32 {
+    if popup.mode == PopupMode::Replace {
+        FIELD
+    } else {
+        0.0
+    }
+}
+
 /// How large the popup is with the rows it has now.
 pub(crate) fn size(ide: &Ide, popup: &Popup) -> Point {
     let shown = popup.items.len().clamp(1, POPUP_ROWS);
     let width = if ide.modals.detached { WIDTH } else { WIDTH.min(ide.size.x - 40.0) };
-    Point::new(width, TABS + FIELD + options_height(popup) + shown as f32 * (ide.metrics.row + 4.0) + 8.0)
+    Point::new(width, TABS + FIELD + replace_height(popup) + options_height(popup) + shown as f32 * (ide.metrics.row + 4.0) + 8.0)
 }
 
 /// Paints Search Everywhere on the popup layer, centred near the top.
@@ -41,7 +51,11 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
     painter.scene.hit(frame, Target::PopupArea);
     painter.scene.node("popup", popup.title(), frame);
     paint_modes(popup, painter, frame.take_top(TABS));
-    paint_field(popup, painter, frame.take_top(FIELD), !ide.search.editing_mask);
+    paint_field(popup, painter, frame.take_top(FIELD), !ide.search.editing_mask && !ide.search.editing_replacement);
+
+    if popup.mode == PopupMode::Replace {
+        paint_replacement(ide, painter, frame.take_top(FIELD));
+    }
 
     if options > 0.0 {
         search::paint(ide, painter, frame.take_top(options));
@@ -81,23 +95,28 @@ fn paint_field(popup: &Popup, painter: &mut Painter, field: Rect, has_caret: boo
     painter.fill(Rect::new(field.x, field.y, field.w, 1.0), painter.theme.border);
     painter.fill(Rect::new(field.x, field.bottom() - 1.0, field.w, 1.0), painter.theme.border);
 
-    if popup.query.is_empty() {
-        let hint = popup.mode.hints().0;
-        painter.ui_text(field, field.x + 14.0, hint, painter.theme.text_dim);
-    } else {
-        painter.ui_text(field, field.x + 14.0, &popup.query, painter.theme.text);
-    }
-
-    if has_caret {
-        let caret_x = field.x + 14.0 + painter.ui_width(&popup.query);
-        painter.fill(Rect::new(caret_x + 1.0, field.y + 11.0, 2.0, field.h - 22.0), painter.theme.caret);
-    }
-
     painter.scene.node("search-field", &popup.query, field);
 
     if popup.mode.has_search_options() {
         painter.scene.hit(field, Target::SearchField { mask: false });
     }
+
+    text_field::paint(painter, text_area(field), &popup.query, FieldLook { id: FieldId::Query, focused: has_caret, hint: popup.mode.hints().0 });
+}
+
+/// Where the text goes in a field as wide as the popup.
+fn text_area(field: Rect) -> Rect {
+    Rect::new(field.x + 14.0, field.y + 6.0, field.w - 28.0, field.h - 12.0)
+}
+
+/// The second field of the Replace prompt.
+fn paint_replacement(ide: &Ide, painter: &mut Painter, field: Rect) {
+    painter.fill(Rect::new(field.x, field.bottom() - 1.0, field.w, 1.0), painter.theme.border);
+    painter.scene.hit(field, Target::SearchReplacement);
+    painter.scene.node("replace-field", &ide.search.replacement, field);
+    let hint = if ide.search.regex { "Replace with ($1 is the first group)" } else { "Replace with" };
+    let look = FieldLook { id: FieldId::Replacement, focused: ide.search.editing_replacement, hint };
+    text_field::paint(painter, text_area(field), &ide.search.replacement, look);
 }
 
 fn paint_rows(popup: &Popup, painter: &mut Painter, list: Rect, row_height: f32) {

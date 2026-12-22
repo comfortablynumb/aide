@@ -2,8 +2,10 @@
 //! their output. Line based: there is no cursor addressing, so full-screen
 //! programs do not work in it.
 
+use crate::fields::FieldId;
 use crate::ide::{Focus, Ide};
 use crate::panels::{PanelLine, Tone};
+use crate::text_field::{FieldKey, TextField};
 use aide_process::{read_lines, CommandSpec, SharedChild};
 use aide_ui::{Key, KeyPress};
 use std::io::{Read, Write};
@@ -22,7 +24,7 @@ pub struct TerminalState {
     stdin: Option<Box<dyn Write + Send>>,
     pub lines: Vec<String>,
     /// The command line being typed.
-    pub input: String,
+    pub input: TextField,
     history: Vec<String>,
     recall: Option<usize>,
     /// Commands sent to the shell, and how many of them finished.
@@ -40,7 +42,7 @@ impl Default for TerminalState {
             child: None,
             stdin: None,
             lines: Vec::new(),
-            input: String::new(),
+            input: TextField::default(),
             history: Vec::new(),
             recall: None,
             sent: 0,
@@ -75,7 +77,7 @@ impl TerminalState {
         let position = self.recall.map_or(self.history.len() as isize, |index| index as isize) + delta;
         let position = position.clamp(0, self.history.len() as isize) as usize;
         self.recall = Some(position).filter(|position| *position < self.history.len());
-        self.input = self.history.get(position).cloned().unwrap_or_default();
+        self.input = self.history.get(position).cloned().unwrap_or_default().into();
     }
 }
 
@@ -243,10 +245,9 @@ impl Ide {
         };
         let mut lines: Vec<PanelLine> = terminal.lines.iter().map(|line| PanelLine { text: line.clone(), tone: tone(line), location: None }).collect();
         let focused = self.focus == Focus::Panel("terminal".into());
-        let caret = if focused { "\u{2588}" } else { "" };
         let hint = if terminal.input.is_empty() && !focused { "  Press Alt+F12, then type a command." } else { "" };
         lines.push(PanelLine {
-            text: format!("\u{276F} {}{caret}{hint}", terminal.input),
+            text: format!("\u{276F} {}{hint}", terminal.input),
             tone: if hint.is_empty() { Tone::Normal } else { Tone::Dim },
             location: None,
         });
@@ -259,18 +260,26 @@ impl Ide {
             return false;
         }
 
-        match (press.key, &press.text) {
-            (Key::Char('c'), _) if press.modifiers.ctrl => self.stop_terminal(),
-            _ if press.modifiers.is_command() => return false,
-            (Key::Escape, _) => self.focus = Focus::Editor,
-            (Key::Enter, _) => self.terminal_submit(),
-            (Key::Up, _) => self.terminal.recall(-1),
-            (Key::Down, _) => self.terminal.recall(1),
-            (Key::Backspace, _) => {
-                self.terminal.input.pop();
+        let selected = !self.terminal.input.selection().is_empty() || self.panel_has_selection("terminal");
+
+        match (press.key, press.modifiers.is_command()) {
+            // With something selected Ctrl+C copies it, as in other terminals.
+            (Key::Char('c'), _) if press.modifiers.ctrl && !press.modifiers.shift && !selected => self.stop_terminal(),
+            (Key::Escape, false) => self.focus = Focus::Editor,
+            (Key::Enter, false) => self.terminal_submit(),
+            (Key::Up, false) if !press.modifiers.shift => self.terminal.recall(-1),
+            (Key::Down, false) if !press.modifiers.shift => self.terminal.recall(1),
+            _ if self.panel_copy_key("terminal", press) => {}
+            _ => {
+                self.request_redraw();
+                let done = self.type_in(FieldId::Command, press);
+
+                if done == FieldKey::Changed {
+                    self.drop_panel_selection("terminal");
+                }
+
+                return done != FieldKey::Ignored;
             }
-            (_, Some(text)) => self.terminal.input.push_str(text),
-            _ => return false,
         }
 
         self.request_redraw();
@@ -278,7 +287,7 @@ impl Ide {
     }
 
     fn terminal_submit(&mut self) {
-        let command = std::mem::take(&mut self.terminal.input);
+        let command = self.terminal.input.take();
 
         if command.trim().is_empty() {
             return;

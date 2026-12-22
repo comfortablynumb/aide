@@ -90,6 +90,14 @@ impl WindowApp for WindowHost {
         self.ide.pointer_shape()
     }
 
+    fn caret(&self, dialog: bool) -> Option<aide_ui::Rect> {
+        if dialog {
+            self.ide.modals.surface.scene.caret
+        } else {
+            self.ide.scene.caret
+        }
+    }
+
     fn frame_presented(&mut self, times: FrameTimes) {
         self.ide.frame_presented(times);
     }
@@ -119,6 +127,10 @@ impl WindowApp for WindowHost {
             Some(workspace) => format!("{} \u{2013} AIDE", aide_workspace::file_name_of(&workspace.root)),
             None => "AIDE".to_string(),
         }
+    }
+
+    fn close_requested(&mut self) {
+        self.ide.request_exit();
     }
 
     fn should_exit(&self) -> bool {

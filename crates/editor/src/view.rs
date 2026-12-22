@@ -36,7 +36,6 @@ impl View {
         self.clamp_scroll(rope);
     }
 
-    /// Scrolls by `delta` lines, keeping the last line reachable.
     /// Scrolls so the primary caret sits in the middle of the view.
     pub fn center_cursor(&mut self, rope: &Rope) {
         let point = rope.offset_to_point(self.selections.primary().head);
@@ -45,6 +44,15 @@ impl View {
         self.clamp_scroll(rope);
     }
 
+    /// Scrolls sideways, no further than the longest line in view.
+    pub fn scroll_columns(&mut self, delta: isize, rope: &Rope) {
+        let last = (self.scroll_line + self.visible_lines).min(rope.line_count());
+        let longest = (self.scroll_line..last).map(|line| rope.line_len(line)).max().unwrap_or(0);
+        let limit = (longest + 4).saturating_sub(self.visible_columns).max(self.scroll_column.min(longest));
+        self.scroll_column = (self.scroll_column as isize + delta).clamp(0, limit as isize) as usize;
+    }
+
+    /// Scrolls by `delta` lines, keeping the last line reachable.
     pub fn scroll_by(&mut self, delta: isize, rope: &Rope) {
         self.scroll_line = (self.scroll_line as isize + delta).max(0) as usize;
         self.clamp_scroll(rope);
@@ -84,6 +92,18 @@ mod tests {
         view.selections = SelectionSet::single(Selection::cursor(rope.line_start(10)));
         view.reveal_cursor(&rope);
         assert_eq!(view.scroll_line, 7);
+    }
+
+    #[test]
+    fn scrolls_sideways_up_to_the_longest_line_in_view() {
+        let rope = Rope::from_str(&format!("{}\nshort\n", "x".repeat(200)));
+        let mut view = View { visible_columns: 80, ..View::default() };
+        view.scroll_columns(500, &rope);
+        assert_eq!(view.scroll_column, 124);
+        view.scroll_columns(-10, &rope);
+        assert_eq!(view.scroll_column, 114);
+        view.scroll_columns(-500, &rope);
+        assert_eq!(view.scroll_column, 0);
     }
 
     #[test]

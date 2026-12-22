@@ -5,16 +5,17 @@
 
 use crate::services::Pick;
 
-fn title(what: Pick) -> &'static str {
+fn title(what: &Pick) -> &'static str {
     match what {
         Pick::Folder => "Open Project",
         Pick::File => "Open File",
+        Pick::Save(_) => "Save As",
     }
 }
 
 /// Shows the dialog. `Ok(None)` when it was cancelled, `Err` when the
 /// system has no dialog to show.
-pub fn pick(what: Pick) -> Result<Option<String>, String> {
+pub fn pick(what: &Pick) -> Result<Option<String>, String> {
     imp::pick(what).map(|chosen| chosen.map(|path| path.replace('\\', "/")))
 }
 
@@ -24,7 +25,10 @@ mod imp {
     use windows::core::{Result, HSTRING};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
-    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
+    use windows::Win32::UI::Shell::{
+        FileOpenDialog, FileSaveDialog, IFileDialog, IFileOpenDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName, FOS_FORCEFILESYSTEM,
+        FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
     /// The window in front when it is one of ours: the dialog then opens
@@ -42,9 +46,28 @@ mod imp {
 
     /// # Safety
     /// COM must be initialised on the calling thread.
-    unsafe fn show(what: Pick) -> Result<Option<String>> {
-        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-        let folders = if what == Pick::Folder { FOS_PICKFOLDERS } else { Default::default() };
+    unsafe fn dialog_for(what: &Pick) -> Result<IFileDialog> {
+        let Pick::Save(path) = what else {
+            let open: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            return Ok(open.into());
+        };
+        let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+        let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+        dialog.SetFileName(&HSTRING::from(name))?;
+        let folder: Result<IShellItem> = SHCreateItemFromParsingName(&HSTRING::from(folder.replace('/', "\\")), None);
+
+        if let Ok(folder) = folder {
+            dialog.SetFolder(&folder)?;
+        }
+
+        Ok(dialog.into())
+    }
+
+    /// # Safety
+    /// COM must be initialised on the calling thread.
+    unsafe fn show(what: &Pick) -> Result<Option<String>> {
+        let dialog = dialog_for(what)?;
+        let folders = if *what == Pick::Folder { FOS_PICKFOLDERS } else { Default::default() };
         dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM | folders)?;
         dialog.SetTitle(&HSTRING::from(title(what)))?;
 
@@ -59,7 +82,7 @@ mod imp {
         Ok(text)
     }
 
-    pub fn pick(what: Pick) -> std::result::Result<Option<String>, String> {
+    pub fn pick(what: &Pick) -> std::result::Result<Option<String>, String> {
         // SAFETY: COM is initialised for this thread before the dialog is
         // used and released after the dialog object is gone.
         unsafe {
@@ -89,18 +112,40 @@ mod imp {
     }
 
     #[cfg(target_os = "macos")]
-    pub fn pick(what: Pick) -> Result<Option<String>, String> {
-        let kind = if what == Pick::Folder { "folder" } else { "file" };
-        let script = format!("POSIX path of (choose {kind} with prompt \"{}\")", title(what));
+    pub fn pick(what: &Pick) -> Result<Option<String>, String> {
+        let quoted = |text: &str| text.replace('\\', "\\\\").replace('"', "\\\"");
+        let question = match what {
+            Pick::Folder => "choose folder".to_string(),
+            Pick::File => "choose file".to_string(),
+            Pick::Save(path) => match path.rsplit_once('/') {
+                Some((folder, name)) if !folder.is_empty() => {
+                    format!("choose file name default name \"{}\" default location POSIX file \"{}\"", quoted(name), quoted(folder))
+                }
+                _ => format!("choose file name default name \"{}\"", quoted(path)),
+            },
+        };
+        let script = format!("POSIX path of ({question} with prompt \"{}\")", title(what));
         ask("osascript", &["-e".to_string(), script]).ok_or_else(|| "osascript is not available".to_string())
     }
 
     #[cfg(not(target_os = "macos"))]
-    pub fn pick(what: Pick) -> Result<Option<String>, String> {
-        let folder = what == Pick::Folder;
+    pub fn pick(what: &Pick) -> Result<Option<String>, String> {
         let mut zenity = vec!["--file-selection".to_string(), format!("--title={}", title(what))];
-        zenity.extend(folder.then(|| "--directory".to_string()));
-        let kdialog = [if folder { "--getexistingdirectory" } else { "--getopenfilename" }.to_string(), "--title".to_string(), title(what).to_string()];
+        let mut kdialog = Vec::new();
+
+        match what {
+            Pick::Folder => {
+                zenity.push("--directory".to_string());
+                kdialog.push("--getexistingdirectory".to_string());
+            }
+            Pick::File => kdialog.push("--getopenfilename".to_string()),
+            Pick::Save(path) => {
+                zenity.extend(["--save".to_string(), "--confirm-overwrite".to_string(), format!("--filename={path}")]);
+                kdialog.extend(["--getsavefilename".to_string(), path.clone()]);
+            }
+        }
+
+        kdialog.extend(["--title".to_string(), title(what).to_string()]);
         let answer = ask("zenity", &zenity).or_else(|| ask("kdialog", &kdialog));
         answer.ok_or_else(|| "no file dialog found: install zenity or kdialog".to_string())
     }

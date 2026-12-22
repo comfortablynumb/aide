@@ -1,6 +1,7 @@
 use super::fail;
 use crate::ide::Ide;
-use aide_tools::{Level, NoArgs, Registry, ToolError, ToolSpec};
+use aide_tools::{JsonSchema, Level, NoArgs, Registry, ToolError, ToolSpec};
+use serde::Deserialize;
 
 pub fn register(registry: &mut Registry<Ide>) {
     registry.toolset("file", "Save and close the files open in editor tabs.");
@@ -12,18 +13,51 @@ pub fn register(registry: &mut Registry<Ide>) {
     .command("Save");
     registry.add(save, |ide: &mut Ide, _: NoArgs| {
         let index = ide.editors.active.ok_or_else(|| ToolError::failed("no file is open"))?;
+
+        // A file without a name is asked for one.
+        if ide.editors.document(index).is_some_and(|document| document.path.is_none()) {
+            ide.choose_save_path();
+            return Ok(());
+        }
+
         ide.save_formatted(index).map_err(fail)
     });
     let save_all = ToolSpec::new("file.save_all", Level::Edit, "Saves every modified editor to disk.").command("Save All");
     registry.add(save_all, |ide: &mut Ide, _: NoArgs| save_all_tabs(ide));
     register_close_many(registry);
-    let close = ToolSpec::new("file.close", Level::Edit, "Closes the active editor tab.").command("Close Tab");
+    let close = ToolSpec::new("file.close", Level::Edit, "Closes the active editor tab; with unsaved changes a dialog asks first.").command("Close Tab");
     registry.add(close, |ide: &mut Ide, _: NoArgs| {
         if let Some(index) = ide.editors.active {
-            ide.close_tab(index);
+            ide.ask_close_tab(index);
         }
 
         Ok(())
+    });
+    register_new(registry);
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SaveAsArgs {
+    /// Where to write the file (absolute, or relative to the project).
+    path: String,
+}
+
+fn register_new(registry: &mut Registry<Ide>) {
+    let new = "Opens an empty file without a name; saving it asks where to put it (or use `file.save_to`).";
+    registry.add(ToolSpec::new("file.new", Level::Edit, new).command("New File"), |ide: &mut Ide, _: NoArgs| {
+        ide.new_untitled();
+        Ok(())
+    });
+    let ask = "Asks where to save the active file with the system's dialog (interactive).";
+    registry.add(ToolSpec::new("file.save_as", Level::Edit, ask).command("Save As..."), |ide: &mut Ide, _: NoArgs| {
+        ide.editors.active.ok_or_else(|| ToolError::failed("no file is open"))?;
+        ide.choose_save_path();
+        Ok(())
+    });
+    let save_to = "Writes the active file to `path`, which its tab then shows; the file it came from is left as it is on disk.";
+    registry.add(ToolSpec::new("file.save_to", Level::Edit, save_to), |ide: &mut Ide, args: SaveAsArgs| {
+        let path = super::workspace::resolve_path(ide, &args.path);
+        ide.save_as(&path).map_err(ToolError::failed)
     });
 }
 

@@ -178,7 +178,7 @@ fn shifted(selection: &Selection, shift: isize) -> Selection {
     Selection::new((selection.anchor as isize + shift) as usize, (selection.head as isize + shift) as usize)
 }
 
-fn apply_transaction(ctx: &mut Ctx, edits: Vec<Edit>) -> bool {
+pub(crate) fn apply_transaction(ctx: &mut Ctx, edits: Vec<Edit>) -> bool {
     match Transaction::new(edits) {
         Ok(transaction) => apply_mapped(ctx, &transaction),
         Err(_) => false,

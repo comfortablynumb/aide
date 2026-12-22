@@ -1,7 +1,9 @@
 //! Keys of the Git tool window.
 
 use super::{GitPane, GitTab};
+use crate::fields::FieldId;
 use crate::ide::{Focus, Ide};
+use crate::text_field::FieldKey;
 use crate::util::rows_in;
 use aide_ui::{Key, KeyPress};
 use aide_vcs::ChangeNode;
@@ -30,22 +32,17 @@ impl Ide {
     }
 
     fn git_message_key(&mut self, press: &KeyPress) -> bool {
-        match (press.key, &press.text) {
+        match (press.key, press.modifiers.is_command()) {
             (Key::Enter, _) => {
                 let done = self.commit_typed();
                 self.status_of(done);
             }
-            _ if press.modifiers.is_command() => return false,
             (Key::Escape, _) => self.vcs.ui.typing = false,
-            (Key::Backspace, _) => {
-                self.vcs.ui.message.pop();
-            }
-            (Key::Up, _) => {
+            (Key::Up, false) => {
                 self.vcs.ui.typing = false;
                 self.move_git_selection(-1);
             }
-            (_, Some(text)) => self.vcs.ui.message.push_str(text),
-            _ => return false,
+            _ => return self.type_in(FieldId::CommitMessage, press) != FieldKey::Ignored,
         }
 
         true
@@ -88,7 +85,7 @@ impl Ide {
             (Key::Escape | Key::Enter | Key::Left | Key::Right | Key::Space | Key::Delete | Key::Backspace, _) => return false,
             (_, Some(text)) if changes => {
                 self.vcs.ui.typing = true;
-                self.vcs.ui.message.push_str(text);
+                self.vcs.ui.message.insert(text);
             }
             _ => return false,
         }

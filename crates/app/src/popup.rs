@@ -1,3 +1,4 @@
+use crate::text_field::TextField;
 use aide_workspace::fuzzy_score;
 
 /// What a Search Everywhere row does when chosen.
@@ -34,6 +35,8 @@ pub enum PopupMode {
     /// Files, actions and symbols together (Shift Shift).
     All,
     Files,
+    /// The files used last.
+    RecentFiles,
     Actions,
     /// Run configurations (not part of the Tab cycle).
     Configs,
@@ -43,6 +46,8 @@ pub enum PopupMode {
     Rename,
     /// One-line prompts: text to find in the file, in the project, and a line number.
     Find,
+    /// Find with a second field: what goes in place of the text found.
+    Replace,
     FindInFiles,
     GoToLine,
     Commit,
@@ -81,7 +86,7 @@ pub enum PopupMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Popup {
     pub mode: PopupMode,
-    pub query: String,
+    pub query: TextField,
     pub items: Vec<PopupItem>,
     pub selected: usize,
 }
@@ -95,6 +100,7 @@ impl PopupMode {
                 PopupMode::AddRunConfig
                     | PopupMode::Rename
                     | PopupMode::Find
+                    | PopupMode::Replace
                     | PopupMode::FindInFiles
                     | PopupMode::GoToLine
                     | PopupMode::Commit
@@ -110,6 +116,7 @@ impl PopupMode {
         match self {
             PopupMode::Rename => ("New name", "Enter renames every usage, Escape cancels"),
             PopupMode::Find => ("Text to find", "Enter selects the next match; F3 and Shift+F3 repeat. Alt+C case, Alt+W words, Alt+X regex"),
+            PopupMode::Replace => ("Text to find", "Enter replaces the match and goes to the next, Ctrl+Enter replaces all. Tab changes field"),
             PopupMode::FindInFiles => {
                 ("Text to find", "Enter lists every match in the Usages tool window. Tab edits the file mask; Alt+C case, Alt+W words, Alt+X regex")
             }
@@ -127,6 +134,7 @@ impl PopupMode {
                 "Command line, e.g. cargo run -- --port 8080",
                 "Enter adds it to .aide/run.toml and selects it; Edit Run Configurations has forms for folder, environment and more",
             ),
+            PopupMode::RecentFiles => ("Type to filter the recent files", "No other file was open yet"),
             PopupMode::OpenProject => ("Folder, e.g. D:/work/app", "No such folder"),
             PopupMode::BreakpointCondition => ("Condition, e.g. i > 10 (empty: always stop)", "Enter keeps it; the program stops here only when it is true"),
             PopupMode::Breakpoints => ("Type to filter the breakpoints", "No breakpoint is set: click a line number to set one"),
@@ -143,7 +151,7 @@ pub const POPUP_ROWS: usize = 14;
 
 impl Popup {
     pub fn new(mode: PopupMode) -> Self {
-        Self { mode, query: String::new(), items: Vec::new(), selected: 0 }
+        Self { mode, query: TextField::default(), items: Vec::new(), selected: 0 }
     }
 
     pub fn title(&self) -> &'static str {
@@ -154,7 +162,9 @@ impl Popup {
             PopupMode::Configs => "Run Configuration",
             PopupMode::Symbols => "File Structure",
             PopupMode::Rename => "Rename",
+            PopupMode::RecentFiles => "Recent Files",
             PopupMode::Find => "Find",
+            PopupMode::Replace => "Replace",
             PopupMode::FindInFiles => "Find in Files",
             PopupMode::GoToLine => "Go to Line",
             PopupMode::Commit => "Commit",

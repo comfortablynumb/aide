@@ -1,9 +1,11 @@
 //! The options of the Find and Find in Files prompts: match case, whole
 //! words, regular expression, a file mask and the folder searched.
 
+use crate::fields::FieldId;
 use crate::find::{FileSearch, Query, DEFAULT_LIMIT};
 use crate::ide::Ide;
 use crate::popup::PopupMode;
+use crate::text_field::{FieldKey, TextField};
 use aide_ui::{Key, KeyPress};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,11 +35,15 @@ pub struct SearchForm {
     pub whole_word: bool,
     pub regex: bool,
     /// Files to search, e.g. `*.rs, toml, !docs/*`; empty for all.
-    pub mask: String,
+    pub mask: TextField,
     /// Folder to search; the whole project when `None`.
     pub scope: Option<String>,
     /// Typing goes to the file mask instead of the text to find.
     pub editing_mask: bool,
+    /// What Replace puts in place of the text found, and whether typing
+    /// goes there.
+    pub replacement: TextField,
+    pub editing_replacement: bool,
 }
 
 impl SearchForm {
@@ -73,7 +79,7 @@ impl SearchForm {
 impl PopupMode {
     /// Prompts that show the search options.
     pub fn has_search_options(self) -> bool {
-        matches!(self, PopupMode::Find | PopupMode::FindInFiles)
+        matches!(self, PopupMode::Find | PopupMode::Replace | PopupMode::FindInFiles)
     }
 }
 
@@ -89,19 +95,17 @@ impl Ide {
 
         if let Some(option) = toggled {
             self.search.toggle(option);
+            self.preview_find();
             return true;
         }
 
         match (press.key, self.search.editing_mask) {
             (Key::Tab, _) if mode == PopupMode::FindInFiles => self.search.editing_mask = !self.search.editing_mask,
-            (Key::Backspace, true) => {
-                self.search.mask.pop();
-            }
+            (Key::Tab, _) if mode == PopupMode::Replace => self.search.editing_replacement = !self.search.editing_replacement,
+            (Key::Enter, _) if mode == PopupMode::Replace => self.replace_from_prompt(press.modifiers.ctrl),
             (Key::Enter | Key::Escape, _) => return false,
-            (_, true) => match (&press.text, press.modifiers.ctrl) {
-                (Some(text), false) => self.search.mask.push_str(text),
-                _ => return false,
-            },
+            (_, true) => return self.type_in(FieldId::Mask, press) != FieldKey::Ignored,
+            _ if mode == PopupMode::Replace && self.search.editing_replacement => return self.type_in(FieldId::Replacement, press) != FieldKey::Ignored,
             _ => return false,
         }
 

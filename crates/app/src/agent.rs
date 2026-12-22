@@ -1,8 +1,10 @@
 //! The agent session: hosts an external coding agent over the Agent
 //! Client Protocol and keeps the conversation (shown by `agent_page`).
 
+use crate::fields::FieldId;
 use crate::ide::{Focus, Ide};
 use crate::panels::{PanelLine, Tone};
+use crate::text_field::{FieldKey, TextField};
 use aide_acp::{AcpEvent, AcpOutbox, AgentClient, McpServerSpec, PermissionOption};
 use aide_process::{CommandSpec, Framing, JsonStream, StreamEvent};
 use aide_text::Edit;
@@ -58,7 +60,7 @@ pub struct AgentState {
     active: Option<Active>,
     pub transcript: Vec<Entry>,
     /// The prompt being typed.
-    pub input: String,
+    pub input: TextField,
     pub permission: Option<PendingPermission>,
     /// File changes the agent asked for, waiting to be accepted.
     pub reviews: std::collections::VecDeque<crate::agent_review::PendingWrite>,
@@ -87,7 +89,7 @@ impl Default for AgentState {
         Self {
             active: None,
             transcript: Vec::new(),
-            input: String::new(),
+            input: TextField::default(),
             permission: None,
             reviews: Default::default(),
             stderr: Vec::new(),
@@ -486,8 +488,12 @@ impl Ide {
             return self.agent_terminal_key(press);
         }
 
-        if press.modifiers.is_command() {
-            return false;
+        let line_break = press.key == Key::Enter && press.modifiers.shift;
+
+        if press.modifiers.is_command() && press.text.is_none() || line_break {
+            let typed = KeyPress { text: line_break.then(|| "\n".to_string()), key: if line_break { Key::Space } else { press.key }, ..press.clone() };
+            self.request_redraw();
+            return self.type_in(FieldId::AgentMessage, &typed) != FieldKey::Ignored;
         }
 
         let digit = press.text.as_deref().and_then(|text| text.parse::<usize>().ok()).filter(|digit| *digit >= 1);
@@ -498,15 +504,17 @@ impl Ide {
             (Key::Escape, _) if self.agent.is_busy() => self.agent_cancel(),
             (Key::Escape, _) => self.hide_agent_page(),
             (Key::Enter, _) => self.agent_submit(),
-            (Key::Backspace, _) => {
-                self.agent.input.pop();
-            }
-            (_, Some(text)) => self.agent.input.push_str(text),
-            _ => return false,
+            _ => return self.typed_for_agent(press),
         }
 
         self.request_redraw();
         true
+    }
+
+    /// A key for the message field.
+    fn typed_for_agent(&mut self, press: &KeyPress) -> bool {
+        self.request_redraw();
+        self.type_in(FieldId::AgentMessage, press) != FieldKey::Ignored
     }
 
     fn agent_submit(&mut self) {
@@ -514,10 +522,10 @@ impl Ide {
             return crate::commands::open_popup(self, crate::popup::PopupMode::Agents);
         }
 
-        let text = std::mem::take(&mut self.agent.input);
+        let text = self.agent.input.take();
 
         if let Err(error) = self.agent_prompt(&text) {
-            self.agent.input = text;
+            self.agent.input = text.into();
             self.set_status(error);
         }
     }

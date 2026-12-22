@@ -205,6 +205,7 @@ fn run_window(ide: Ide, options: &Options) -> Result<(), String> {
             }
 
             ide.enable_taskbar();
+            ide.services.system.watch_quit(ide.waker.clone());
             ide.dev_mark("servers_started");
         })
         .on_wake(move |ide| {

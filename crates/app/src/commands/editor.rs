@@ -41,6 +41,13 @@ fn simple_actions() -> Vec<(&'static str, &'static str, EditorAction)> {
         ("move_lines_up", "Move Line Up", EditorAction::MoveLinesUp),
         ("move_lines_down", "Move Line Down", EditorAction::MoveLinesDown),
         ("toggle_line_comment", "Comment with Line Comment", EditorAction::ToggleLineComment),
+        ("toggle_block_comment", "Comment with Block Comment", EditorAction::ToggleBlockComment),
+        ("start_new_line", "Start New Line Below", EditorAction::StartNewLine),
+        ("join_lines", "Join Lines", EditorAction::JoinLines),
+        ("sort_lines", "Sort Lines", EditorAction::SortLines),
+        ("upper_case", "To Upper Case", EditorAction::ChangeCase { upper: true }),
+        ("lower_case", "To Lower Case", EditorAction::ChangeCase { upper: false }),
+        ("go_to_bracket", "Go to Matching Bracket", EditorAction::GoToBracket),
     ]
 }
 

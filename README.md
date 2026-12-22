@@ -14,7 +14,7 @@ aide my-project
 - [Build and run](#build-and-run)
   - [Command line](#command-line)
 - [Using the IDE](#using-the-ide)
-  - [Highlighting](#highlighting) · [Markdown](#markdown-the-rendered-view) · [Searching](#searching) · [Project tree](#project-tree) · [Completion](#completion) · [Editor tabs](#editor-tabs) · [Preferences](#preferences)
+  - [Highlighting](#highlighting) · [Markdown](#markdown-the-rendered-view) · [Searching](#searching) · [Project tree](#project-tree) · [Editing](#editing) · [Completion](#completion) · [Editor tabs](#editor-tabs) · [Preferences](#preferences)
   - [Run configurations of your own](#run-configurations-of-your-own) · [Mouse feedback, tooltips and moving dialogs](#mouse-feedback-tooltips-and-moving-dialogs)
   - [Several projects](#several-projects) · [Large projects and large files](#large-projects-and-large-files) · [The Debug tool window](#the-debug-tool-window)
 - [Agents: the MCP server](#agents-the-mcp-server)
@@ -67,8 +67,8 @@ More screens: [the Open dialog](#several-projects), [Preferences](#preferences),
 
 | Area | What you get |
 |---|---|
-| Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line comments, move/duplicate lines, incremental tree-sitter highlighting for Rust, Go and C, built-in highlighting for some 35 more languages (JSON, YAML, XML, SQL with a choice of dialect, Makefile, Python, shell ...) without a language server, a rendered view of Markdown, split panes |
-| Navigation | Search Everywhere (Shift Shift), Go to File, Find Action, Go to Symbol (project-wide, through the language server), File Structure, Go to Line, Find in file / in files (text or regex) |
+| Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line and block comments, move/duplicate/join/sort lines, find and replace with every match marked, matching brackets, zoom, a context menu, a question before unsaved changes are lost, incremental tree-sitter highlighting for Rust, Go and C, built-in highlighting for some 35 more languages (JSON, YAML, XML, SQL with a choice of dialect, Makefile, Python, shell ...) without a language server, a rendered view of Markdown, split panes |
+| Navigation | Search Everywhere (Shift Shift), Go to File, Find Action, Go to Symbol (project-wide, through the language server), File Structure, Go to Line, Go Back / Forward, Recent Files, Find and Replace in file, Find in file / in files (text or regex) |
 | Code insight | Completion, quick documentation, parameter info, inlay hints (parameter names and inferred types), semantic highlighting (parameters, macros, type names, enum members), usage counts after function declarations, quick fixes (Alt+Enter), go to definition, find usages, rename, reformat — through the language server (clangd, rust-analyzer, gopls) |
 | Validation | Three layers in one Problems window: tree-sitter syntax errors as you type, language server diagnostics, compiler output of the last build |
 | Build and run | Zero configuration: run configurations are detected from `Cargo.toml`, `go.mod`, `CMakeLists.txt`, or a single `.c`/`.rs`/`.go` file. Gutter ▶ next to `main` and tests. Your own configurations go in `.aide/run.toml` |
@@ -178,7 +178,10 @@ On a Mac press **Cmd** where a shortcut says Ctrl (Cmd+C, Cmd+V, Cmd+A, Cmd+S, C
 | Task | Shortcut |
 |---|---|
 | Search Everywhere / Go to File / Find Action | Shift Shift / Ctrl+Shift+N / Ctrl+Shift+A |
-| Find / Find Next / Find in Files / Go to Line | Ctrl+F / F3 / Ctrl+Shift+F / Ctrl+G |
+| Find / Find Next / Replace / Find in Files / Go to Line | Ctrl+F / F3 / Ctrl+R / Ctrl+Shift+F / Ctrl+G |
+| Go Back / Go Forward / Recent Files / Reopen Closed Tab | Ctrl+Alt+Left / Ctrl+Alt+Right / Ctrl+E / Ctrl+Shift+T |
+| New File / Save / Save As | Ctrl+N / Ctrl+S / Ctrl+Shift+S |
+| Cut / Copy / Paste / Select All / Undo / Redo | Ctrl+X / Ctrl+C / Ctrl+V / Ctrl+A / Ctrl+Z / Ctrl+Shift+Z |
 | Completion / Quick Documentation | Ctrl+Space / Ctrl+Q |
 | Quick fixes (Show Context Actions) / Parameter Info | Alt+Enter / Ctrl+P |
 | Go to Symbol | Ctrl+Alt+Shift+N |
@@ -187,6 +190,8 @@ On a Mac press **Cmd** where a shortcut says Ctrl (Cmd+C, Cmd+V, Cmd+A, Cmd+S, C
 | Run / Run Current File / Choose Configuration / Build / Stop | Shift+F10 / Ctrl+Shift+F10 / Alt+Shift+F10 / Ctrl+F9 / Ctrl+F2 |
 | Debug / Resume / Step Over / Into / Out / Toggle Breakpoint | Shift+F9 / F9 / F8 / F7 / Shift+F8 / Ctrl+F8 or click the line number |
 | Duplicate line / Delete line / Comment / Move line | Ctrl+D / Ctrl+Y / Ctrl+/ / Alt+Shift+Up, Down |
+| Block comment / Join lines / New line below / Matching bracket | Ctrl+Shift+/ / Ctrl+Shift+J / Shift+Enter / Ctrl+Shift+M |
+| Code larger / smaller / as in the settings | Ctrl+= or Ctrl+wheel / Ctrl+- / Ctrl+0 |
 | Next occurrence / All occurrences / Caret above, below | Alt+J / Ctrl+Alt+Shift+J / Ctrl+Alt+Up, Down |
 | Split Right / Unsplit / Go to Other Split | Ctrl+\\ / Ctrl+Shift+\\ / F6 |
 | Commit | Ctrl+K |
@@ -243,6 +248,18 @@ version = "0.2.1"   # release                   key  string  comment
 
 The icons of the buttons are drawn by AIDE itself, so they look the same on every system whatever fonts it has.
 
+### Editing
+
+- **Clipboard.** Cut, Copy and Paste work in the editor, in every text field, on the rows of the tool windows and in the agent's terminal. In the editor, Cut and Copy take the whole line when nothing is selected.
+- **Text fields** (search, forms, commit message, agent message, terminal command line, ...) have a caret and a selection: arrows, Home/End, Ctrl+arrows by word, Shift to select, Ctrl+A, and click, double-click or drag with the mouse. In the message to an agent Shift+Enter starts a new line.
+- **Tool windows.** Click a row and Shift+click another, drag, or press Shift+Up/Down to select rows; Ctrl+A selects all, Ctrl+C copies. Without a selection Ctrl+C copies everything. In the Git window it copies the diff shown, with `+` and `-`.
+- **Agent's terminal.** Drag to select, double-click for a word, triple-click for a line. Ctrl+C copies while something is selected and goes to the program otherwise.
+- **Lines and case.** Join Lines, Sort Lines, To Upper Case and To Lower Case are in Find Action.
+- **Marks.** The bracket that belongs to the one at the caret is marked, and so are the other places of the selected text and every match of the last search (Escape clears those).
+- **Mouse.** Right-click the text for a menu with the common commands. The scroll bar can be dragged, Shift+wheel scrolls sideways, Ctrl+wheel zooms, and the view scrolls while you select past its edge. Drop a file on the window to open it, or a folder to open it as a project.
+- **Accents and input methods.** Dead keys and input methods show what is being composed at the caret.
+- **Unsaved changes.** Closing a tab or the window asks first: Enter saves, Delete closes without saving, Escape goes back. **New File** (Ctrl+N) opens an empty tab without a name; saving it asks where to put it.
+
 ### Searching
 
 Find (Ctrl+F) and Find in Files (Ctrl+Shift+F) share three options, shown as buttons under the text and kept between searches:
@@ -252,6 +269,13 @@ Find (Ctrl+F) and Find in Files (Ctrl+Shift+F) share three options, shown as but
 | Match case | `Aa` | Alt+C | Off: case is ignored unless the text has an upper-case letter |
 | Whole words | `W` | Alt+W | `tot` no longer matches `total` |
 | Regular expression | `.*` | Alt+X | The text is a regex, e.g. `fn \w+_of` |
+
+**Replace** (Ctrl+R; Ctrl+H in the VS Code preset) has a second field for the new text; Tab moves between the two. Enter replaces the match that is selected and goes to the next, Ctrl+Enter or **Replace All** replaces every match as one edit, so one Ctrl+Z brings them all back. The prompts show how many matches there are. In a regular expression `$1` is the first group:
+
+```text
+Find     (\w+)\.unwrap\(\)      (with .* on)
+Replace  $1?
+```
 
 Find in Files adds a **file mask** (press Tab, or click the field) and a scope. The mask is a comma- or space-separated list matched against the path inside the project:
 
@@ -298,6 +322,8 @@ Enter              strings.ToUpper(|)     tip: ToUpper(s string) string
 ```
 
 ### Editor tabs
+
+When the tabs do not fit, the row moves so that the active one is in view. The middle mouse button closes a tab, Ctrl+Shift+T opens the one closed last again, and Ctrl+E lists the files used last.
 
 Right-click a tab for its menu: Close, Close Other Tabs, Close All Tabs, Close Tabs to the Left, Close Tabs to the Right, Close Unmodified Tabs, Copy Path, Save, Split Right and Select in Project Tree. The commands that close several tabs never close one with unsaved changes; the status bar says how many were kept, e.g. `Closed 3 tabs; kept 1 tab with unsaved changes`. They are also in Find Action and available to agents as `file.close_others`, `file.close_all`, `file.close_left`, `file.close_right`, `file.close_unmodified` and `file.copy_path`.
 
@@ -1028,7 +1054,11 @@ git push origin v0.2.0
 
 ## What is not included
 
-- A terminal emulator in the Terminal tool window: it is line based (no cursor addressing, no full-screen programs). The Agent tab has one, for coding agents; it does not report the mouse to the program and has no text selection.
+- A terminal emulator in the Terminal tool window: it is line based (no cursor addressing, no full-screen programs). The Agent tab has one, for coding agents; it does not report the mouse to the program.
+- Word wrap, code folding, a minimap and automatic saving.
+- Replacing in several files at once: Replace works on the file in view.
+- Choosing the encoding of a file: text is read and written as UTF-8.
+- A recycle bin for files deleted from the Project tree: they are deleted from disk after the question.
 - Merge conflict resolution, interactive rebase and a side-by-side diff viewer; diffs are shown as unified text.
 - More than two editor panes, and horizontal splits.
 - A WASI component model for plugins: plugins are core WebAssembly modules with the ABI above.

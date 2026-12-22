@@ -1,6 +1,7 @@
 use crate::find::{Query, DEFAULT_LIMIT};
 use crate::ide::Ide;
 use crate::popup::{Popup, PopupMode};
+use crate::text_field::TextField;
 use aide_tools::{JsonSchema, Level, NoArgs, Outcome, Registry, ToolError, ToolSpec};
 use serde::Deserialize;
 use serde_json::json;
@@ -39,14 +40,24 @@ fn prompt(ide: &mut Ide, mode: PopupMode) {
     let mut popup = Popup::new(mode);
     let pair = ide.editors.active_document().zip(ide.editors.active_view());
     let selected = pair.map(|(document, view)| document.rope().slice(view.selections.primary().start()..view.selections.primary().end()).to_string());
-    popup.query = selected.filter(|text| !text.contains('\n') && mode != PopupMode::GoToLine).unwrap_or_default();
+    let seed = selected.filter(|text| !text.is_empty() && !text.contains('\n') && mode != PopupMode::GoToLine);
+    // Without a selection the last search is offered; typing replaces it.
+    let last = ide.find.last.as_ref().filter(|_| mode.has_search_options()).map(|query| query.text.clone());
+    popup.query = TextField::selected(seed.or(last).unwrap_or_default());
+    ide.search.replacement.select_all();
     ide.popup = Some(popup);
     ide.focus = crate::ide::Focus::Popup;
     ide.request_redraw();
 }
 
 fn register_commands(registry: &mut Registry<Ide>) {
-    for (name, title, mode) in [("search.find", "Find...", PopupMode::Find), ("nav.go_to_line", "Go to Line...", PopupMode::GoToLine)] {
+    let prompts = [
+        ("search.find", "Find...", PopupMode::Find),
+        ("search.replace", "Replace...", PopupMode::Replace),
+        ("nav.go_to_line", "Go to Line...", PopupMode::GoToLine),
+    ];
+
+    for (name, title, mode) in prompts {
         let spec = ToolSpec::new(name, Level::Edit, format!("Opens the {title} prompt (interactive).")).command(title);
         registry.add(spec, move |ide: &mut Ide, _: NoArgs| {
             prompt(ide, mode);

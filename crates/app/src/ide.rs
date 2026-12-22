@@ -24,8 +24,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// Which part of the window receives keyboard input.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub enum Focus {
+    #[default]
     Editor,
     Tree,
     Popup,
@@ -47,6 +48,19 @@ pub struct InputState {
     pub shortcuts: std::collections::BTreeMap<String, String>,
     pub last_shift_tap_ms: Option<u64>,
     pub dragging: Option<Target>,
+    /// The text field the mouse button is held in.
+    pub(crate) field: Option<crate::fields::FieldPress>,
+    /// Where in the thumb of the scroll bar it was taken hold of.
+    pub(crate) grab: f32,
+    /// How much larger the code is than the settings say.
+    pub(crate) zoom: f32,
+    pub(crate) drag_scrolled_ms: u64,
+    /// The mouse is over text that can be selected.
+    pub(crate) over_text: bool,
+    /// Focus at the previous tick, to notice the keyboard leaving a tool window.
+    pub(crate) last_focus: Focus,
+    /// Text being composed with a dead key or an input method.
+    pub(crate) composing: String,
     /// Where the mouse is, and the widget under it (shown highlighted).
     pub pointer: Option<Point>,
     pub hot: Option<Target>,
@@ -83,6 +97,8 @@ pub struct OtherPane {
 pub struct PanelState {
     pub scroll: usize,
     pub selected: Option<usize>,
+    /// The other end of the selected rows, when there are several.
+    pub anchor: Option<usize>,
     /// The user scrolled away from the end; stop following new output.
     pub detached: bool,
 }
@@ -133,6 +149,7 @@ pub struct Ide {
     pub os: crate::status::OsState,
     /// The file or folder copied in the Project tree, for Paste.
     pub file_clip: Option<String>,
+    pub history: crate::history::History,
     pub focus: Focus,
     pub status: String,
     pub size: Point,
@@ -147,8 +164,6 @@ pub struct Ide {
     pub find: FindState,
     pub vcs: crate::vcs::VcsState,
     pub hints: crate::hints::HintState,
-    /// Focus at the previous tick, to notice the keyboard leaving a tool window.
-    pub(crate) last_focus: Focus,
     pub lens: crate::lens::LensState,
     pub coverage: crate::coverage::CoverageState,
     pub semantic: crate::semantic::SemanticState,
@@ -195,6 +210,7 @@ impl Ide {
             modals: Default::default(),
             os: Default::default(),
             file_clip: None,
+            history: Default::default(),
             focus: Focus::Editor,
             status: "Ready".to_string(),
             size: Point::new(1280.0, 800.0),
@@ -209,7 +225,6 @@ impl Ide {
             find: FindState::default(),
             vcs: Default::default(),
             hints: Default::default(),
-            last_focus: Focus::Editor,
             lens: Default::default(),
             coverage: Default::default(),
             semantic: Default::default(),
@@ -240,7 +255,8 @@ impl Ide {
         std::mem::take(&mut self.dirty)
     }
 
-    pub fn request_exit(&mut self) {
+    /// Ends the program; [`Ide::request_exit`] asks first.
+    pub(crate) fn exit_now(&mut self) {
         self.exit = true;
     }
 
@@ -392,6 +408,10 @@ impl Ide {
 
     /// Runs an editing command on the active editor.
     pub fn edit(&mut self, action: EditorAction) -> bool {
+        if action == EditorAction::CollapseSelections {
+            self.find.marks = None;
+        }
+
         let started = self.timer();
         let changed = self.editors.active.and_then(|index| self.editors.edit_with(index, |document, view| apply_action(document, view, action)));
         self.timed("edit", started);
@@ -435,6 +455,7 @@ impl Ide {
         }
 
         self.dismiss_assist();
+        self.leave_tab(index);
         self.editors.close(index);
         self.dirty = true;
     }
@@ -524,6 +545,9 @@ impl Ide {
     pub fn tick(&mut self) {
         let started = self.timer();
         self.drain_workers();
+        self.watch_quit();
+        self.note_active_file();
+        self.drag_scroll();
         let now = self.services.clock.now_ms();
         let mut still_waiting = Vec::new();
 

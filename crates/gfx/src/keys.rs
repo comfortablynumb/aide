@@ -10,6 +10,27 @@ pub(crate) fn modifiers(state: ModifiersState) -> Modifiers {
     neutral(Modifiers { ctrl: state.control_key(), shift: state.shift_key(), alt: state.alt_key(), meta: state.super_key() }, MAC)
 }
 
+/// A key held down repeats. A Mac shows a list of accents instead, unless
+/// the application asks for repeats; what the user set wins.
+#[cfg(target_os = "macos")]
+pub(crate) fn repeat_held_keys() {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    // SAFETY: plain messages to Foundation. The strings are nul-terminated
+    // constants, and the defaults copy what is registered.
+    unsafe {
+        let key: *mut AnyObject = msg_send![class!(NSString), stringWithUTF8String: c"ApplePressAndHoldEnabled".as_ptr()];
+        let no: *mut AnyObject = msg_send![class!(NSNumber), numberWithBool: false];
+        let values: *mut AnyObject = msg_send![class!(NSDictionary), dictionaryWithObject: no, forKey: key];
+        let defaults: *mut AnyObject = msg_send![class!(NSUserDefaults), standardUserDefaults];
+        let _: () = msg_send![defaults, registerDefaults: values];
+    }
+}
+
+/// Elsewhere keys repeat anyway.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn repeat_held_keys() {}
+
 /// The modifiers as the keymaps name them. They are written with Ctrl;
 /// on a Mac Command stands for it (Cmd+C copies), and Control still does.
 fn neutral(held: Modifiers, mac: bool) -> Modifiers {

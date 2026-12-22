@@ -314,6 +314,7 @@ impl Ide {
 
     /// Opens a file and puts the caret at a 1-based position.
     pub fn open_location(&mut self, location: &Location) -> Result<(), crate::IdeError> {
+        self.leave_place();
         let index = self.open_file(&location.path)?;
 
         if let Some((document, view)) = self.editors.pair_mut(index) {

@@ -29,6 +29,8 @@ pub struct TermSession {
     pub screen: Screen,
     /// Lines the view is scrolled back into the history.
     pub scroll: usize,
+    /// The text selected with the mouse.
+    pub(crate) selection: Option<crate::term_select::TermSelection>,
     /// Set when the program has ended: its exit code, if it has one.
     pub exited: Option<Option<i32>>,
     /// The agent's name.
@@ -142,7 +144,8 @@ impl Ide {
         screen.set_colors((text.r, text.g, text.b), (background.r, background.g, background.b));
         let term = &mut self.agent.term;
         term.generation += 1;
-        let session = TermSession { input: pty.take_input(), screen, scroll: 0, exited: None, name: crate::agents::name_of(command), pty: pty.clone() };
+        let session =
+            TermSession { input: pty.take_input(), screen, scroll: 0, selection: None, exited: None, name: crate::agents::name_of(command), pty: pty.clone() };
         term.session = Some(session);
         self.watch_agent_terminal(pty);
         self.request_redraw();
@@ -256,6 +259,10 @@ impl Ide {
     /// to the program, but: pasting (Ctrl+Shift+V, Shift+Insert, Cmd+V),
     /// and the IDE's own shortcuts with Ctrl+Shift, Cmd or a function key.
     pub(crate) fn agent_terminal_key(&mut self, press: &KeyPress) -> bool {
+        if self.terminal_copy_key(press) {
+            return true;
+        }
+
         let modifiers = press.modifiers;
         let letter_v = matches!(press.key, Key::Char('v' | 'V'));
         let paste = (letter_v && (modifiers.meta || modifiers.ctrl && modifiers.shift)) || (press.key == Key::Insert && modifiers.shift);
@@ -274,7 +281,7 @@ impl Ide {
             return false;
         } else if let Some(bytes) = encode_key(press, session.screen.modes()) {
             session.write(&bytes);
-            session.scroll = 0;
+            (session.scroll, session.selection) = (0, None);
         }
 
         self.request_redraw();

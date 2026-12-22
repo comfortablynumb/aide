@@ -73,12 +73,14 @@ pub struct Scene<T> {
     pub texts: Vec<DrawText>,
     pub hits: Vec<Hit<T>>,
     pub nodes: Vec<SemanticNode>,
+    /// The caret of what has the keyboard, where composed text goes.
+    pub caret: Option<Rect>,
     layer: Layer,
 }
 
 impl<T> Default for Scene<T> {
     fn default() -> Self {
-        Self { rects: Vec::new(), texts: Vec::new(), hits: Vec::new(), nodes: Vec::new(), layer: Layer::Base }
+        Self { rects: Vec::new(), texts: Vec::new(), hits: Vec::new(), nodes: Vec::new(), caret: None, layer: Layer::Base }
     }
 }
 
@@ -88,6 +90,7 @@ impl<T: Clone> Scene<T> {
         self.texts.clear();
         self.hits.clear();
         self.nodes.clear();
+        self.caret = None;
         self.layer = Layer::Base;
     }
 

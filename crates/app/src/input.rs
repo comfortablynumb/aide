@@ -1,9 +1,11 @@
 //! Turns input events into commands and editor actions.
 
+use crate::fields::FieldId;
 use crate::hints::HintedLine;
 use crate::ide::{Focus, Ide};
 use crate::popup::{PopupAction, PopupMode};
 use crate::target::Target;
+use crate::text_field::FieldKey;
 use aide_editor::EditorAction;
 use aide_text::RopeExt;
 use aide_ui::{DockSide, InputEvent, Key, KeyPress, Modifiers, MouseButton, Point, Resolution, Stroke};
@@ -29,7 +31,13 @@ impl Ide {
             }
             InputEvent::MouseUp { .. } => self.release_mouse(),
             InputEvent::MouseMove { position } => return self.on_mouse_move(position),
-            InputEvent::Scroll { position, dy, .. } => self.on_scroll(position, dy),
+            InputEvent::Scroll { position, dx, dy } => {
+                self.scroll_sideways(position, dx.round() as isize);
+                self.on_scroll(position, dy);
+            }
+            InputEvent::Zoom(steps) => self.zoom(Some(steps)),
+            InputEvent::DropFile(path) => self.drop_path(&path),
+            InputEvent::Compose(text) => self.input.composing = text,
             InputEvent::Resize { width, height } => self.size = Point::new(width, height),
             InputEvent::Focus(focused) => {
                 self.input.pending_strokes.clear();
@@ -149,7 +157,7 @@ impl Ide {
                 self.finish_rename(text);
                 Ok(())
             }
-            PopupMode::Find => self.find_in_file(&query, true).map(|_| ()),
+            PopupMode::Find | PopupMode::Replace => self.find_in_file(&query, true).map(|_| ()),
             PopupMode::FindInFiles => self.search_project(&self.search.file_search(text)),
             PopupMode::GoToLine => self.go_to_line(text),
             PopupMode::AddRunConfig => self.add_run_config_from_prompt(text),
@@ -193,21 +201,17 @@ impl Ide {
             Key::PageUp => popup.move_selection(-10),
             Key::PageDown => popup.move_selection(10),
             Key::Enter if popup.mode.is_prompt() => {
-                let (mode, text) = (popup.mode, popup.query.clone());
+                let (mode, text) = (popup.mode, popup.query.to_string());
                 self.close_popup();
                 self.finish_prompt(mode, &text);
             }
             Key::Enter => self.choose_popup_item(),
             Key::Tab if popup.mode == PopupMode::OpenProject => self.complete_project_path(),
             Key::Tab => self.cycle_popup_mode(),
-            Key::Backspace => {
-                popup.query.pop();
-                crate::commands::refresh_popup(self);
-            }
             _ => {
-                if let (Some(text), false) = (&press.text, press.modifiers.ctrl) {
-                    popup.query.push_str(text);
+                if self.type_in(FieldId::Query, press) == FieldKey::Changed {
                     crate::commands::refresh_popup(self);
+                    self.preview_find();
                 }
             }
         }
@@ -215,7 +219,7 @@ impl Ide {
 
     pub(crate) fn close_popup(&mut self) {
         self.popup = None;
-        self.search.editing_mask = false;
+        (self.search.editing_mask, self.search.editing_replacement) = (false, false);
         // A popup opened from the Agent page gives the keyboard back to it.
         self.focus = if self.agent.page.shown { Focus::Panel("agent".into()) } else { Focus::Editor };
     }
@@ -276,7 +280,17 @@ impl Ide {
     /// Preferences dialog, a context menu, or a popup the press missed
     /// (which closes it). True when the press was used up.
     fn click_overlay(&mut self, target: &Option<Target>, position: Point) -> bool {
-        let in_popup = matches!(target, Some(Target::PopupRow(_) | Target::PopupArea | Target::SearchOption(_) | Target::SearchField { .. }));
+        let in_popup = matches!(
+            target,
+            Some(
+                Target::PopupRow(_)
+                    | Target::PopupArea
+                    | Target::SearchOption(_)
+                    | Target::SearchField { .. }
+                    | Target::SearchReplacement
+                    | Target::ReplaceButton { .. }
+            )
+        );
 
         if let Some(Target::ModalTitle(_)) = target {
             // Holding a title bar moves its window.
@@ -298,8 +312,17 @@ impl Ide {
     }
 
     fn on_mouse_down(&mut self, down: MouseDown) {
+        let field = self.field_at(down.position).filter(|_| down.button == MouseButton::Left);
+        self.press_target(&down);
+
+        if let Some(field) = field {
+            self.click_field(field, (down.position, down.clicks, down.modifiers.shift));
+        }
+    }
+
+    fn press_target(&mut self, down: &MouseDown) {
         self.dismiss_assist();
-        let target = self.scene.hit_test(down.position).map(|hit| hit.target.clone());
+        let target = self.target_at(down.position);
 
         self.tooltip_dismiss();
         self.input.pressed = target.clone().filter(|target| down.button == MouseButton::Left && target.highlights());
@@ -308,27 +331,37 @@ impl Ide {
             return;
         }
 
-        if down.button == MouseButton::Right {
-            return self.right_click(target, down.position);
+        match (down.button, target) {
+            (MouseButton::Right, target) => self.right_click(target, down.position),
+            (MouseButton::Middle, Some(Target::Tab(index) | Target::TabClose(index))) => self.ask_close_tab(index),
+            (MouseButton::Middle, _) => {}
+            (MouseButton::Left, target) => self.left_click(target, down),
+        }
+    }
+
+    fn left_click(&mut self, target: Option<Target>, down: &MouseDown) {
+        if target == Some(Target::AgentArea) {
+            self.press_terminal(down.position, down.clicks);
         }
 
-        if down.button != MouseButton::Left || self.click_debug(&target, down.clicks) || self.click_git(&target, down.clicks) || self.click_agent(&target) {
+        if self.click_debug(&target, down.clicks) || self.click_git(&target, down.clicks) || self.click_agent(&target) {
             return;
         }
 
         match target {
-            Some(Target::EditorText) => self.click_editor(&down),
+            Some(Target::EditorText) => self.click_editor(down),
+            Some(Target::Scrollbar) => self.press_scrollbar(down.position),
             Some(Target::MarkdownView) => self.focus = Focus::Editor,
             Some(Target::OtherPane) => {
                 self.focus_other_pane();
-                self.click_editor(&down);
+                self.click_editor(down);
             }
             Some(Target::Gutter(line)) => self.click_gutter(line),
             Some(Target::GutterRun(index)) => self.run_entry(index),
             Some(Target::Lens(offset)) => self.activate_lens(offset),
             Some(Target::PanelTab(window)) => self.show_panel(&window),
             Some(Target::Tab(index)) => self.activate_tab(index),
-            Some(Target::TabClose(index)) => self.close_tab(index),
+            Some(Target::TabClose(index)) => self.ask_close_tab(index),
             Some(Target::TreeRow(path)) => self.click_tree(&path),
             Some(Target::TreeArea) => self.focus = Focus::Tree,
             Some(Target::Stripe(id)) => crate::commands::toggle_tool_window(self, &id),
@@ -336,15 +369,29 @@ impl Ide {
             Some(Target::OpenProject(folder)) => self.open_recent_project(&folder),
             Some(Target::PopupRow(index)) => self.click_popup_row(index),
             Some(Target::Splitter(side)) => self.click_splitter(side, down.clicks),
-            Some(Target::PanelRow { window, index }) => self.click_panel_row(&window, index),
+            Some(Target::PanelRow { window, index }) => self.click_panel_row(&window, (index, down.modifiers.shift)),
             Some(Target::PanelArea(window)) => self.focus = Focus::Panel(window),
-            Some(Target::SearchOption(option)) => self.search.toggle(option),
-            Some(Target::SearchField { mask }) => self.search.editing_mask = mask,
+            Some(Target::SearchOption(_) | Target::SearchField { .. } | Target::SearchReplacement | Target::ReplaceButton { .. }) => self.click_search(target),
             Some(Target::PopupArea | Target::MenuRow(_) | Target::MenuArea) | None => {}
             Some(Target::PrefRow(_) | Target::PrefStep { .. } | Target::PrefClose | Target::PrefArea | Target::PrefBackdrop) => {}
             Some(Target::PrefCategory(_) | Target::ModalTitle(_) | Target::MemoryMeter | Target::DiskBar) => {}
             Some(Target::ShortcutRow(_) | Target::ShortcutFilter) => {}
             Some(target) => debug_assert!(target.is_debug() || target.is_git() || target.is_agent() || target.is_form(), "a click on {target:?} does nothing"),
+        }
+    }
+
+    /// A press on a part of a find prompt.
+    fn click_search(&mut self, target: Option<Target>) {
+        match target {
+            Some(Target::SearchOption(option)) => {
+                self.search.toggle(option);
+                self.preview_find();
+            }
+            Some(Target::ReplaceButton { all }) => self.replace_from_prompt(all),
+            target => {
+                self.search.editing_mask = target == Some(Target::SearchField { mask: true });
+                self.search.editing_replacement = target == Some(Target::SearchReplacement);
+            }
         }
     }
 
@@ -367,6 +414,10 @@ impl Ide {
             Some(Target::DebugFrame(_)) => self.open_debug_menu(position, None),
             Some(Target::GitRow(index) | Target::GitArrow(index) | Target::GitCheck(index)) => self.open_git_menu(position, index),
             Some(Target::Gutter(line)) => self.edit_breakpoint_condition(line + 1),
+            Some(Target::EditorText) => self.open_editor_menu(position),
+            Some(Target::PanelRow { window, index }) => self.open_panel_menu(position, (window, Some(index))),
+            Some(Target::PanelArea(window)) => self.open_panel_menu(position, (window, None)),
+            Some(Target::AgentArea) if self.agent.term.session.is_some() => self.open_terminal_menu(position),
             _ => {}
         }
     }
@@ -437,12 +488,15 @@ impl Ide {
     fn on_mouse_move(&mut self, position: Point) {
         self.input.pointer = Some(position);
 
+        if self.drag_field(position) {
+            return;
+        }
+
         match self.input.dragging.clone() {
-            Some(Target::EditorText) => {
-                if let Some(offset) = self.editor_offset_at(position) {
-                    self.edit(EditorAction::SetCursor { offset, extend: true });
-                }
-            }
+            Some(Target::EditorText) => self.drag_selection(position),
+            Some(Target::Scrollbar) => self.drag_scrollbar(position),
+            Some(Target::AgentArea) => self.drag_terminal(position),
+            Some(Target::PanelRow { window, .. }) => self.drag_panel_rows(&window, position),
             Some(Target::Splitter(side)) => self.drag_splitter(side, position),
             Some(Target::DebugSplitter) => self.drag_debug_splitter(position.x),
             Some(Target::GitSplitter) => self.drag_git_splitter(position.x),
@@ -461,9 +515,20 @@ impl Ide {
         self.request_redraw();
     }
 
+    /// Selects rows of a tool window up to the one under the mouse.
+    fn drag_panel_rows(&mut self, window: &str, position: Point) {
+        if let Some(Target::PanelRow { window: over, index }) = self.target_at(position) {
+            if over == window && self.panels.get(window).and_then(|state| state.selected) != Some(index) {
+                self.extend_panel_selection(window, index);
+            }
+        }
+    }
+
     /// Finds the widget under the mouse again; true when it changed.
     pub(crate) fn refresh_hot(&mut self) -> bool {
-        let hot = self.input.pointer.and_then(|position| self.scene.hit_test(position)).map(|hit| hit.target.clone()).filter(Target::highlights);
+        let under = self.input.pointer.and_then(|position| self.target_at(position));
+        self.input.over_text = under.as_ref().is_some_and(Target::is_text);
+        let hot = under.filter(Target::highlights);
         let changed = hot != self.input.hot;
         self.input.hot = hot;
 
@@ -477,6 +542,7 @@ impl Ide {
     /// The mouse button went up: nothing is dragged or pressed any more.
     fn release_mouse(&mut self) {
         self.input.dragging = None;
+        self.input.field = None;
         self.input.pressed = None;
         self.modals.end_drag();
     }
@@ -489,6 +555,8 @@ impl Ide {
         match self.input.dragging.as_ref().or(self.input.hot.as_ref()) {
             Some(Target::Splitter(DockSide::Bottom)) => Pointer::ResizeRows,
             Some(Target::Splitter(_) | Target::DebugSplitter | Target::GitSplitter) => Pointer::ResizeColumns,
+            None if self.input.over_text => Pointer::Text,
+            Some(Target::EditorText) => Pointer::Text,
             _ => Pointer::Arrow,
         }
     }
@@ -505,7 +573,7 @@ impl Ide {
 
     fn on_scroll(&mut self, position: Point, dy: f32) {
         let delta = dy.round() as isize;
-        let target = self.scene.hit_test(position).map(|hit| hit.target.clone());
+        let target = self.target_at(position);
 
         match target {
             Some(Target::TreeRow(_) | Target::TreeArea) => self.tree.scroll = (self.tree.scroll as isize + delta).max(0) as usize,

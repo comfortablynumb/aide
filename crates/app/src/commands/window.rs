@@ -20,6 +20,7 @@ pub fn register(registry: &mut Registry<Ide>) {
     add(registry, "window.show_project", "Select in Project Tree", show_project);
     add(registry, "settings.preferences", "Preferences...", Ide::open_preferences);
     add(registry, "window.quit", "Exit", Ide::request_exit);
+    add(registry, "editor.context_menu", "Editor: Context Menu", Ide::open_menu_at_caret);
     add(registry, "project.up", "Project: Select Previous", |ide| move_tree(ide, -1));
     add(registry, "project.down", "Project: Select Next", |ide| move_tree(ide, 1));
     let activate = ToolSpec::new("project.activate", Level::Edit, "Opens the selected file or toggles the selected folder in the Project tree.")

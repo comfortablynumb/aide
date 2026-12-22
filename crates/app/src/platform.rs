@@ -54,7 +54,7 @@ impl System for RealSystem {
         started.map(|_| ()).map_err(|error| format!("cannot start another AIDE window: {error}"))
     }
 
-    fn pick(&self, what: Pick) -> Result<Option<String>, String> {
+    fn pick(&self, what: &Pick) -> Result<Option<String>, String> {
         crate::os_dialog::pick(what)
     }
 
@@ -64,6 +64,21 @@ impl System for RealSystem {
 
     fn lists_projects(&self) -> bool {
         cfg!(any(windows, target_os = "macos"))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn watch_quit(&self, waker: Arc<dyn Fn() + Send + Sync>) {
+        crate::quit_mac::watch(waker);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn set_unsaved(&self, unsaved: bool) {
+        crate::quit_mac::set_unsaved(unsaved);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn quit_asked(&self) -> bool {
+        crate::quit_mac::take_request()
     }
 
     #[cfg(target_os = "macos")]

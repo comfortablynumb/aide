@@ -42,7 +42,7 @@ fn window_state(ide: &Ide) -> Value {
     json!({
         "tab": ui.tab,
         "rows": ide.git_rows().iter().map(row).collect::<Vec<_>>(),
-        "message": ui.message,
+        "message": ui.message.as_str(),
         "diff": { "path": ui.diff.path, "added": ui.diff.added, "removed": ui.diff.removed, "note": ui.diff.note, "whole_file": ui.whole_file,
             "lines": diff_text(ide) },
         "log": { "commits": ui.log.commits.len(), "selected": ui.log.commits.get(ui.log.selected), "lines": ui.log.lines.len() },
@@ -121,7 +121,7 @@ fn register_changes(registry: &mut Registry<Ide>) {
     });
     let message = ToolSpec::new("vcs.set_commit_message", Level::Edit, "Puts text into the commit message field of the Git tool window.");
     registry.add(message, |ide: &mut Ide, args: MessageArgs| {
-        ide.vcs.ui.message = args.message;
+        ide.vcs.ui.message = args.message.into();
         Ok(())
     });
     let commit = "Commits with the message typed in the Git tool window: the staged files, or every changed tracked file when nothing is staged.";

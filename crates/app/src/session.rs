@@ -79,6 +79,8 @@ impl Ide {
         for file in stored.files.iter().chain(&stored.active) {
             let _ = self.open_file(&format!("{root}/{file}"));
         }
+
+        self.history.clear_places();
     }
 }
 
@@ -94,7 +96,7 @@ impl Ide {
 
     /// Closes auto-hide tool windows when the keyboard returns to the editor.
     pub(crate) fn apply_auto_hide(&mut self) {
-        if self.focus == self.last_focus {
+        if self.focus == self.input.last_focus {
             return;
         }
 
@@ -102,7 +104,7 @@ impl Ide {
             self.request_redraw();
         }
 
-        self.last_focus = self.focus.clone();
+        self.input.last_focus = self.focus.clone();
     }
 }
 

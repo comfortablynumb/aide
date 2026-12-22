@@ -38,6 +38,8 @@ pub struct ModalOffsets {
     sheet: Point,
     /// The form dialog that is open (Run Configurations, Open).
     pub form: Option<crate::form::Form>,
+    /// What closes when the question about unsaved changes is answered.
+    pub(crate) leaving: Option<crate::unsaved::Leaving>,
     /// Where the mouse was at the last step of a drag.
     drag_from: Option<Point>,
     /// True when they are shown in the dialog window.

@@ -3,7 +3,9 @@
 
 use super::tree::{self, TreeKind};
 use super::VarRow;
+use crate::fields::FieldId;
 use crate::ide::{Focus, Ide};
+use crate::text_field::{FieldKey, TextField};
 use crate::util::{reveal, rows_in};
 use aide_ui::{Key, KeyPress, Rect};
 
@@ -80,7 +82,7 @@ pub struct DebugUi {
     /// Selected line of the tree.
     pub selected: Option<usize>,
     /// Text of the expression field, and whether keys go to it.
-    pub input: String,
+    pub input: TextField,
     pub typing: bool,
     pub rects: DebugRects,
 }
@@ -96,7 +98,7 @@ impl Default for DebugUi {
             console_detached: false,
             pane: DebugPane::default(),
             selected: None,
-            input: String::new(),
+            input: TextField::default(),
             typing: false,
             rects: DebugRects::default(),
         }
@@ -303,7 +305,7 @@ impl Ide {
     /// Enter in the expression field: evaluates it, or with `watch`
     /// keeps it as a watch.
     pub(crate) fn submit_debug_input(&mut self, watch: bool) {
-        let expression = std::mem::take(&mut self.debug.ui.input);
+        let expression = self.debug.ui.input.take();
 
         match watch {
             true => self.add_watch(&expression),
@@ -314,19 +316,14 @@ impl Ide {
     }
 
     fn debug_input_key(&mut self, press: &KeyPress) -> bool {
-        match (press.key, &press.text) {
+        match (press.key, press.modifiers.is_command()) {
             (Key::Enter, _) => self.submit_debug_input(press.modifiers.ctrl),
-            _ if press.modifiers.is_command() => return false,
             (Key::Escape, _) => self.debug.ui.typing = false,
-            (Key::Backspace, _) => {
-                self.debug.ui.input.pop();
-            }
-            (Key::Down, _) => {
+            (Key::Down, false) => {
                 self.debug.ui.typing = false;
                 self.move_debug_selection(1);
             }
-            (_, Some(text)) => self.debug.ui.input.push_str(text),
-            _ => return false,
+            _ => return self.type_in(FieldId::Expression, press) != FieldKey::Ignored,
         }
 
         true
@@ -348,7 +345,7 @@ impl Ide {
             (Key::Escape | Key::Enter | Key::Left | Key::Right | Key::Delete | Key::Backspace, _) => return false,
             (_, Some(text)) => {
                 self.debug.ui.typing = true;
-                self.debug.ui.input.push_str(text);
+                self.debug.ui.input.insert(text);
             }
             _ => return false,
         }

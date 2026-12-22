@@ -23,14 +23,14 @@ pub(crate) fn gutter_width(lines: usize, metrics: &Metrics) -> f32 {
 }
 
 /// Everything the editor paint steps share.
-struct EditorFrame<'a> {
-    document: &'a Document,
-    view: &'a View,
+pub(super) struct EditorFrame<'a> {
+    pub document: &'a Document,
+    pub view: &'a View,
     area: Rect,
-    text: Rect,
-    focused: bool,
+    pub text: Rect,
+    pub focused: bool,
     /// The pane with keyboard focus; only it takes clicks on text and gutter.
-    primary: bool,
+    pub primary: bool,
     /// Inlay hints of the document, sorted by offset.
     hints: &'a [Hint],
 }
@@ -40,16 +40,16 @@ impl EditorFrame<'_> {
         self.document.settings.indent_width.max(1)
     }
 
-    fn last_line(&self) -> usize {
+    pub fn last_line(&self) -> usize {
         (self.view.scroll_line + self.view.visible_lines + 1).min(self.document.rope().line_count())
     }
 
-    fn line_y(&self, line: usize, metrics: &Metrics) -> f32 {
+    pub fn line_y(&self, line: usize, metrics: &Metrics) -> f32 {
         self.text.y + (line - self.view.scroll_line) as f32 * metrics.line
     }
 
     /// X position of char `column` on `line`, accounting for tabs and scroll.
-    fn column_x(&self, line: usize, column: usize, metrics: &Metrics) -> f32 {
+    pub fn column_x(&self, line: usize, column: usize, metrics: &Metrics) -> f32 {
         if self.is_plain(line, column) {
             return self.text.x + (column as f32 - self.view.scroll_column as f32) * metrics.cell;
         }
@@ -75,11 +75,11 @@ impl EditorFrame<'_> {
 
     /// How many characters of a line can reach the screen: a cell shows
     /// at most one, so no more than the cells up to the right edge.
-    fn shown_chars(&self) -> usize {
+    pub fn shown_chars(&self) -> usize {
         self.view.scroll_column + self.view.visible_columns + 2
     }
 
-    fn is_visible(&self, line: usize) -> bool {
+    pub fn is_visible(&self, line: usize) -> bool {
         line >= self.view.scroll_line && line < self.last_line()
     }
 }
@@ -110,6 +110,7 @@ fn paint_frame(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
     paint_rulers(frame, painter);
     paint_current_line(frame, painter);
     paint_execution_point(ide, frame, painter);
+    super::highlights::paint(ide, frame, painter);
     paint_selections(frame, painter);
     paint_lines(ide, frame, painter);
     paint_problems(ide, frame, painter);
@@ -122,6 +123,8 @@ fn paint_frame(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
         painter.scene.hit(frame.text, Target::EditorText);
         paint_lenses(ide, frame, painter);
         paint_inline_values(ide, frame, painter);
+        let track = Rect::new(frame.area.right() - SCROLLBAR_WIDTH, frame.area.y, SCROLLBAR_WIDTH, frame.area.h);
+        painter.scene.hit(track, Target::Scrollbar);
     }
 
     painter.scene.node(if frame.primary { "editor" } else { "editor-split" }, name, frame.text);
@@ -508,6 +511,10 @@ fn paint_carets(frame: &EditorFrame, painter: &mut Painter) {
         let x = frame.column_x(point.line, point.column, &metrics);
         let caret = Rect::new(x, frame.line_y(point.line, &metrics) + 1.0, 2.0, metrics.line - 2.0);
         painter.fill(caret.intersect(&frame.text), color);
+
+        if frame.focused && *selection == frame.view.selections.primary() {
+            painter.scene.caret = Some(caret);
+        }
     }
 }
 
@@ -515,11 +522,7 @@ fn paint_scrollbar(frame: &EditorFrame, painter: &mut Painter) {
     let total = frame.document.rope().line_count() + frame.view.visible_lines.saturating_sub(1);
     let track = Rect::new(frame.area.right() - SCROLLBAR_WIDTH, frame.area.y, SCROLLBAR_WIDTH, frame.area.h);
 
-    if total <= frame.view.visible_lines {
-        return;
+    if let Some(thumb) = crate::mouse::thumb(track, (frame.view.scroll_line, frame.view.visible_lines, total)) {
+        painter.fill(Rect::new(thumb.x + 3.0, thumb.y, thumb.w - 6.0, thumb.h), painter.theme.hover);
     }
-
-    let height = (track.h * frame.view.visible_lines as f32 / total as f32).max(24.0);
-    let y = track.y + (track.h - height) * frame.view.scroll_line as f32 / (total - frame.view.visible_lines) as f32;
-    painter.fill(Rect::new(track.x + 3.0, y, SCROLLBAR_WIDTH - 6.0, height), painter.theme.hover);
 }

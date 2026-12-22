@@ -81,7 +81,7 @@ pub(crate) fn open_popup(ide: &mut Ide, mode: PopupMode) {
 
 /// Recomputes the popup rows after the query changed.
 pub(crate) fn refresh_popup(ide: &mut Ide) {
-    let Some((mode, query)) = ide.popup.as_ref().map(|popup| (popup.mode, popup.query.clone())) else {
+    let Some((mode, query)) = ide.popup.as_ref().map(|popup| (popup.mode, popup.query.to_string())) else {
         return;
     };
 
@@ -94,7 +94,7 @@ pub(crate) fn refresh_popup(ide: &mut Ide) {
 
 /// Recomputes the popup rows for the current query.
 pub(crate) fn refill_popup(ide: &mut Ide) {
-    let Some((mode, query)) = ide.popup.as_ref().map(|popup| (popup.mode, popup.query.clone())) else {
+    let Some((mode, query)) = ide.popup.as_ref().map(|popup| (popup.mode, popup.query.to_string())) else {
         return;
     };
     let items = popup_items(ide, mode, &query);
@@ -113,6 +113,7 @@ fn popup_items(ide: &Ide, mode: PopupMode, query: &str) -> Vec<PopupItem> {
     match mode {
         PopupMode::Configs => return config_items(ide, query),
         PopupMode::OpenProject => return ide.project_items(query),
+        PopupMode::RecentFiles => return ide.recent_file_items(query),
         PopupMode::DebugOffer => return ide.debug_offer_items(),
         PopupMode::Threads => return ide.thread_items(query),
         PopupMode::Agents => return ide.agent_items(query),

@@ -2,8 +2,9 @@
 //! message field; before an agent is chosen, the agents found here.
 
 use super::painter::Painter;
+use super::text_field::{self, FieldLook};
 use crate::agent::wrap;
-use crate::agent_page::INPUT_LINES;
+use crate::fields::FieldId;
 use crate::ide::{Focus, Ide};
 use crate::panels::{PanelLine, Tone};
 use crate::target::Target;
@@ -131,19 +132,12 @@ fn paint_choices(ide: &Ide, painter: &mut Painter, body: Rect) {
     }
 }
 
-/// The message being typed, wrapped; its last lines when it is long.
-fn input_lines(ide: &Ide, columns: usize) -> Vec<String> {
-    let lines = wrap(&format!("{}\u{2588}", ide.agent.input), columns.max(1));
-    lines[lines.len().saturating_sub(INPUT_LINES)..].to_vec()
-}
-
 fn paint_input(ide: &Ide, painter: &mut Painter, input: Rect) {
     let focused = ide.focus == Focus::Panel("agent".into());
     let edge = if focused { painter.theme.accent } else { painter.theme.border };
     painter.fill(input, edge);
     painter.fill(Rect::new(input.x + 1.0, input.y + 1.0, input.w - 2.0, input.h - 2.0), painter.theme.panel_bg);
     painter.scene.hit(input, Target::AgentInput);
-    let (line, cell) = (painter.metrics.line, painter.metrics.cell);
     let inner = Rect::new(input.x + PADDING, input.y + 8.0, input.w - 2.0 * PADDING, input.h - 16.0);
     let hint = match (ide.agent.is_busy(), ide.agent_command().is_some()) {
         (true, _) => "The agent is working\u{2026} (Escape cancels)".to_string(),
@@ -157,9 +151,6 @@ fn paint_input(ide: &Ide, painter: &mut Painter, input: Rect) {
         return;
     }
 
-    for (slot, text) in input_lines(ide, (inner.w / cell) as usize).into_iter().enumerate() {
-        painter.code_line(Point::new(inner.x, inner.y + slot as f32 * line), inner, vec![TextSpan { text, color: painter.theme.text }]);
-    }
-
+    text_field::paint_message(painter, inner, &ide.agent.input, FieldLook { id: FieldId::AgentMessage, focused, hint: "" });
     painter.scene.node("agent-input", &ide.agent.input, input);
 }

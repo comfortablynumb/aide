@@ -45,7 +45,8 @@ impl Ide {
         self.os.picker.open = true;
         let (outbox, waker, system) = (self.os.picker.outbox.clone(), self.waker.clone(), self.services.system.clone());
         self.services.background.spawn(Box::new(move || {
-            let _ = outbox.send((what, system.pick(what)));
+            let answer = system.pick(&what);
+            let _ = outbox.send((what, answer));
             waker();
         }));
         Ok(())
@@ -57,6 +58,8 @@ impl Ide {
         while let Ok((what, answer)) = self.os.picker.inbox.try_recv() {
             self.os.picker.open = false;
             let done = match (what, answer) {
+                (Pick::Save(_), Ok(path)) => self.saved_as(path.as_deref()),
+                (Pick::Save(_), Err(message)) => self.saved_as(None).and(Err(message)),
                 (_, Ok(None)) => Ok(()),
                 (Pick::Folder, Ok(Some(folder))) => self.open_project(&folder).map(|_| ()),
                 (Pick::File, Ok(Some(file))) => self.open_file(&file).map(|_| ()).map_err(|error| error.to_string()),
@@ -179,7 +182,7 @@ impl Ide {
         };
 
         if let Some(PopupAction::OpenProject(path)) = popup.chosen().map(|item| item.action.clone()) {
-            popup.query = format!("{path}/");
+            popup.query = format!("{path}/").into();
             crate::commands::refresh_popup(self);
         }
     }

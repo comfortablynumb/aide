@@ -122,6 +122,17 @@ fn paint_idle_cursor(painter: &mut Painter, cell: Rect) {
     }
 }
 
+/// Marks the selected cells of a row; cells with a background of their
+/// own are drawn over it.
+fn paint_selected(painter: &mut Painter, session: &TermSession, (row, origin): (usize, Point)) {
+    let Some(selection) = session.selection else {
+        return;
+    };
+    let columns = selection.columns(session.first_line() + row, session.screen.size().1);
+    let (line, cell) = (painter.metrics.line, painter.metrics.cell);
+    painter.fill(Rect::new(origin.x + columns.start as f32 * cell, origin.y, columns.len() as f32 * cell, line), painter.theme.selection);
+}
+
 pub(crate) fn paint(ide: &Ide, painter: &mut Painter, session: &TermSession) {
     let area = ide.agent.page.rects.term;
     let (line, cell) = (painter.metrics.line, painter.metrics.cell);
@@ -131,6 +142,7 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter, session: &TermSession) {
     for row in 0..session.screen.size().0 {
         let origin = Point::new(area.x, area.y + row as f32 * line);
         let column = cursor.filter(|(cursor_row, _)| *cursor_row == row).map(|(_, column)| column);
+        paint_selected(painter, session, (row, origin));
         paint_row(painter, (origin, area), session.screen.line(row, session.scroll), column.filter(|_| focused));
 
         if let Some(column) = column.filter(|_| !focused) {

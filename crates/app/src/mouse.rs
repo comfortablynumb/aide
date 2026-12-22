@@ -1,0 +1,222 @@
+//! What the mouse does over the text of the editor besides placing the
+//! caret: the scroll bar, scrolling sideways, zooming and dropped files.
+
+use crate::ide::{Focus, Ide};
+use crate::target::Target;
+use aide_text::RopeExt;
+use aide_ui::{Point, Rect};
+use std::ops::RangeInclusive;
+
+/// The sizes the code can be zoomed to.
+const CODE_SIZES: RangeInclusive<f32> = 6.0..=48.0;
+const SMALLEST_THUMB: f32 = 24.0;
+/// While text is selected past an edge the view scrolls this often.
+const DRAG_SCROLL_MS: u64 = 40;
+
+/// The part of a scroll bar that is dragged, in `track`: where it is for
+/// `first` of `total` lines when `visible` fit. `None` when all fit.
+pub(crate) fn thumb(track: Rect, (first, visible, total): (usize, usize, usize)) -> Option<Rect> {
+    if total <= visible {
+        return None;
+    }
+
+    let height = (track.h * visible as f32 / total as f32).max(SMALLEST_THUMB).min(track.h);
+    let y = track.y + (track.h - height) * first as f32 / (total - visible) as f32;
+    Some(Rect::new(track.x, y, track.w, height))
+}
+
+/// The first line in view when the top of the thumb is at `y`.
+fn line_at(track: Rect, (thumb, y): (Rect, f32), hidden: usize) -> usize {
+    let room = (track.h - thumb.h).max(1.0);
+    (((y - track.y) / room).clamp(0.0, 1.0) * hidden as f32).round() as usize
+}
+
+impl Ide {
+    /// The lines of the active editor as its scroll bar shows them.
+    pub(crate) fn scroll_extent(&self) -> Option<(usize, usize, usize)> {
+        let (document, view) = self.editors.active_document().zip(self.editors.active_view())?;
+        Some((view.scroll_line, view.visible_lines, document.rope().line_count() + view.visible_lines.saturating_sub(1)))
+    }
+
+    fn scroll_track(&self) -> Rect {
+        let area = self.geometry.editor_area;
+        let width = crate::paint::SCROLLBAR_WIDTH;
+        Rect::new(area.right() - width, area.y, width, area.h)
+    }
+
+    /// A press on the scroll bar: on its thumb it takes hold of it,
+    /// elsewhere the thumb comes to the mouse.
+    pub(crate) fn press_scrollbar(&mut self, position: Point) {
+        let track = self.scroll_track();
+        let Some(thumb) = self.scroll_extent().and_then(|extent| thumb(track, extent)) else {
+            return;
+        };
+        self.focus = Focus::Editor;
+        self.input.grab = if thumb.contains(position) { position.y - thumb.y } else { thumb.h / 2.0 };
+        self.input.dragging = Some(Target::Scrollbar);
+        self.drag_scrollbar(position);
+    }
+
+    pub(crate) fn drag_scrollbar(&mut self, position: Point) {
+        let track = self.scroll_track();
+        let Some((extent, thumb)) = self.scroll_extent().and_then(|extent| Some((extent, thumb(track, extent)?))) else {
+            return;
+        };
+        let line = line_at(track, (thumb, position.y - self.input.grab), extent.2 - extent.1);
+
+        if let Some((document, view)) = self.editors.active_pair_mut() {
+            view.scroll_line = line;
+            view.clamp_scroll(document.rope());
+        }
+    }
+
+    /// The wheel turned sideways over an editor.
+    pub(crate) fn scroll_sideways(&mut self, position: Point, delta: isize) {
+        let index = match self.target_at(position) {
+            Some(Target::EditorText | Target::Gutter(_)) => self.editors.active,
+            Some(Target::OtherPane) => self.editors.split.map(|split| split.other),
+            _ => None,
+        };
+
+        if let Some((document, view)) = index.and_then(|index| self.editors.pair_mut(index)) {
+            view.scroll_columns(delta, document.rope());
+        }
+    }
+
+    /// Makes the code larger or smaller, for this window; `None` returns
+    /// to the size of the settings.
+    pub fn zoom(&mut self, steps: Option<f32>) {
+        self.input.zoom = steps.map_or(0.0, |steps| self.input.zoom + steps);
+        let size = self.code_size();
+        self.input.zoom = if self.input.zoom == 0.0 { 0.0 } else { size - self.configured_code_size() };
+        self.set_status(format!("Code size {size}"));
+        self.request_redraw();
+    }
+
+    fn configured_code_size(&self) -> f32 {
+        self.editors.active_document().map_or(14.0, |document| document.settings.font_size)
+    }
+
+    /// The size the code is drawn in: the one of the settings, zoomed.
+    pub(crate) fn code_size(&self) -> f32 {
+        let size = self.configured_code_size();
+
+        if self.input.zoom == 0.0 {
+            return size;
+        }
+
+        (size + self.input.zoom).clamp(*CODE_SIZES.start(), *CODE_SIZES.end())
+    }
+
+    /// Keeps scrolling while the mouse is held past the edge of the text
+    /// it selects. Returns how soon to look again.
+    pub(crate) fn drag_scroll(&mut self) -> Option<u64> {
+        let (dragging, position) = (self.input.dragging.as_ref()?, self.input.pointer?);
+        let text = self.geometry.editor_text;
+        let past = position.y < text.y || position.y > text.bottom();
+
+        if *dragging != Target::EditorText || !past {
+            return None;
+        }
+
+        let now = self.services.clock.now_ms();
+
+        if now.saturating_sub(self.input.drag_scrolled_ms) >= DRAG_SCROLL_MS {
+            self.input.drag_scrolled_ms = now;
+            self.drag_selection(position);
+        }
+
+        Some(DRAG_SCROLL_MS)
+    }
+
+    /// Selects up to the character under the mouse.
+    pub(crate) fn drag_selection(&mut self, position: Point) {
+        if let Some(offset) = self.editor_offset_at(position) {
+            self.edit(aide_editor::EditorAction::SetCursor { offset, extend: true });
+        }
+    }
+
+    /// Something was dropped on the window: a folder opens as a project,
+    /// a file in a tab.
+    pub(crate) fn drop_path(&mut self, path: &str) {
+        let path = aide_workspace::normalize_path(path);
+        let done = match self.is_folder(&path) {
+            true => self.open_project(&path).map(|_| ()),
+            false => self.open_file(&path).map(|_| self.agent.page.shown = false).map_err(|error| error.to_string()),
+        };
+
+        if let Err(error) = done {
+            self.set_status(error);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::test_services;
+    use aide_ui::{InputEvent, Modifiers, MouseButton};
+    use aide_workspace::MemoryFs;
+
+    fn ide() -> Ide {
+        let fs = MemoryFs::new().with_file("/w/a.txt", &"some text\n".repeat(400)).with_file("/w/b.txt", "b\n");
+        let mut ide = Ide::new(test_services(fs));
+        ide.open_folder("/w").unwrap();
+        ide.open_file("/w/a.txt").unwrap();
+        ide.paint();
+        ide
+    }
+
+    fn first_line(ide: &Ide) -> usize {
+        ide.editors.active_view().unwrap().scroll_line
+    }
+
+    #[test]
+    fn the_scroll_bar_is_pressed_and_dragged() {
+        let mut ide = ide();
+        let track = ide.scroll_track();
+        let at = |y: f32| Point::new(track.x + 5.0, y);
+        ide.handle_input(InputEvent::MouseDown { position: at(track.bottom() - 1.0), button: MouseButton::Left, clicks: 1, modifiers: Modifiers::NONE });
+        assert_eq!(first_line(&ide), 400, "the end of the file");
+        ide.handle_input(InputEvent::MouseMove { position: at(track.y - 50.0) });
+        assert_eq!(first_line(&ide), 0);
+        ide.handle_input(InputEvent::MouseUp { position: at(track.y), button: MouseButton::Left });
+        ide.handle_input(InputEvent::MouseMove { position: at(track.bottom()) });
+        assert_eq!(first_line(&ide), 0, "let go of");
+    }
+
+    #[test]
+    fn zooming_changes_the_size_of_the_code_only() {
+        let mut ide = ide();
+        ide.handle_input(InputEvent::Zoom(2.0));
+        assert_eq!(ide.code_size(), 16.0);
+        ide.zoom(Some(500.0));
+        assert_eq!(ide.code_size(), 48.0);
+        ide.zoom(Some(-1.0));
+        assert_eq!(ide.code_size(), 47.0, "the limit is where it stops");
+        ide.zoom(None);
+        assert_eq!(ide.code_size(), 14.0);
+    }
+
+    #[test]
+    fn a_dropped_file_opens_in_a_tab() {
+        let mut ide = ide();
+        ide.handle_input(InputEvent::DropFile("/w/b.txt".into()));
+        assert_eq!(ide.editors.active_document().unwrap().path.as_deref(), Some("/w/b.txt"));
+    }
+
+    #[test]
+    fn holding_the_mouse_below_the_text_keeps_scrolling() {
+        let mut ide = ide();
+        let text = ide.geometry.editor_text;
+        let start = Point::new(text.x + 20.0, text.y + 30.0);
+        ide.handle_input(InputEvent::MouseDown { position: start, button: MouseButton::Left, clicks: 1, modifiers: Modifiers::NONE });
+        ide.handle_input(InputEvent::MouseMove { position: Point::new(start.x, text.bottom() + 30.0) });
+        let before = first_line(&ide);
+        ide.input.drag_scrolled_ms = 0;
+        ide.drag_scroll();
+        assert!(first_line(&ide) > before);
+        ide.handle_input(InputEvent::MouseUp { position: start, button: MouseButton::Left });
+        assert_eq!(ide.drag_scroll(), None);
+    }
+}

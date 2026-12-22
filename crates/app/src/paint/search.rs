@@ -2,6 +2,8 @@
 //! Files the file mask and the folder searched.
 
 use super::painter::Painter;
+use super::text_field::{self, FieldLook};
+use crate::fields::FieldId;
 use crate::ide::Ide;
 use crate::popup::PopupMode;
 use crate::search_form::SearchOption;
@@ -22,11 +24,34 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter, bar: Rect) {
         x += TOGGLE + 6.0;
     }
 
+    if ide.popup.as_ref().is_some_and(|popup| popup.mode == PopupMode::Replace) {
+        paint_replace_buttons(painter, bar);
+    }
+
+    if let Some(matches) = ide.find_count().filter(|_| ide.popup.as_ref().is_some_and(|popup| popup.mode != PopupMode::FindInFiles)) {
+        painter.ui_text(bar, x + 10.0, &matches, painter.theme.text_dim);
+        painter.scene.node("match-count", &matches, bar);
+    }
+
     if ide.popup.as_ref().is_some_and(|popup| popup.mode == PopupMode::FindInFiles) {
         paint_mask(ide, painter, bar, x + 10.0);
         let scope = ide.search_scope_label();
         painter.ui_text(bar, bar.right() - painter.ui_width(&scope) - 14.0, &scope, painter.theme.text_dim);
         painter.scene.node("search-scope", &scope, bar);
+    }
+}
+
+/// Replace and Replace All, at the right end of the row.
+fn paint_replace_buttons(painter: &mut Painter, bar: Rect) {
+    let mut right = bar.right() - 12.0;
+
+    for (label, all) in [("Replace All", true), ("Replace", false)] {
+        let width = painter.ui_width(label) + 24.0;
+        let button = Rect::new(right - width, bar.y + 5.0, width, bar.h - 11.0);
+        painter.fill(button, painter.theme.hover);
+        painter.ui_text_centered(button, label, painter.theme.text);
+        painter.widget(button, Target::ReplaceButton { all }, "button", label);
+        right -= width + 8.0;
     }
 }
 
@@ -48,17 +73,8 @@ fn paint_mask(ide: &Ide, painter: &mut Painter, bar: Rect, x: f32) {
     painter.fill(field.inset(-1.0), if editing { painter.theme.accent } else { painter.theme.border });
     painter.fill(field, painter.theme.editor_bg);
     let mask = &ide.search.mask;
-
-    match mask.is_empty() {
-        true => painter.ui_text(field, field.x + 6.0, MASK_HINT, painter.theme.gutter_text),
-        false => painter.ui_text(field, field.x + 6.0, mask, painter.theme.text),
-    }
-
-    if editing {
-        let caret_x = field.x + 6.0 + painter.ui_width(mask);
-        painter.fill(Rect::new(caret_x + 1.0, field.y + 4.0, 2.0, field.h - 8.0), painter.theme.caret);
-    }
-
     painter.scene.hit(field, Target::SearchField { mask: true });
+    let area = Rect::new(field.x + 6.0, field.y, field.w - 12.0, field.h);
+    text_field::paint(painter, area, mask, FieldLook { id: FieldId::Mask, focused: editing, hint: MASK_HINT });
     painter.scene.node("file-mask", mask, field);
 }

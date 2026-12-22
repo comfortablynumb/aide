@@ -4,6 +4,7 @@
 use super::tree::{self, TreeKind};
 use super::ui::TreeLine;
 use crate::ide::Ide;
+use crate::text_field::TextField;
 use aide_dap::{SourceBreakpoint, StepKind};
 use aide_text::RopeExt;
 
@@ -138,7 +139,7 @@ impl Ide {
         crate::commands::open_popup(self, crate::popup::PopupMode::SetValue);
 
         if let Some(popup) = &mut self.popup {
-            popup.query = current;
+            popup.query = TextField::selected(current);
         }
 
         Ok(())
@@ -167,7 +168,7 @@ impl Ide {
         crate::commands::open_popup(self, crate::popup::PopupMode::BreakpointCondition);
 
         if let Some(popup) = &mut self.popup {
-            popup.query = current.unwrap_or_default();
+            popup.query = TextField::selected(current.unwrap_or_default());
         }
     }
 

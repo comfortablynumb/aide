@@ -1,5 +1,7 @@
 use super::icons::Icon;
 use super::painter::Painter;
+use super::text_field::{self, FieldLook};
+use crate::fields::FieldId;
 use crate::ide::{Focus, Ide};
 use crate::panels::{PanelLine, Tone};
 use crate::target::Target;
@@ -44,13 +46,13 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
 
     let state = ide.panels.get(active).copied().unwrap_or_default();
     let focused = ide.focus == Focus::Panel(active.to_string());
-    let lines = ide.panel_lines(active, state.scroll, visible);
+    let lines = shown_lines(ide, active, (state.scroll, visible));
 
     for (slot, line) in lines.iter().enumerate() {
         let row = Rect::new(panel.x, panel.y + slot as f32 * line_height, panel.w, line_height).intersect(&panel);
         let index = state.scroll + slot;
 
-        if state.selected == Some(index) {
+        if state.selection().is_some_and(|rows| rows.contains(&index)) {
             painter.fill(row, if focused { painter.theme.selection } else { painter.theme.hover });
         }
 
@@ -60,10 +62,37 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
         painter.scene.hit(row, target);
     }
 
+    if active == "terminal" {
+        paint_command(ide, painter, (panel, visible, focused));
+    }
+
     if lines.is_empty() {
         let row = Rect::new(panel.x, panel.y + 6.0, panel.w, painter.metrics.row);
         painter.ui_text(row, row.x + PADDING, empty_text(active), painter.theme.text_dim);
     }
+}
+
+fn shown_lines(ide: &Ide, active: &str, (scroll, visible): (usize, usize)) -> Vec<PanelLine> {
+    let mut lines = ide.panel_lines(active, scroll, visible);
+
+    if active == "terminal" && !ide.terminal.input.is_empty() && scroll + lines.len() > ide.terminal.lines.len() {
+        // What is typed is painted as a field, over this row.
+        lines.last_mut().into_iter().for_each(|line| line.text.truncate("\u{276F} ".len()));
+    }
+
+    lines
+}
+
+/// The command line of the terminal, over its last row.
+fn paint_command(ide: &Ide, painter: &mut Painter, (panel, visible, focused): (Rect, usize, bool)) {
+    let first = ide.panels.get("terminal").map_or(0, |state| state.scroll);
+    let Some(slot) = ide.terminal.lines.len().checked_sub(first).filter(|slot| *slot < visible) else {
+        return;
+    };
+    let (line, cell) = (painter.metrics.line, painter.metrics.cell);
+    let left = panel.x + PADDING + 2.0 * cell;
+    let area = Rect::new(left, panel.y + slot as f32 * line, panel.right() - left, line).intersect(&panel);
+    text_field::paint_message(painter, area, &ide.terminal.input, FieldLook { id: FieldId::Command, focused, hint: "" });
 }
 
 fn empty_text(window: &str) -> &'static str {

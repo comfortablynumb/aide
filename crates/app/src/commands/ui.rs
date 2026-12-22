@@ -91,7 +91,7 @@ fn layout_json(ide: &Ide) -> Value {
         "right": area(aide_ui::DockSide::Right),
         "bottom": area(aide_ui::DockSide::Bottom),
         "distraction_free": ide.dock.is_distraction_free(),
-        "popup": ide.popup.as_ref().map(|popup| json!({ "title": popup.title(), "query": popup.query, "rows": popup.items.len() })),
+        "popup": ide.popup.as_ref().map(|popup| json!({ "title": popup.title(), "query": popup.query.as_str(), "rows": popup.items.len() })),
     })
 }
 

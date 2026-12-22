@@ -3,6 +3,8 @@
 
 use super::icons::Icon;
 use super::painter::Painter;
+use super::text_field::{self, FieldLook};
+use crate::fields::FieldId;
 use crate::git::{GitPane, GitTab};
 use crate::ide::{Focus, Ide};
 use crate::panels::PanelLine;
@@ -207,19 +209,9 @@ fn paint_message(ide: &Ide, painter: &mut Painter) {
     let typing = ui.typing && ide.focus == Focus::Panel("git".into());
     painter.fill(Rect::new(field.x, field.bottom() - 1.0, field.w, 1.0), if typing { painter.theme.accent } else { painter.theme.border });
     let hint = "Commit message (Enter commits)";
-    let shown = super::form::tail(painter, &ui.message, field.w - 20.0);
-
-    match ui.message.is_empty() {
-        true => painter.ui_text(field, field.x + 8.0, hint, painter.theme.text_dim),
-        false => painter.ui_text(field, field.x + 8.0, &shown, painter.theme.text),
-    }
-
-    if typing {
-        let caret = field.x + 8.0 + painter.ui_width(&shown);
-        painter.fill(Rect::new(caret + 1.0, field.y + 4.0, 2.0, field.h - 9.0), painter.theme.caret);
-    }
-
     painter.scene.hit(rects.message, Target::GitMessage);
+    let area = Rect::new(field.x + 8.0, field.y, field.w - 16.0, field.h);
+    text_field::paint(painter, area, &ui.message, FieldLook { id: FieldId::CommitMessage, focused: typing, hint });
     painter.scene.node("git-message", if ui.message.is_empty() { hint } else { &ui.message }, rects.message);
     let button = Rect::new(rects.commit.x, rects.commit.y + 5.0, rects.commit.w - 6.0, rects.commit.h - 9.0);
     painter.fill(button, painter.theme.accent);
