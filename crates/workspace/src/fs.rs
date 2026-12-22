@@ -98,6 +98,9 @@ impl FileSystem for RealFs {
 #[derive(Debug, Default)]
 pub struct MemoryFs {
     files: Mutex<BTreeMap<String, Vec<u8>>>,
+    /// Counts writes; the count at its last write stands for the time
+    /// a file was modified.
+    written: Mutex<(u64, BTreeMap<String, u64>)>,
 }
 
 impl MemoryFs {
@@ -132,7 +135,12 @@ impl FileSystem for MemoryFs {
     }
 
     fn write(&self, path: &str, content: &[u8]) -> Result<(), WorkspaceError> {
-        self.files.lock().unwrap().insert(normalize_path(path), content.to_vec());
+        let path = normalize_path(path);
+        let mut written = self.written.lock().unwrap();
+        written.0 += 1;
+        let count = written.0;
+        written.1.insert(path.clone(), count);
+        self.files.lock().unwrap().insert(path, content.to_vec());
         Ok(())
     }
 
@@ -140,7 +148,8 @@ impl FileSystem for MemoryFs {
         let path = normalize_path(path);
 
         if let Some(content) = self.files.lock().unwrap().get(&path) {
-            return Ok(FileStat { kind: FileKind::File, len: content.len() as u64, modified_ms: 0 });
+            let modified_ms = self.written.lock().unwrap().1.get(&path).copied().unwrap_or(0);
+            return Ok(FileStat { kind: FileKind::File, len: content.len() as u64, modified_ms });
         }
 
         if self.is_dir(&path) {

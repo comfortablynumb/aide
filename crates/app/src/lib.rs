@@ -14,6 +14,7 @@ mod complete;
 mod coverage;
 pub mod debug;
 pub mod dev;
+mod disk;
 mod error;
 mod fileops;
 mod find;

@@ -5,7 +5,6 @@ use crate::ide::{Focus, Ide};
 use crate::panels::{PanelLine, Tone};
 use crate::run::Location;
 use aide_process::{CommandSpec, ProcessHost};
-use aide_text::Edit;
 use aide_vcs::{diff_args, parse_marks, parse_status, DiffTarget, FileState, LineMark, Status, StatusEntry, STATUS_ARGS};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -163,18 +162,8 @@ impl Ide {
     /// Gives unmodified tabs the text their file now has on disk.
     pub(crate) fn reload_clean_tabs(&mut self) {
         for index in 0..self.editors.tabs.len() {
-            let Some(document) = self.editors.document(index).filter(|document| !document.buffer().is_dirty()) else {
-                continue;
-            };
-            let disk = document.path.as_ref().and_then(|path| self.services.fs.read_to_string(path).ok());
-            let (current, end) = (document.buffer().text(), document.rope().len_chars());
-
-            if let Some(disk) = disk.filter(|disk| *disk != current) {
-                let applied = self.apply_edits_to_tab(index, vec![Edit::new(0, end, &disk)]).is_ok();
-
-                if let Some((document, _)) = self.editors.pair_mut(index).filter(|_| applied) {
-                    document.mark_saved();
-                }
+            if self.editors.document(index).is_some_and(|document| !document.buffer().is_dirty()) {
+                self.reload_tab(index);
             }
         }
     }

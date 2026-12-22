@@ -80,6 +80,7 @@ fn register_clipboard(registry: &mut Registry<Ide>) {
         ide.edit(if whole_line { EditorAction::DeleteLine } else { EditorAction::Insert(String::new()) });
         Ok(())
     });
+    register_disk_tools(registry);
     let paste = ToolSpec::new("editor.paste", Level::Edit, "Pastes the clipboard at every caret.").command("Paste");
     registry.add(paste, |ide: &mut Ide, _: NoArgs| {
         if let Some(text) = ide.services.clipboard.get() {
@@ -120,4 +121,24 @@ fn copy_selection(ide: &mut Ide) -> bool {
 
     ide.services.clipboard.set(&text);
     true
+}
+
+/// The file of the active tab and whether it was changed outside AIDE.
+fn disk_state(ide: &mut Ide) -> serde_json::Value {
+    ide.check_disk();
+    let path = ide.editors.active_document().and_then(|document| document.path.clone());
+    serde_json::json!({ "path": path, "changed_on_disk": ide.changed_on_disk().is_some(), "notice": ide.disk_notice() })
+}
+
+fn register_disk_tools(registry: &mut Registry<Ide>) {
+    let state = "Looks at the files of the open tabs now and tells whether the file of the active tab was changed outside AIDE.";
+    registry.add(ToolSpec::new("editor.disk_state", Level::Read, state), |ide: &mut Ide, _: NoArgs| Ok(disk_state(ide)));
+    let reload = "The file of the active tab was changed outside AIDE: gives the tab the text of the file (one undoable edit).";
+    registry.add(ToolSpec::new("editor.reload_from_disk", Level::Edit, reload).command("Reload File from Disk"), |ide: &mut Ide, _: NoArgs| {
+        ide.reload_changed_file().map_err(aide_tools::ToolError::failed)
+    });
+    let keep = "The file of the active tab was changed outside AIDE: keeps the text of the tab, which then counts as unsaved.";
+    registry.add(ToolSpec::new("editor.keep_my_version", Level::Edit, keep).command("Keep My Version of the File"), |ide: &mut Ide, _: NoArgs| {
+        ide.keep_changed_file().map_err(aide_tools::ToolError::failed)
+    });
 }

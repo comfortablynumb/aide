@@ -4,6 +4,7 @@ mod agent;
 mod agent_term;
 mod assist;
 mod debug;
+mod disk_bar;
 mod editor;
 mod form;
 mod git;
@@ -77,6 +78,8 @@ impl Ide {
             true => agent::paint(self, &mut painter),
             false => editor::paint(self, &mut painter),
         }
+
+        disk_bar::paint(self, &mut painter);
 
         laps.lap("paint.editor");
         painter.scene.set_layer(self.side_layer(aide_ui::DockSide::Bottom));
@@ -179,6 +182,8 @@ impl Ide {
         area.take_top(TAB_BAR_HEIGHT);
         self.sync_agent_page();
         self.layout_agent(area);
+        let asks = self.changed_on_disk().is_some() && !self.agent.page.shown;
+        self.geometry.disk_bar = asks.then(|| area.take_top(crate::disk::BAR_HEIGHT));
         self.editors.clamp_views();
         let split = self.editors.split;
         let (focused, other) = split_areas(area, split);

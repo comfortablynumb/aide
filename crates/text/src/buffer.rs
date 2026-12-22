@@ -91,6 +91,11 @@ impl Buffer {
         self.history.break_group();
     }
 
+    /// The text is no longer what the file holds, whatever was typed.
+    pub fn mark_unsaved(&mut self) {
+        self.saved_version = None;
+    }
+
     /// Content as it should be written to disk, with original line endings.
     pub fn text_for_save(&self) -> String {
         let text = self.rope.to_string();

@@ -91,6 +91,8 @@ pub enum Target {
     /// row that can be clicked, the message field, an agent to choose.
     AgentTab,
     AgentArea,
+    /// The bar that asks what to do with a file changed outside AIDE.
+    DiskBar,
     AgentRow(usize),
     AgentInput,
     AgentChoice(usize),
@@ -167,6 +169,7 @@ impl Target {
                 | Target::DebugPane(_)
                 | Target::AgentArea
                 | Target::AgentInput
+                | Target::DiskBar
                 | Target::GitMessage
                 | Target::GitArrow(_)
                 | Target::GitPane(_)

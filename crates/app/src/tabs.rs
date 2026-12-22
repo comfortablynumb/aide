@@ -29,6 +29,8 @@ pub struct Editors {
     pub(crate) previews: crate::markdown::Previews,
     /// Background parsing of the large documents.
     pub(crate) syntax: crate::syntax::SyntaxJobs,
+    /// Files of the open documents that were written outside AIDE.
+    pub(crate) disk: crate::disk::DiskWatch,
     pub tabs: Vec<Tab>,
     pub active: Option<usize>,
     pub split: Option<Split>,

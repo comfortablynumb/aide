@@ -50,11 +50,13 @@ struct TreeEntry {
 fn register_workspace(registry: &mut Registry<Ide>) {
     let open = ToolSpec::new("workspace.open_folder", Level::Edit, "Opens a folder as the workspace and scans it (gitignore-aware).");
     registry.add(open, |ide: &mut Ide, args: PathArgs| ide.open_folder(&args.path).map_err(fail));
-    let reload = ToolSpec::new("workspace.reload", Level::Edit, "Rescans the workspace folder from disk.").command("Reload All from Disk");
-    registry.add(reload, |ide: &mut Ide, _: NoArgs| {
-        let root = root_of(ide)?;
-        ide.open_folder(&root).map_err(fail)
-    });
+    let reload = ToolSpec::new(
+        "workspace.reload",
+        Level::Edit,
+        "Reads the workspace folder again from disk: the tree keeps its open folders, and open files changed outside AIDE are noticed.",
+    )
+    .command("Reload All from Disk");
+    registry.add(reload, |ide: &mut Ide, _: NoArgs| ide.reload_workspace().map_err(ToolError::failed));
     let info = ToolSpec::new("workspace.info", Level::Read, "Workspace root, file count, project markers, open files and known languages.");
     registry.add(info, |ide: &mut Ide, _: NoArgs| Ok(workspace_info(ide)));
     let roots = ToolSpec::new("workspace.list_roots", Level::Read, "Lists the workspace root folders.");
@@ -63,10 +65,6 @@ fn register_workspace(registry: &mut Registry<Ide>) {
     registry.add(list, |ide: &mut Ide, args: ListArgs| list_files(ide, &args));
     let tree = ToolSpec::new("workspace.file_tree", Level::Read, "Lists the direct children of a directory, folders first.");
     registry.add(tree, |ide: &mut Ide, args: TreeArgs| file_tree(ide, args.path.as_deref()));
-}
-
-fn root_of(ide: &Ide) -> Result<String, ToolError> {
-    ide.workspace.as_ref().map(|workspace| workspace.root.clone()).ok_or_else(|| ToolError::failed("no folder is open"))
 }
 
 /// Resolves a tool path argument against the workspace root.

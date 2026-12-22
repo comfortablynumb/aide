@@ -109,6 +109,10 @@ impl Document {
         self.buffer.mark_saved();
     }
 
+    pub fn mark_unsaved(&mut self) {
+        self.buffer.mark_unsaved();
+    }
+
     /// Changes made since the last [`Document::take_changes`], oldest first.
     pub fn pending_changes(&self) -> &[Change] {
         &self.outbox

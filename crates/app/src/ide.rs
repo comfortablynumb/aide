@@ -67,6 +67,8 @@ pub struct Geometry {
     pub editor_area: Rect,
     /// The second pane of a split editor.
     pub other: Option<OtherPane>,
+    /// The bar that asks what to do with a file changed outside AIDE.
+    pub disk_bar: Option<Rect>,
 }
 
 /// Where the editor pane without keyboard focus is.
@@ -336,6 +338,7 @@ impl Ide {
         let mut document = Document::new(&text, config);
         document.set_sql_dialect(dialect);
         let index = self.editors.open(document);
+        self.stamp_tab(index);
         self.lsp_open(index);
         self.after_tab_change();
         Ok(index)
@@ -490,6 +493,7 @@ impl Ide {
         self.drain_debug_events();
         self.drain_agent_events();
         self.drain_agent_terminal();
+        self.watch_disk();
         self.drain_find_results();
         laps.lap("tick.debug_agent_find");
         self.drain_vcs();

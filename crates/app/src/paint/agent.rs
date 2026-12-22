@@ -30,7 +30,7 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
 }
 
 /// A text button of the header; returns its width.
-fn header_button(painter: &mut Painter, at: Point, height: f32, button: (&str, &str, Color)) -> f32 {
+pub(super) fn header_button(painter: &mut Painter, at: Point, height: f32, button: (&str, &str, Color)) -> f32 {
     let (label, command, color) = button;
     let width = painter.ui_width(label) + 2.0 * PADDING;
     let area = Rect::new(at.x, at.y + 4.0, width, height - 9.0);

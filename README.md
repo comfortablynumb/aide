@@ -273,6 +273,8 @@ Folders show a folder icon (open when expanded) and an arrow; files show a page 
 
 Right-click a file or folder (or press Shift+F10) for its menu: New File, New Folder, Find in Folder, Copy, Paste, Copy Path, Copy Relative Path, Rename, Delete, Open in Terminal and Reload from Disk. Arrow keys and Enter work in the menu; Escape or a click elsewhere closes it.
 
+**Reload from Disk** (also **Reload All from Disk** in Find Action, tool `workspace.reload`) reads the project folder again after files were added or removed outside AIDE. The tree stays as it is: open folders stay open and the selection stays, new files appear and deleted ones go; only a folder that no longer exists is forgotten. Open tabs stay too, and the ones whose file changed ask what to do (see [Files changed outside AIDE](#files-changed-outside-aide)).
+
 - New File takes a name that may include folders (`util/text.rs`) and opens the file.
 - Paste copies the copied file or folder into the selected folder; when the name is taken the copy is named `notes copy.md`, `notes copy 2.md`, ...
 - Rename moves open editors along with the file. Delete asks first (Enter deletes, Escape keeps), removes the file or folder from disk for good and closes its tabs.
@@ -298,6 +300,29 @@ Enter              strings.ToUpper(|)     tip: ToUpper(s string) string
 ### Editor tabs
 
 Right-click a tab for its menu: Close, Close Other Tabs, Close All Tabs, Close Tabs to the Left, Close Tabs to the Right, Close Unmodified Tabs, Copy Path, Save, Split Right and Select in Project Tree. The commands that close several tabs never close one with unsaved changes; the status bar says how many were kept, e.g. `Closed 3 tabs; kept 1 tab with unsaved changes`. They are also in Find Action and available to agents as `file.close_others`, `file.close_all`, `file.close_left`, `file.close_right`, `file.close_unmodified` and `file.copy_path`.
+
+### Files changed outside AIDE
+
+![A bar under the tabs says main.rs was changed outside AIDE and offers Reload from disk and Keep my version](docs/screens/changed-on-disk.png)
+
+When a file that is open in a tab is written by another program (another editor, a script, `git` in a terminal), the tab shows a bar under the tab row:
+
+```
+main.rs was changed outside AIDE. You have unsaved changes in it.   Reload from disk   Keep my version
+```
+
+- **Reload from disk** gives the tab the text of the file. It is one edit, so Ctrl+Z brings your text back.
+- **Keep my version** leaves the tab as it is and marks it unsaved; saving writes your text over the file. The same change is not asked about again.
+
+Nothing is replaced until you answer, and the second sentence only appears when the tab has unsaved changes. The files of the open tabs are looked at every two seconds while AIDE is in use, when its window gets the focus back, and on Reload from Disk; a file written again with the same text, and AIDE's own saves, are not reported. Both answers are in Find Action (**Reload File from Disk**, **Keep My Version of the File**) and are tools, with `editor.disk_state` to ask:
+
+```json
+{ "tool": "editor.disk_state", "arguments": {} }
+{ "path": "D:/work/app/src/main.rs", "changed_on_disk": true, "notice": "main.rs was changed outside AIDE." }
+{ "tool": "editor.reload_from_disk", "arguments": {} }
+```
+
+Two cases reload unmodified tabs without asking, because AIDE started the change itself: a Git checkout or rollback from the IDE, and an agent working in the [terminal of the Agent tab](#the-agents-own-program-in-a-terminal).
 
 ### Preferences
 

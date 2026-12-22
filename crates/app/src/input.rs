@@ -31,7 +31,14 @@ impl Ide {
             InputEvent::MouseMove { position } => return self.on_mouse_move(position),
             InputEvent::Scroll { position, dy, .. } => self.on_scroll(position, dy),
             InputEvent::Resize { width, height } => self.size = Point::new(width, height),
-            InputEvent::Focus(_) => self.input.pending_strokes.clear(),
+            InputEvent::Focus(focused) => {
+                self.input.pending_strokes.clear();
+
+                // Back from another program, which may have written files.
+                if focused {
+                    self.check_disk();
+                }
+            }
         }
 
         self.request_redraw();
@@ -335,7 +342,7 @@ impl Ide {
             Some(Target::SearchField { mask }) => self.search.editing_mask = mask,
             Some(Target::PopupArea | Target::MenuRow(_) | Target::MenuArea) | None => {}
             Some(Target::PrefRow(_) | Target::PrefStep { .. } | Target::PrefClose | Target::PrefArea | Target::PrefBackdrop) => {}
-            Some(Target::PrefCategory(_) | Target::ModalTitle(_) | Target::MemoryMeter) => {}
+            Some(Target::PrefCategory(_) | Target::ModalTitle(_) | Target::MemoryMeter | Target::DiskBar) => {}
             Some(Target::ShortcutRow(_) | Target::ShortcutFilter) => {}
             Some(target) => debug_assert!(target.is_debug() || target.is_git() || target.is_agent() || target.is_form(), "a click on {target:?} does nothing"),
         }

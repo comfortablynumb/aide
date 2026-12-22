@@ -47,6 +47,14 @@ impl ProjectTree {
         }
     }
 
+    /// Forgets the open folders and the selection that `exists` no
+    /// longer knows, after the folder was read again.
+    pub fn keep_existing(&mut self, exists: impl Fn(&str) -> bool) {
+        self.expanded.retain(|path| exists(path));
+        self.selected = self.selected.take().filter(|path| exists(path));
+        self.revision += 1;
+    }
+
     pub fn is_expanded(&self, path: &str) -> bool {
         self.expanded.contains(path)
     }
