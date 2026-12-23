@@ -2,6 +2,7 @@
 //! diff of the selected one on the right; the history in a second tab.
 
 mod actions;
+mod ignore;
 mod keys;
 mod load;
 mod operation;
@@ -15,6 +16,7 @@ use aide_ui::Rect;
 use aide_vcs::{Change, Commit, DiffRow, LineKind};
 use std::collections::BTreeSet;
 
+pub(crate) use ignore::unversioned_path;
 pub(crate) use load::Loads;
 pub use operation::{GitJob, GitPick};
 

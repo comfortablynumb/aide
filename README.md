@@ -853,6 +853,7 @@ Alt+0 opens it. It has two halves; drag the edge between them.
 - The **checkbox** of a row says what goes into the next commit: ticked is staged, a bar means some of it is. Click it (or press Space) to stage or unstage the file, or everything in the folder or group.
 - Under the tree, type the **commit message** and press Enter or **Commit**. What is ticked is committed; when nothing is ticked, every changed tracked file.
 - Double-click or Enter opens a file; the right button offers Jump to Source, Stage or Unstage, Rollback, Show History and Annotate.
+- **Add to .gitignore**, in the same menu on an unversioned file or folder, adds a line for exactly that path (`/notes/`) to the `.gitignore` at the root of the repository, creating it when there is none. Files Git already follows are not offered it, because ignoring has no effect on them. Agents: `vcs.ignore {"path": "notes"}`.
 
 **Right: the diff of the selected file**, read-only, against the last commit: the line numbers before and after, removed lines red, added lines green. **Previous** and **Next** step through the changes, **Whole File** shows the file around them, **Open** opens it in the editor. Binary files and files over 2 MB are named, not compared.
 
@@ -875,6 +876,7 @@ Commands in Find Action act on the selected row or the active file:
 |---|---|
 | Git: Commit... (Ctrl+K) | Asks for a message and commits the staged files, or every changed tracked file when nothing is staged |
 | Git: Stage File / Unstage File / Stage or Unstage Selected | `git add`, `git reset` |
+| Git: Add Selected to .gitignore | Ignores the unversioned file or folder selected |
 | Git: Rollback... / Rollback File | Restore from the last commit, with or without the question |
 | Git: Next Change / Previous Change / Show Whole File in Diff / Jump to Source | The buttons over the diff |
 | Git: Show Log / Show Changes / Refresh | The tabs, and reading the repository again |

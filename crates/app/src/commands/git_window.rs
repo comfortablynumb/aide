@@ -135,8 +135,28 @@ fn register_changes(registry: &mut Registry<Ide>) {
     });
 }
 
+/// The path from the root of the repository; a folder ends in a slash.
+fn path_to_ignore(ide: &Ide, path: &str) -> Option<String> {
+    let full = resolve_path(ide, path.trim_end_matches('/'));
+    let inside = full.strip_prefix(ide.vcs.root.as_deref()?)?.strip_prefix('/')?;
+    Some(if ide.is_folder(&full) { format!("{inside}/") } else { inside.to_string() })
+}
+
+fn register_ignore(registry: &mut Registry<Ide>) {
+    let selected = "Adds the unversioned file or folder selected in the Git tool window to the .gitignore of the repository.";
+    registry.add(ToolSpec::new("vcs.ignore_selected", Level::Edit, selected).command("Git: Add Selected to .gitignore"), |ide: &mut Ide, _: NoArgs| {
+        ide.ignore_selected().map_err(fail)
+    });
+    let ignore = "Adds an unversioned file or folder to the .gitignore of the repository; returns the line added.";
+    registry.add(ToolSpec::new("vcs.ignore", Level::Edit, ignore), |ide: &mut Ide, args: ChangeArgs| {
+        let path = path_to_ignore(ide, &args.path).ok_or_else(|| ToolError::failed("that path is not in the git repository"))?;
+        ide.ignore_path(&path).map_err(fail)
+    });
+}
+
 pub fn register(registry: &mut Registry<Ide>) {
     register_reads(registry);
     register_diff(registry);
     register_changes(registry);
+    register_ignore(registry);
 }

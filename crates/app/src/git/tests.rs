@@ -202,3 +202,30 @@ fn nothing_is_read_while_the_window_is_hidden() {
     assert_eq!(git.displayed_runs().len(), before);
     assert_eq!(ide.vcs.ui.diff.path.as_deref(), Some("src/a.rs"));
 }
+
+fn menu_labels(ide: &mut Ide, key: &str) -> Vec<String> {
+    let index = ide.git_rows().iter().position(|row| row.key == key).unwrap();
+    ide.open_git_menu(aide_ui::Point::new(5.0, 5.0), index);
+    ide.menu.as_ref().unwrap().items.iter().map(|item| item.label.clone()).collect()
+}
+
+#[test]
+fn unversioned_files_and_folders_are_added_to_gitignore_from_the_menu() {
+    let (mut ide, _) = ide();
+    let offered = "Add to .gitignore".to_string();
+    assert!(!menu_labels(&mut ide, "file:src/a.rs").contains(&offered) && !menu_labels(&mut ide, "group:unversioned").contains(&offered));
+    let row = menu_labels(&mut ide, "dir:unversioned:notes/").iter().position(|label| *label == offered).unwrap();
+    ide.click_menu(Some(Target::MenuRow(row)));
+    let ignored = |ide: &Ide| ide.services.fs.read_to_string("/w/.gitignore").unwrap();
+    assert_eq!(ignored(&ide), "/notes/\n");
+    let index = &ide.workspace.as_ref().unwrap().index;
+    assert!(index.contains("/w/.gitignore") && !index.contains("/w/notes/new.txt"));
+
+    // Through its tab when it is open; the same line only once.
+    ide.open_file("/w/.gitignore").unwrap();
+    ide.ignore_path("notes/new.txt").unwrap();
+    ide.ignore_path("notes/").unwrap();
+    assert_eq!(ignored(&ide), "/notes/\n/notes/new.txt\n");
+    assert_eq!(ide.editors.active_document().unwrap().buffer().text(), ignored(&ide));
+    assert!(ide.ignore_path("src/a.rs").unwrap_err().contains("not unversioned"));
+}

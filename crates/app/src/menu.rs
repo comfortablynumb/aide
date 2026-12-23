@@ -102,11 +102,14 @@ const WATCH_MENU: [(&str, &str, bool); 4] = [
     ("Remove Watch", "debug.remove_selected_watch", true),
     ("Evaluate Expression...", "debug.evaluate_expression", false),
 ];
+/// Only offered for what git does not know.
+const IGNORE: &str = "vcs.ignore_selected";
 /// What the right button offers on a row of the Git tool window's tree;
 /// the commands act on the selected row.
-const CHANGE_MENU: [(&str, &str, bool); 6] = [
+const CHANGE_MENU: [(&str, &str, bool); 7] = [
     ("Jump to Source", "vcs.open_change", false),
     ("Stage or Unstage", "vcs.toggle_staged", true),
+    ("Add to .gitignore", IGNORE, false),
     ("Rollback...", "vcs.rollback_prompt", false),
     ("Show History", "vcs.show_history", true),
     ("Annotate", "vcs.annotate", false),
@@ -282,7 +285,9 @@ impl Ide {
     pub(crate) fn open_git_menu(&mut self, origin: Point, index: usize) {
         if let Some(row) = self.git_rows().get(index) {
             self.select_git_row(&row.key);
-            self.menu = Some(ContextMenu::new(origin, &CHANGE_MENU));
+            let ignorable = crate::git::unversioned_path(row).is_some();
+            let rows: Vec<_> = CHANGE_MENU.iter().filter(|(_, command, _)| ignorable || *command != IGNORE).copied().collect();
+            self.menu = Some(ContextMenu::new(origin, &rows));
             self.request_redraw();
         }
     }
