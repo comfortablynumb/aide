@@ -168,6 +168,8 @@ aide samples --headless --mcp-port 47110
 aide samples --dev --mcp-port 47110        # measure AIDE itself, see Developer mode
 ```
 
+On Windows `aide.exe` is a window program, so no console opens beside it. It still prints to the terminal it was started from, but the shell does not wait for it: the prompt may come back before the text of `--help`. `aide --help | more` waits, and so do pipes and scripts that read its output.
+
 The `samples/` folder holds a small Rust, Go and C project, a sample plugin and a scripted agent to try everything on.
 
 ## Using the IDE

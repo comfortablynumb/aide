@@ -242,6 +242,20 @@ pub fn random_token() -> Result<String, String> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+/// Lets the program print to the terminal it was started from. On Windows
+/// it is a window program, which has no console of its own accord; output
+/// sent to a file or a pipe goes there as it is.
+#[cfg(windows)]
+pub fn attach_terminal() {
+    use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+    // SAFETY: takes no pointers; it fails harmlessly when there is no
+    // terminal or it is attached already.
+    unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
+#[cfg(not(windows))]
+pub fn attach_terminal() {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

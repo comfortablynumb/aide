@@ -125,8 +125,21 @@ fn parse_level(text: &str) -> Result<Level, String> {
     }
 }
 
+/// Says what is wrong with the command line; returns the process exit code.
+pub fn refuse(message: &str) -> i32 {
+    crate::platform::attach_terminal();
+    eprintln!("aide: {message}\n\n{USAGE}");
+    2
+}
+
 /// Runs the IDE as the options ask; returns the process exit code.
 pub fn run(options: Options, services: Services) -> i32 {
+    let windowed = !options.headless && options.screenshot.is_none();
+
+    if options.help || options.bridge || !windowed {
+        crate::platform::attach_terminal();
+    }
+
     if options.help {
         println!("{USAGE}");
         return 0;
@@ -135,8 +148,6 @@ pub fn run(options: Options, services: Services) -> i32 {
     if options.bridge {
         return exit_code(run_stdio_bridge(&services));
     }
-
-    let windowed = !options.headless && options.screenshot.is_none();
 
     // A project that is open already: its window comes to the front.
     if windowed && options.folder.as_ref().is_some_and(|folder| crate::taskbar::hand_over(&services, folder)) {
@@ -186,6 +197,7 @@ fn exit_code(result: Result<(), String>) -> i32 {
     match result {
         Ok(()) => 0,
         Err(message) => {
+            crate::platform::attach_terminal();
             eprintln!("aide: {message}");
             1
         }
