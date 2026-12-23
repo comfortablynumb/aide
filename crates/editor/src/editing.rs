@@ -68,7 +68,7 @@ pub(crate) fn commit(ctx: &mut Ctx, transaction: &Transaction, after: SelectionS
     }
 
     ctx.view.selections = after.clamped(ctx.doc.rope().len_chars());
-    ctx.view.folds.follow(&ctx.doc.pending_changes()[known..]);
+    ctx.view.follow(&ctx.doc.pending_changes()[known..]);
     ctx.view.reveal_cursor(ctx.doc.rope());
     changed
 }

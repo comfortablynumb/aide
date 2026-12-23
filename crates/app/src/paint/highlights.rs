@@ -7,7 +7,7 @@ use super::painter::Painter;
 use crate::ide::Ide;
 use aide_editor::matching_bracket;
 use aide_text::RopeExt;
-use aide_ui::{Color, Rect};
+use aide_ui::Color;
 use std::ops::Range;
 
 /// Selections of this many characters show where else their text is.
@@ -34,7 +34,7 @@ pub(super) fn paint(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
         let (found, same) = (painter.theme.warning.with_alpha(70), painter.theme.accent.with_alpha(50));
 
         for line in frame.lines() {
-            let text = frame.document.rope().line_prefix(line, frame.shown_chars());
+            let text = frame.document.rope().line_prefix(line, frame.shown_chars(line));
             let (places, color) = match (marks, &selected) {
                 (Some(marks), _) => (marks.pattern.find_iter(&text).map(|hit| hit.range()).filter(|hit| !hit.is_empty()).collect(), found),
                 (None, Some(needle)) => (places_of(&text, needle), same),
@@ -56,9 +56,9 @@ fn paint_places(frame: &EditorFrame, painter: &mut Painter, (line, text, places)
 }
 
 fn fill_cells(frame: &EditorFrame, painter: &mut Painter, (line, columns): (usize, Range<usize>), color: Color) {
-    let metrics = painter.metrics;
-    let (x0, x1) = (frame.column_x(line, columns.start, &metrics), frame.column_x(line, columns.end, &metrics));
-    painter.fill(Rect::new(x0, frame.line_y(line, &metrics), x1 - x0, metrics.line).intersect(&frame.text), color);
+    for span in frame.spans(line, columns, &painter.metrics) {
+        painter.fill(span, color);
+    }
 }
 
 fn paint_brackets(frame: &EditorFrame, painter: &mut Painter) {

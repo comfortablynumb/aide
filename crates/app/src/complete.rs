@@ -109,7 +109,8 @@ impl Ide {
         let anchor = crate::assist::word_start(rope, caret);
         let prefix = rope.slice(anchor..caret).to_string();
         let typing = rope.slice(anchor..word_end(rope, caret)).to_string();
-        let items = nearby_words(rope, rope.offset_to_point(caret).line, &typing);
+        let mut items = nearby_words(rope, rope.offset_to_point(caret).line, &typing);
+        items.extend(self.snippet_completions());
         let shown = crate::assist::filter_items(&items, &prefix);
         let path = document.path.clone().unwrap_or_default();
         self.lsp.completion = (!shown.is_empty()).then_some(Completion { path, items, shown, selected: 0, anchor });

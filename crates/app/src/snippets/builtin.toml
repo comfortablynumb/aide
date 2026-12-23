@@ -1,0 +1,600 @@
+# Snippets that come with AIDE. A tab is one step of indentation.
+
+# rust
+["rust".fn]
+description = "function"
+body = '''
+fn ${1:name}(${2}) {
+	$0
+}'''
+["rust".pfn]
+description = "public function"
+body = '''
+pub fn ${1:name}(${2}) -> ${3:Result<(), Error>} {
+	$0
+}'''
+["rust".main]
+description = "main function"
+body = '''
+fn main() {
+	$0
+}'''
+["rust".if]
+description = "if block"
+body = '''
+if ${1:condition} {
+	$0
+}'''
+["rust".iflet]
+description = "if let"
+body = '''
+if let ${1:Some(value)} = ${2:option} {
+	$0
+}'''
+["rust".letelse]
+description = "let ... else"
+body = '''
+let ${1:Some(value)} = ${2:option} else {
+	${3:return};
+};$0'''
+["rust".match]
+description = "match with two arms"
+body = '''
+match ${1:value} {
+	${2:pattern} => ${3:result},
+	_ => $0,
+}'''
+["rust".for]
+description = "for loop"
+body = '''
+for ${1:item} in ${2:items} {
+	$0
+}'''
+["rust".while]
+description = "while loop"
+body = '''
+while ${1:condition} {
+	$0
+}'''
+["rust".loop]
+description = "endless loop"
+body = '''
+loop {
+	$0
+}'''
+["rust".struct]
+description = "struct"
+body = '''
+#[derive(Debug, Clone)]
+struct ${1:Name} {
+	${2:field}: ${3:String},
+}$0'''
+["rust".enum]
+description = "enum"
+body = '''
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ${1:Name} {
+	${2:Variant},
+}$0'''
+["rust".impl]
+description = "impl block"
+body = '''
+impl ${1:Type} {
+	$0
+}'''
+["rust".implfor]
+description = "impl of a trait"
+body = '''
+impl ${1:Trait} for ${2:Type} {
+	$0
+}'''
+["rust".trait]
+description = "trait"
+body = '''
+trait ${1:Name} {
+	fn ${2:method}(&self);$0
+}'''
+["rust".test]
+description = "test function"
+body = '''
+#[test]
+fn ${1:it_works}() {
+	$0
+}'''
+["rust".tests]
+description = "module of tests"
+body = '''
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn ${1:it_works}() {
+		$0
+	}
+}'''
+["rust".println]
+description = "print a line"
+body = '''
+println!("${1:{\}}", ${2:value});$0'''
+["rust".derive]
+description = "derive attribute"
+body = '''
+#[derive(${1:Debug, Clone})]$0'''
+
+# go
+["go".main]
+description = "package with a main function"
+body = '''
+package main
+
+import "fmt"
+
+func main() {
+	fmt.Println("${1:hello}")$0
+}'''
+["go".func]
+description = "function"
+body = '''
+func ${1:name}(${2}) ${3:error} {
+	$0
+}'''
+["go".meth]
+description = "method"
+body = '''
+func (${1:r} *${2:Receiver}) ${3:Name}(${4}) ${5:error} {
+	$0
+}'''
+["go".if]
+description = "if block"
+body = '''
+if ${1:condition} {
+	$0
+}'''
+["go".iferr]
+description = "return on error"
+body = '''
+if err != nil {
+	return ${1:err}
+}$0'''
+["go".for]
+description = "for loop"
+body = '''
+for ${1:i} := 0; $1 < ${2:n}; $1++ {
+	$0
+}'''
+["go".forr]
+description = "for range"
+body = '''
+for ${1:_}, ${2:value} := range ${3:values} {
+	$0
+}'''
+["go".switch]
+description = "switch"
+body = '''
+switch ${1:value} {
+case ${2:one}:
+	$0
+default:
+}'''
+["go".select]
+description = "select"
+body = '''
+select {
+case ${1:value} := <-${2:channel}:
+	$0
+case <-${3:ctx}.Done():
+}'''
+["go".struct]
+description = "struct type"
+body = '''
+type ${1:Name} struct {
+	${2:Field} ${3:string}
+}$0'''
+["go".interface]
+description = "interface type"
+body = '''
+type ${1:Name} interface {
+	${2:Method}() ${3:error}
+}$0'''
+["go".gofunc]
+description = "goroutine"
+body = '''
+go func() {
+	$0
+}()'''
+["go".deferfunc]
+description = "deferred function"
+body = '''
+defer func() {
+	$0
+}()'''
+["go".test]
+description = "test function"
+body = '''
+func Test${1:Name}(t *testing.T) {
+	$0
+}'''
+["go".ttest]
+description = "table of test cases"
+body = '''
+func Test${1:Name}(t *testing.T) {
+	cases := []struct {
+		name string
+		in   ${2:string}
+		want ${3:string}
+	}{
+		{"${4:first}", $5, $6},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := ${7:f}(c.in); got != c.want {
+				t.Errorf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+}$0'''
+["go".bench]
+description = "benchmark"
+body = '''
+func Benchmark${1:Name}(b *testing.B) {
+	for i := 0; i < b.N; i++ {
+		$0
+	}
+}'''
+
+# c, cpp
+["c, cpp".main]
+description = "main function"
+body = '''
+int main(int argc, char *argv[]) {
+	$0
+	return 0;
+}'''
+["c, cpp".inc]
+description = "#include <...>"
+body = '''
+#include <${1:stdio.h}>$0'''
+["c, cpp".incl]
+description = "#include \"...\""
+body = '''
+#include "${1:header.h}"$0'''
+["c, cpp".guard]
+description = "include guard"
+body = '''
+#ifndef ${1:HEADER_H}
+#define $1
+
+$0
+
+#endif'''
+["c, cpp".if]
+description = "if block"
+body = '''
+if (${1:condition}) {
+	$0
+}'''
+["c, cpp".for]
+description = "for loop"
+body = '''
+for (int ${1:i} = 0; $1 < ${2:n}; $1++) {
+	$0
+}'''
+["c, cpp".while]
+description = "while loop"
+body = '''
+while (${1:condition}) {
+	$0
+}'''
+["c, cpp".do]
+description = "do ... while"
+body = '''
+do {
+	$0
+} while (${1:condition});'''
+["c, cpp".switch]
+description = "switch"
+body = '''
+switch (${1:value}) {
+case ${2:1}:
+	$0
+	break;
+default:
+	break;
+}'''
+["c, cpp".struct]
+description = "struct"
+body = '''
+struct ${1:name} {
+	${2:int field};
+};$0'''
+
+# c
+["c".fn]
+description = "function"
+body = '''
+${1:void} ${2:name}(${3:void}) {
+	$0
+}'''
+["c".typedef]
+description = "typedef of a struct"
+body = '''
+typedef struct {
+	${2:int field};
+} ${1:Name};$0'''
+["c".printf]
+description = "printf"
+body = '''
+printf("${1:%d}\n", ${2:value});$0'''
+
+# cpp
+["cpp".class]
+description = "class"
+body = '''
+class ${1:Name} {
+public:
+	$1();$0
+
+private:
+};'''
+["cpp".forr]
+description = "for over a range"
+body = '''
+for (const auto &${1:item} : ${2:items}) {
+	$0
+}'''
+["cpp".cout]
+description = "std::cout"
+body = '''
+std::cout << ${1:value} << std::endl;$0'''
+
+# python
+["python".def]
+description = "function"
+body = '''
+def ${1:name}(${2}):
+	$0'''
+["python".class]
+description = "class"
+body = '''
+class ${1:Name}:
+	def __init__(self${2}):
+		$0'''
+["python".if]
+description = "if block"
+body = '''
+if ${1:condition}:
+	$0'''
+["python".for]
+description = "for loop"
+body = '''
+for ${1:item} in ${2:items}:
+	$0'''
+["python".while]
+description = "while loop"
+body = '''
+while ${1:condition}:
+	$0'''
+["python".try]
+description = "try ... except"
+body = '''
+try:
+	${2:pass}
+except ${1:Exception} as error:
+	$0'''
+["python".with]
+description = "with block"
+body = '''
+with ${1:open(path)} as ${2:file}:
+	$0'''
+["python".main]
+description = "main guard"
+body = '''
+if __name__ == "__main__":
+	${1:main()}$0'''
+
+# javascript, typescript
+["javascript, typescript".fn]
+description = "function"
+body = '''
+function ${1:name}(${2}) {
+	$0
+}'''
+["javascript, typescript".arrow]
+description = "arrow function"
+body = '''
+const ${1:name} = (${2}) => {
+	$0
+};'''
+["javascript, typescript".if]
+description = "if block"
+body = '''
+if (${1:condition}) {
+	$0
+}'''
+["javascript, typescript".for]
+description = "for loop"
+body = '''
+for (let ${1:i} = 0; $1 < ${2:items}.length; $1++) {
+	$0
+}'''
+["javascript, typescript".forof]
+description = "for ... of"
+body = '''
+for (const ${1:item} of ${2:items}) {
+	$0
+}'''
+["javascript, typescript".try]
+description = "try ... catch"
+body = '''
+try {
+	$0
+} catch (error) {
+	${1:console.error(error);}
+}'''
+["javascript, typescript".class]
+description = "class"
+body = '''
+class ${1:Name} {
+	constructor(${2}) {
+		$0
+	}
+}'''
+["javascript, typescript".log]
+description = "console.log"
+body = '''
+console.log(${1:value});$0'''
+
+# java, csharp
+["java, csharp".if]
+description = "if block"
+body = '''
+if (${1:condition}) {
+	$0
+}'''
+["java, csharp".for]
+description = "for loop"
+body = '''
+for (int ${1:i} = 0; $1 < ${2:n}; $1++) {
+	$0
+}'''
+["java, csharp".while]
+description = "while loop"
+body = '''
+while (${1:condition}) {
+	$0
+}'''
+["java, csharp".class]
+description = "class"
+body = '''
+public class ${1:$TM_FILENAME_BASE} {
+	$0
+}'''
+
+# shell
+["shell".bash]
+description = "first line of a script"
+body = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+$0'''
+["shell".if]
+description = "if block"
+body = '''
+if [[ ${1:condition} ]]; then
+	$0
+fi'''
+["shell".for]
+description = "for loop"
+body = '''
+for ${1:item} in ${2:items}; do
+	$0
+done'''
+["shell".while]
+description = "while loop"
+body = '''
+while ${1:condition}; do
+	$0
+done'''
+["shell".case]
+description = "case"
+body = '''
+case "${1:value}" in
+${2:pattern})
+	$0
+	;;
+esac'''
+["shell".fn]
+description = "function"
+body = '''
+${1:name}() {
+	$0
+}'''
+
+# sql
+["sql".sel]
+description = "select"
+body = '''
+SELECT ${1:*}
+FROM ${2:table}
+WHERE ${3:condition};$0'''
+["sql".ins]
+description = "insert"
+body = '''
+INSERT INTO ${1:table} (${2:columns})
+VALUES (${3:values});$0'''
+["sql".upd]
+description = "update"
+body = '''
+UPDATE ${1:table}
+SET ${2:column} = ${3:value}
+WHERE ${4:condition};$0'''
+["sql".createt]
+description = "create table"
+body = '''
+CREATE TABLE ${1:name} (
+	id ${2:INTEGER} PRIMARY KEY,
+	$0
+);'''
+
+# html
+["html".html]
+description = "page"
+body = '''
+<!DOCTYPE html>
+<html lang="${1:en}">
+<head>
+	<meta charset="utf-8">
+	<title>${2:Title}</title>
+</head>
+<body>
+	$0
+</body>
+</html>'''
+["html".div]
+description = "div with a class"
+body = '''
+<div class="${1:name}">
+	$0
+</div>'''
+["html".link]
+description = "link"
+body = '''
+<a href="${1:url}">${2:text}</a>$0'''
+
+# markdown
+["markdown".link]
+description = "link"
+body = '''
+[${1:text}](${2:url})$0'''
+["markdown".image]
+description = "image"
+body = '''
+![${1:description}](${2:url})$0'''
+["markdown".code]
+description = "block of code"
+body = '''
+```${1:rust}
+$0
+```'''
+["markdown".table]
+description = "table"
+body = '''
+| ${1:Name} | ${2:Value} |
+| --- | --- |
+| $3 | $4 |$0'''
+["markdown".task]
+description = "task"
+body = '''
+- [ ] $0'''
+
+# dockerfile
+["dockerfile".from]
+description = "image to start from"
+body = '''
+FROM ${1:image}:${2:latest}
+WORKDIR ${3:/app}
+COPY . .
+$0'''

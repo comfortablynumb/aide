@@ -9,6 +9,8 @@ pub type DocId = u64;
 pub struct Tab {
     pub doc: DocId,
     pub view: View,
+    /// Kept before the others, and open when many are closed at once.
+    pub pinned: bool,
 }
 
 /// A second editor pane beside the active one.
@@ -31,6 +33,12 @@ pub struct Editors {
     pub(crate) syntax: crate::syntax::SyntaxJobs,
     /// Files of the open documents that were written outside AIDE.
     pub(crate) disk: crate::disk::DiskWatch,
+    /// The snippets offered in the documents.
+    pub(crate) snippets: crate::snippets::Snippets,
+    /// Two texts side by side, over the editors.
+    pub(crate) compare: crate::compare::ComparePage,
+    /// Merge conflicts of the documents in view.
+    pub(crate) conflicts: crate::conflicts::Conflicts,
     pub tabs: Vec<Tab>,
     pub active: Option<usize>,
     pub split: Option<Split>,
@@ -42,7 +50,7 @@ impl Editors {
     pub fn open(&mut self, document: Document) -> usize {
         self.next_id += 1;
         self.documents.insert(self.next_id, document);
-        self.tabs.push(Tab { doc: self.next_id, view: View::default() });
+        self.tabs.push(Tab { doc: self.next_id, view: View::default(), pinned: false });
         self.active = Some(self.tabs.len() - 1);
         self.tabs.len() - 1
     }
@@ -76,7 +84,7 @@ impl Editors {
         let Some(active) = self.active.filter(|_| self.split.is_none()) else {
             return false;
         };
-        let twin = Tab { doc: self.tabs[active].doc, view: self.tabs[active].view.clone() };
+        let twin = Tab { doc: self.tabs[active].doc, view: self.tabs[active].view.clone(), pinned: false };
         self.tabs.push(twin);
         self.split = Some(Split { other: active, active_on_right: true });
         self.active = Some(self.tabs.len() - 1);
@@ -147,7 +155,7 @@ impl Editors {
         let twins = self.tabs.iter_mut().enumerate().filter(|(other, tab)| *other != index && tab.doc == doc);
 
         for (_, tab) in twins {
-            tab.view.folds.follow(changes);
+            tab.view.follow(changes);
             tab.view.selections = tab.view.selections.map(|selection| Selection::new(follow(selection.anchor, changes), follow(selection.head, changes)));
         }
 

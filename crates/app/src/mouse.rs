@@ -66,8 +66,7 @@ impl Ide {
         let line = line_at(track, (thumb, position.y - self.input.grab), extent.2 - extent.1);
 
         if let Some((document, view)) = self.editors.active_pair_mut() {
-            view.scroll_line = view.folds.line_of_row(line);
-            view.clamp_scroll(document.rope());
+            view.scroll_to(view.folds.line_of_row(line), document.rope());
         }
     }
 
@@ -82,6 +81,17 @@ impl Ide {
         if let Some((document, view)) = index.and_then(|index| self.editors.pair_mut(index)) {
             view.scroll_columns(delta, document.rope());
         }
+    }
+
+    /// Wraps the lines of the active tab, or stops it. Returns whether
+    /// they are wrapped now.
+    pub fn toggle_word_wrap(&mut self) -> Option<bool> {
+        let (document, view) = self.editors.active_pair_mut()?;
+        let wraps = !view.wrap_choice.unwrap_or(document.settings.word_wrap);
+        view.wrap_choice = Some(wraps);
+        self.set_status(if wraps { "Word wrap on" } else { "Word wrap off" });
+        self.request_redraw();
+        Some(wraps)
     }
 
     /// Makes the code larger or smaller, for this window; `None` returns
@@ -238,6 +248,31 @@ mod tests {
         }
 
         assert!(ide.editors.tabs.is_empty());
+    }
+
+    #[test]
+    fn wrapped_lines_are_drawn_on_rows_and_clicked_there() {
+        let fs = MemoryFs::new().with_file("/w/a.txt", &format!("{}\nlast\n", "word ".repeat(100)));
+        let mut ide = Ide::new(test_services(fs));
+        ide.open_folder("/w").unwrap();
+        ide.open_file("/w/a.txt").unwrap();
+        ide.paint();
+        let second = |ide: &Ide| ide.scene.hits.iter().find(|hit| hit.target == Target::Gutter(1)).map(|hit| hit.rect.y).unwrap();
+        let unwrapped = second(&ide);
+        assert_eq!(ide.toggle_word_wrap(), Some(true));
+        ide.paint();
+        let view = ide.editors.active_view().unwrap();
+        let rows = view.rows_of(ide.editors.active_document().unwrap().rope(), 0);
+        assert!(rows.count() > 2, "{rows:?}");
+        assert_eq!(second(&ide), unwrapped + (rows.count() - 1) as f32 * ide.metrics.line);
+        let text = ide.geometry.editor_text;
+        let position = Point::new(text.x + 2.0 * ide.metrics.cell, text.y + 1.5 * ide.metrics.line);
+        ide.handle_input(InputEvent::MouseDown { position, button: MouseButton::Left, clicks: 1, modifiers: Modifiers::NONE });
+        assert_eq!(ide.editors.active_view().unwrap().selections.primary().head, rows.row(1).chars.start + 2);
+        ide.paint();
+        assert_eq!(ide.scene.caret.map(|caret| caret.y), Some(text.y + ide.metrics.line + 1.0));
+        ide.edit(aide_editor::EditorAction::Move { motion: aide_editor::Motion::Down, extend: false });
+        assert_eq!(ide.editors.active_view().unwrap().selections.primary().head, rows.row(2).chars.start + 2, "Down goes to the next row");
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use super::icons::Icon;
 use super::painter::Painter;
 use super::TAB_BAR_HEIGHT;
 use crate::ide::Ide;
@@ -14,6 +15,7 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
     painter.fill(bar, painter.theme.panel_bg);
     painter.fill(Rect::new(bar.x, bar.bottom() - 1.0, bar.w, 1.0), painter.theme.border);
     let left = bar.x + paint_agent_tab(ide, painter, bar);
+    let left = left + paint_compare_tab(ide, painter, Rect::new(left, bar.y, bar.right() - left, bar.h));
     let titles: Vec<String> = (0..ide.editors.tabs.len()).map(|index| tab_title(ide, index)).collect();
     let widths: Vec<f32> = titles.iter().map(|title| painter.ui_width(title) + PADDING * 2.0 + CLOSE_SIZE + 6.0).collect();
     let room = bar.right() - left;
@@ -75,6 +77,35 @@ fn paint_agent_tab(ide: &Ide, painter: &mut Painter, bar: Rect) -> f32 {
     width + 1.0
 }
 
+/// The tab of the Compare page, while two texts are compared. Returns
+/// its width.
+fn paint_compare_tab(ide: &Ide, painter: &mut Painter, bar: Rect) -> f32 {
+    let Some(compared) = &ide.editors.compare.compared else {
+        return 0.0;
+    };
+    let title = compared.title();
+    let width = painter.ui_width(&title) + PADDING * 2.0 + CLOSE_SIZE + 6.0;
+    let tab = Rect::new(bar.x, bar.y, width, bar.h - 1.0).intersect(&bar);
+
+    if ide.editors.compare.shown {
+        painter.fill(tab, painter.theme.editor_bg);
+        painter.fill(Rect::new(tab.x, tab.bottom() - 2.0, tab.w, 3.0), painter.theme.accent);
+    }
+
+    let color = if ide.editors.compare.shown { painter.theme.text } else { painter.theme.text_dim };
+    painter.ui_text(tab, tab.x + PADDING, &title, color);
+    painter.widget(tab, Target::CompareTab, "tab", &title);
+    let corner = corner_of(tab);
+    painter.ui_text_centered(corner, "\u{00D7}", painter.theme.text_dim);
+    painter.widget(corner, Target::Command("compare.close".into()), "button", "Close the comparison");
+    width
+}
+
+/// Where the close button or the pin of a tab is.
+fn corner_of(tab: Rect) -> Rect {
+    Rect::new(tab.right() - PADDING - CLOSE_SIZE + 4.0, tab.y + (tab.h - CLOSE_SIZE) / 2.0, CLOSE_SIZE, CLOSE_SIZE)
+}
+
 struct TabInfo<'a> {
     index: usize,
     title: &'a str,
@@ -92,7 +123,7 @@ fn tab_title(ide: &Ide, index: usize) -> String {
 }
 
 fn paint_tab(ide: &Ide, painter: &mut Painter, tab: Rect, info: TabInfo) {
-    let active = ide.editors.active == Some(info.index) && !ide.agent.page.shown;
+    let active = ide.editors.active == Some(info.index) && !ide.editors_covered();
 
     if active {
         painter.fill(tab, painter.theme.editor_bg);
@@ -106,9 +137,15 @@ fn paint_tab(ide: &Ide, painter: &mut Painter, tab: Rect, info: TabInfo) {
     let color = if active { painter.theme.text } else { painter.theme.text_dim };
     painter.ui_text(tab, tab.x + PADDING, info.title, color);
     painter.widget(tab, Target::Tab(info.index), "tab", info.title);
-    let close = Rect::new(tab.right() - PADDING - CLOSE_SIZE + 4.0, tab.y + (tab.h - CLOSE_SIZE) / 2.0, CLOSE_SIZE, CLOSE_SIZE);
-    painter.ui_text_centered(close, "\u{00D7}", painter.theme.text_dim);
-    painter.widget(close, Target::TabClose(info.index), "button", "Close tab");
+    let corner = corner_of(tab);
+
+    if ide.editors.tabs[info.index].pinned {
+        painter.icon(corner, Icon::Pin, painter.theme.text_dim);
+        return painter.widget(corner, Target::TabPin(info.index), "button", "Unpin tab");
+    }
+
+    painter.ui_text_centered(corner, "\u{00D7}", painter.theme.text_dim);
+    painter.widget(corner, Target::TabClose(info.index), "button", "Close tab");
 }
 
 #[cfg(test)]

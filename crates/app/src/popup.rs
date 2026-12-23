@@ -18,6 +18,10 @@ pub enum PopupAction {
     DebugOffer(bool),
     /// Shows the frames of this thread of the paused program.
     Thread(i64),
+    /// Show this file beside the one the popup was opened for.
+    Compare(String),
+    /// Put this snippet at the carets.
+    Snippet(String),
     /// Talk to this agent (its id among the choices).
     Agent(String),
 }
@@ -84,6 +88,10 @@ pub enum PopupMode {
     BreakpointCondition,
     /// Every breakpoint of the project.
     Breakpoints,
+    /// The snippets for the language of the file.
+    Snippets,
+    /// Files to compare one with.
+    Compare,
 }
 
 /// The Search Everywhere popup: a query, ranked results and a selection.
@@ -145,6 +153,8 @@ impl PopupMode {
             PopupMode::OpenProject => ("Folder, e.g. D:/work/app", "No such folder"),
             PopupMode::BreakpointCondition => ("Condition, e.g. i > 10 (empty: always stop)", "Enter keeps it; the program stops here only when it is true"),
             PopupMode::Breakpoints => ("Type to filter the breakpoints", "No breakpoint is set: click a line number to set one"),
+            PopupMode::Compare => ("Type to find the file to compare with", "No such file"),
+            PopupMode::Snippets => ("Type to filter the snippets", "There is no snippet for this kind of file"),
             PopupMode::SetValue => ("New value", "Enter changes the variable in the paused program"),
             PopupMode::Threads => ("Type to filter the threads", "No thread has that name"),
             PopupMode::Agents => ("Type to filter the agents", "No coding agent was found on this computer"),
@@ -184,6 +194,8 @@ impl Popup {
             PopupMode::SetValue => "Set Value",
             PopupMode::BreakpointCondition => "Breakpoint Condition",
             PopupMode::Breakpoints => "Breakpoints",
+            PopupMode::Snippets => "Insert Snippet",
+            PopupMode::Compare => "Compare With",
             PopupMode::WorkspaceSymbols => "Go to Symbol",
             PopupMode::NewFile => "New File",
             PopupMode::NewFolder => "New Folder",

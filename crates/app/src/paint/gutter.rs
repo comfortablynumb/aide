@@ -9,7 +9,7 @@ use crate::ide::Ide;
 use crate::target::Target;
 use aide_editor::{can_fold, guides_of};
 use aide_text::RopeExt;
-use aide_ui::{Point, Rect, TextSpan};
+use aide_ui::{Rect, TextSpan};
 
 /// Room for the folding arrows, right of the line numbers.
 pub(super) const FOLD_WIDTH: f32 = 14.0;
@@ -42,10 +42,10 @@ pub(super) fn paint_folded(frame: &EditorFrame, painter: &mut Painter) {
             continue;
         };
         let end = rope.line_text(line).trim_end().chars().count();
-        let x = frame.column_x(line, end, &metrics) + metrics.cell;
-        let mark = Rect::new(x, frame.line_y(line, &metrics) + 2.0, 3.0 * metrics.cell, metrics.line - 4.0).intersect(&frame.text);
+        let at = frame.place(line, end, &metrics);
+        let mark = Rect::new(at.x + metrics.cell, at.y + 2.0, 3.0 * metrics.cell, metrics.line - 4.0).intersect(&frame.text);
 
-        if mark.w > 0.0 {
+        if mark.w > 0.0 && mark.h > 0.0 {
             painter.fill(mark, painter.theme.hover);
             painter.ui_text_centered(mark, "...", painter.theme.text_dim);
             painter.widget(mark, Target::Fold(line), "folded", &format!("{} lines folded", fold.last - fold.first));
@@ -76,11 +76,11 @@ pub(super) fn paint_guides(frame: &EditorFrame, painter: &mut Painter) {
     let metrics = painter.metrics;
 
     for line in frame.lines() {
-        let y = frame.line_y(line, &metrics);
+        let (y, height) = (frame.line_y(line, &metrics), frame.line_height(line, &metrics));
 
         for cell in guides_of(frame.document.rope(), line, frame.tab_width()).filter(|cell| *cell >= frame.view.scroll_column) {
             let x = frame.text.x + (cell - frame.view.scroll_column) as f32 * metrics.cell;
-            painter.fill(Rect::new(x, y, 1.0, metrics.line).intersect(&frame.text), painter.theme.ruler);
+            painter.fill(Rect::new(x, y, 1.0, height).intersect(&frame.text), painter.theme.ruler);
         }
     }
 }
@@ -116,17 +116,14 @@ pub(super) fn paint_whitespace(frame: &EditorFrame, painter: &mut Painter, (line
     let gaps: Vec<(usize, String)> = hints.iter().map(|(cell, label)| (*cell, " ".repeat(label.chars().count()))).collect();
     let gaps: Vec<(usize, &str)> = gaps.iter().map(|(cell, gap)| (*cell, gap.as_str())).collect();
     let marks = vec![TextSpan { text: whitespace_of(text, frame.tab_width()), color }];
-    let spans = super::editor::clip_pieces(super::editor::with_hints(marks, &gaps, color), frame);
-
-    if spans.iter().any(|span| !span.text.trim().is_empty()) {
-        painter.code_line(Point::new(frame.text.x, frame.line_y(line, &painter.metrics)), frame.text, spans);
-    }
+    frame.paint_cells(painter, line, &super::editor::with_hints(marks, &gaps, color));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::services::test_services;
+    use aide_ui::Point;
     use aide_workspace::MemoryFs;
 
     #[test]

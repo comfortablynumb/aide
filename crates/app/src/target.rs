@@ -17,6 +17,11 @@ pub enum Target {
     GutterRun(usize),
     Tab(usize),
     TabClose(usize),
+    /// The pin of a pinned tab, in place of its close button.
+    TabPin(usize),
+    /// The tab of the Compare page, and its background.
+    CompareTab,
+    ComparePage,
     /// A row of the project tree.
     TreeRow(String),
     TreeArea,
@@ -103,6 +108,11 @@ pub enum Target {
     AgentArea,
     /// The bar that asks what to do with a file changed outside AIDE.
     DiskBar,
+    /// A button beside a merge conflict: the version it keeps.
+    Conflict {
+        index: usize,
+        keep: aide_vcs::Keep,
+    },
     /// The arrow or the mark that folds and unfolds the block of a line.
     Fold(usize),
     AgentRow(usize),
@@ -171,6 +181,7 @@ impl Target {
             Target::EditorText
                 | Target::Scrollbar
                 | Target::OtherPane
+                | Target::ComparePage
                 | Target::Gutter(_)
                 | Target::TreeArea
                 | Target::PopupArea

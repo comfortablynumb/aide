@@ -52,7 +52,7 @@ pub struct ContextMenu {
 }
 
 /// Rows of the Project tree's menu: label, command, starts a group.
-const TREE_MENU: [(&str, &str, bool); 11] = [
+const TREE_MENU: [(&str, &str, bool); 12] = [
     ("New File...", "project.new_file", false),
     ("New Folder...", "project.new_folder", false),
     ("Find in Folder...", "project.find_in_folder", true),
@@ -60,6 +60,7 @@ const TREE_MENU: [(&str, &str, bool); 11] = [
     ("Paste", "project.paste", false),
     ("Copy Path", "project.copy_path", false),
     ("Copy Relative Path", "project.copy_relative_path", false),
+    ("Compare With...", "project.compare", true),
     ("Rename...", "project.rename", true),
     ("Delete...", "project.delete", false),
     ("Open in Terminal", "project.open_in_terminal", true),
@@ -67,15 +68,18 @@ const TREE_MENU: [(&str, &str, bool); 11] = [
 ];
 
 /// Rows of an editor tab's menu; the commands act on the active tab.
-const TAB_MENU: [(&str, &str, bool); 10] = [
+const TAB_MENU: [(&str, &str, bool); 13] = [
     ("Close", "file.close", false),
     ("Close Other Tabs", "file.close_others", false),
     ("Close All Tabs", "file.close_all", false),
     ("Close Tabs to the Left", "file.close_left", false),
     ("Close Tabs to the Right", "file.close_right", false),
     ("Close Unmodified Tabs", "file.close_unmodified", false),
+    ("Pin or Unpin Tab", "window.toggle_pin", true),
     ("Copy Path", "file.copy_path", true),
     ("Save", "file.save", false),
+    ("Compare With...", "compare.ask", true),
+    ("Compare With Saved", "compare.with_saved", false),
     ("Split Right", "window.split_right", true),
     ("Select in Project Tree", "window.show_project", false),
 ];

@@ -74,4 +74,10 @@ bindings = [
   { keys = "ctrl+f5", command = "run.run" },
   { keys = "ctrl+shift+b", command = "run.build" },
   { keys = "shift+f5", command = "run.stop" },
+  { keys = "alt+z", command = "view.toggle_word_wrap" },
+  { keys = "ctrl+shift+pageup", command = "window.move_tab_left" },
+  { keys = "ctrl+shift+pagedown", command = "window.move_tab_right" },
+  { keys = "ctrl+k shift+enter", command = "window.toggle_pin" },
+  { keys = "ctrl+k ctrl+n", command = "editor.insert_snippet", when = "editor" },
+  { keys = "ctrl+k d", command = "compare.with_saved" },
 ]

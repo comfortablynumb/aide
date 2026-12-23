@@ -509,7 +509,7 @@ fn apply_transaction(document: &mut aide_editor::Document, view: &mut aide_edito
     let selections = EditSelections { before: view.selections.clone(), after: after.clone() };
     let known = document.pending_changes().len();
     document.edit(transaction, selections).map_err(crate::IdeError::other)?;
-    view.folds.follow(&document.pending_changes()[known..]);
+    view.follow(&document.pending_changes()[known..]);
     document.break_undo_group();
     view.selections = after.clamped(document.rope().len_chars());
     Ok(document.buffer().version())

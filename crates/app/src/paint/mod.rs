@@ -3,6 +3,8 @@
 mod agent;
 mod agent_term;
 mod assist;
+mod compare;
+mod conflicts;
 mod debug;
 mod disk_bar;
 mod editor;
@@ -29,6 +31,7 @@ mod welcome;
 
 use crate::ide::Ide;
 use crate::metrics::Metrics;
+use aide_editor::Wrap;
 use aide_ui::Rect;
 pub(crate) use editor::SCROLLBAR_WIDTH;
 use painter::Painter;
@@ -78,12 +81,14 @@ impl Ide {
         painter.scene.set_layer(aide_ui::Layer::Base);
         tabs::paint(self, &mut painter);
 
-        match self.agent.page.shown {
-            true => agent::paint(self, &mut painter),
-            false => editor::paint(self, &mut painter),
+        match (self.agent.page.shown, self.editors.compare.shown) {
+            (true, _) => agent::paint(self, &mut painter),
+            (_, true) => compare::paint(self, &mut painter),
+            _ => editor::paint(self, &mut painter),
         }
 
         disk_bar::paint(self, &mut painter);
+        conflicts::paint_bar(self, &mut painter);
 
         laps.lap("paint.editor");
         painter.scene.set_layer(self.side_layer(aide_ui::DockSide::Bottom));
@@ -201,8 +206,12 @@ impl Ide {
         area.take_top(TAB_BAR_HEIGHT);
         self.sync_agent_page();
         self.layout_agent(area);
-        let asks = self.changed_on_disk().is_some() && !self.agent.page.shown;
+        self.layout_compare(area);
+        let asks = self.changed_on_disk().is_some() && !self.editors_covered();
         self.geometry.disk_bar = asks.then(|| area.take_top(crate::disk::BAR_HEIGHT));
+        self.refresh_conflicts();
+        let conflicts = self.conflict_state().is_some() && !self.editors_covered();
+        self.geometry.conflict_bar = conflicts.then(|| area.take_top(crate::disk::BAR_HEIGHT));
         self.editors.clamp_views();
         let split = self.editors.split;
         let (focused, other) = split_areas(area, split);
@@ -222,6 +231,10 @@ impl Ide {
         area.take_right(editor::SCROLLBAR_WIDTH);
         view.visible_lines = ((area.h / metrics.line).floor() as usize).max(1);
         view.visible_columns = ((area.w / metrics.cell).floor() as usize).max(1);
+        let wraps = view.wrap_choice.unwrap_or(document.settings.word_wrap);
+        // A cell is left for white space at the end of a row.
+        let wrap = Wrap { width: view.visible_columns.saturating_sub(1), tab_width: document.settings.indent_width.max(1) };
+        view.set_wrap(wraps.then_some(wrap), document.rope());
         view.clamp_scroll(document.rope());
         area
     }

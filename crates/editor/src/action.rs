@@ -4,8 +4,10 @@ use crate::document::Document;
 use crate::editing::Ctx;
 use crate::expand::{self, Corner};
 use crate::folds::{self, Folds};
+use crate::snippet::{self, Snippet};
 use crate::view::View;
 use crate::{lines, multicursor, transform, typing};
+use aide_text::movement::VerticalMove;
 use aide_text::{movement, Rope, RopeExt, Selection, SelectionSet};
 
 /// Cursor motions shared by move and select commands.
@@ -87,6 +89,11 @@ pub enum EditorAction {
     /// Folds the block at the caret, or opens it.
     Fold,
     Unfold,
+    /// A snippet in place of the `typed` characters before each caret.
+    InsertSnippet {
+        snippet: Snippet,
+        typed: usize,
+    },
     /// The same for the block at the caret, or the one that begins at a line.
     ToggleFold(Option<usize>),
     FoldAll,
@@ -105,9 +112,11 @@ pub fn apply_action(doc: &mut Document, view: &mut View, action: EditorAction) -
         EditorAction::Delete => typing::delete_to(&mut ctx, movement::right),
         EditorAction::DeleteWordLeft => typing::delete_to(&mut ctx, movement::word_left),
         EditorAction::DeleteWordRight => typing::delete_to(&mut ctx, movement::word_right),
-        EditorAction::Tab => lines::tab(&mut ctx),
+        // Tab goes through the places of a snippet while one is filled in.
+        EditorAction::Tab => !snippet::step(&mut ctx, true) && lines::tab(&mut ctx),
         EditorAction::Indent => lines::indent(&mut ctx),
-        EditorAction::Outdent => lines::outdent(&mut ctx),
+        EditorAction::Outdent => !snippet::step(&mut ctx, false) && lines::outdent(&mut ctx),
+        EditorAction::InsertSnippet { snippet, typed } => snippet::insert(&mut ctx, &snippet, typed),
         EditorAction::DuplicateLine => lines::duplicate(&mut ctx),
         EditorAction::DeleteLine => lines::delete_lines(&mut ctx),
         EditorAction::MoveLinesUp => lines::move_lines(&mut ctx, -1),
@@ -136,7 +145,7 @@ fn restore(ctx: &mut Ctx, step: fn(&mut Document) -> Option<SelectionSet>) -> bo
     match step(ctx.doc) {
         Some(selections) => {
             ctx.view.selections = selections;
-            ctx.view.folds.follow(&ctx.doc.pending_changes()[known..]);
+            ctx.view.follow(&ctx.doc.pending_changes()[known..]);
             ctx.view.reveal_cursor(ctx.doc.rope());
             true
         }
@@ -238,6 +247,8 @@ fn select_range(ctx: &mut Ctx, range: std::ops::Range<usize>) {
 }
 
 fn collapse(ctx: &mut Ctx) {
+    ctx.view.tour = None;
+
     if ctx.view.selections.len() > 1 {
         ctx.view.selections.collapse_to_primary();
         return;
@@ -250,15 +261,15 @@ fn collapse(ctx: &mut Ctx) {
 fn move_all(ctx: &mut Ctx, motion: Motion, extend: bool) {
     let rope = ctx.doc.rope();
     let page = ctx.view.visible_lines.max(2) as isize - 1;
-    let folds = &ctx.view.folds;
-    ctx.view.selections = ctx.view.selections.map(|selection| move_one(rope, selection, MoveSpec { motion, extend, page, folds }));
+    let view = &*ctx.view;
+    ctx.view.selections = view.selections.map(|selection| move_one(rope, selection, MoveSpec { motion, extend, page, view }));
 }
 
 struct MoveSpec<'a> {
     motion: Motion,
     extend: bool,
     page: isize,
-    folds: &'a Folds,
+    view: &'a View,
 }
 
 /// How many lines of the text `rows` rows up or down are, given what is
@@ -270,6 +281,27 @@ fn lines_of(folds: &Folds, line: usize, rows: isize) -> isize {
         true => -1 - line as isize,
         false => folds.line_of_row(row as usize) as isize - line as isize,
     }
+}
+
+/// Moves up or down by rows of the view, keeping the goal column.
+fn move_rows(rope: &Rope, view: &View, (head, goal): (usize, Option<usize>), rows: isize) -> VerticalMove {
+    if view.wrap.is_none() {
+        return movement::vertical(rope, head, lines_of(&view.folds, rope.offset_to_point(head).line, rows), goal);
+    }
+
+    let (point, from) = (rope.offset_to_point(head), view.row_at(rope, head));
+    let row = view.rows_of(rope, from.line).row(from.row);
+    let cell = view.cell_of(rope, point);
+    let goal_column = goal.unwrap_or(cell - row.cells.start + row.indent);
+    let to = view.walk(rope, from, rows);
+
+    if to == from {
+        // There is no row further on: to the start or the end of the text.
+        return VerticalMove { offset: if rows < 0 { 0 } else { rope.len_chars() }, goal_column };
+    }
+
+    let cell = view.rows_of(rope, to.line).cell_at(to.row, goal_column);
+    VerticalMove { offset: rope.line_start(to.line) + view.column_at(rope, to.line, cell), goal_column }
 }
 
 fn move_one(rope: &Rope, selection: &Selection, spec: MoveSpec) -> Selection {
@@ -292,8 +324,7 @@ fn move_one(rope: &Rope, selection: &Selection, spec: MoveSpec) -> Selection {
     };
 
     if let Some(rows) = lines {
-        let delta = lines_of(spec.folds, rope.offset_to_point(head).line, rows);
-        let moved = movement::vertical(rope, head, delta, selection.goal_column);
+        let moved = move_rows(rope, spec.view, (head, selection.goal_column), rows);
         let mut result = selection.moved_to(moved.offset, spec.extend);
         result.goal_column = Some(moved.goal_column);
         return result;

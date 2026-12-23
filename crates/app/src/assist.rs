@@ -25,8 +25,8 @@ pub(crate) fn word_start(rope: &Rope, offset: usize) -> usize {
     start
 }
 
-/// Indices of the items matching `prefix`: those that start with it
-/// first, then those that contain it, then those that start with its
+/// Indices of the items matching `prefix`: the one it names in full
+/// first, then those that start with it, then those that contain it, then those that start with its
 /// first letter and have the others in order (`tup` finds `ToUpper`);
 /// each group in the server's order.
 pub(crate) fn filter_items(items: &[CompletionItem], prefix: &str) -> Vec<usize> {
@@ -37,9 +37,10 @@ pub(crate) fn filter_items(items: &[CompletionItem], prefix: &str) -> Vec<usize>
         .filter_map(|(index, item)| {
             let candidate = item.filter_text.to_lowercase();
             let rank = match () {
-                _ if candidate.starts_with(&needle) => 0,
-                _ if candidate.contains(&needle) => 1,
-                _ if candidate.chars().next() == needle.chars().next() && is_subsequence(&needle, &candidate) => 2,
+                _ if candidate == needle => 0,
+                _ if candidate.starts_with(&needle) => 1,
+                _ if candidate.contains(&needle) => 2,
+                _ if candidate.chars().next() == needle.chars().next() && is_subsequence(&needle, &candidate) => 3,
                 _ => return None,
             };
             Some((rank, item.sort_text.as_str(), index))
@@ -185,7 +186,7 @@ impl Ide {
         }
     }
 
-    fn show_completions(&mut self, pending: &Pending, items: Vec<CompletionItem>) {
+    fn show_completions(&mut self, pending: &Pending, mut items: Vec<CompletionItem>) {
         let Some((document, view)) = self.editors.active_document().zip(self.editors.active_view()) else {
             return;
         };
@@ -197,6 +198,12 @@ impl Ide {
         let caret = view.selections.primary().head;
         let anchor = word_start(document.rope(), caret);
         let prefix = document.rope().slice(anchor..caret).to_string();
+
+        // A snippet makes no sense as a member of something.
+        if !matches!(anchor.checked_sub(1).and_then(|before| document.rope().char_at(before)), Some('.' | ':' | '>')) {
+            items.extend(self.snippet_completions());
+        }
+
         let shown = filter_items(&items, &prefix);
         self.lsp.completion = (!shown.is_empty()).then(|| Completion { path: pending.path.clone(), items, shown, selected: 0, anchor });
     }
@@ -268,6 +275,15 @@ impl Ide {
         };
         let text = item.edit.as_ref().map_or(item.insert_text.clone(), |edit| edit.text.clone());
         let start = completion.anchor.min(caret);
+
+        if item.kind == "snippet" {
+            if let Err(error) = self.insert_snippet(&item.label, caret - start) {
+                self.set_status(error);
+            }
+
+            return;
+        }
+
         let call = self.editors.active_document().and_then(|document| {
             let rope = document.rope();
             let before = rope.slice(rope.line_start(rope.offset_to_point(start).line)..start).to_string();

@@ -33,8 +33,18 @@ fn register_encoding(registry: &mut Registry<Ide>) {
     });
 }
 
+fn register_wrap(registry: &mut Registry<Ide>) {
+    let wrap = "Shows lines wider than the window on several rows, or on one again, in the active tab. Returns whether it wraps now. \
+                The setting `word_wrap` decides for the other tabs.";
+    registry.add(ToolSpec::new("view.toggle_word_wrap", Level::Edit, wrap).command("Toggle Word Wrap"), |ide: &mut Ide, _: NoArgs| {
+        ide.toggle_word_wrap().map(|wraps| json!({ "wraps": wraps })).ok_or_else(|| ToolError::failed("no file is open"))
+    });
+}
+
 pub fn register(registry: &mut Registry<Ide>) {
+    registry.toolset("view", "How the active tab shows its file.");
     register_encoding(registry);
+    register_wrap(registry);
     registry.toolset("sql", "SQL files: the dialect they are coloured as.");
     registry.toolset("markdown", "Markdown files: their rendered view.");
     let menu = "Opens the list of SQL dialects (Standard SQL, PostgreSQL, MySQL / MariaDB, SQLite, SQL Server); choosing one colours SQL files as it.";

@@ -1,7 +1,8 @@
 //! Closing several editor tabs at once. Tabs with unsaved changes are
-//! never closed this way.
+//! never closed this way, and pinned ones neither.
 
 use crate::ide::Ide;
+use crate::util::count_of;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloseTabs {
@@ -32,7 +33,8 @@ impl Ide {
     /// says how many were closed and how many modified ones were kept.
     pub fn close_tabs(&mut self, which: CloseTabs) -> Result<String, String> {
         let active = self.editors.active.ok_or("no file is open")?;
-        let wanted: Vec<usize> = (0..self.editors.tabs.len()).rev().filter(|index| which.includes(*index, active)).collect();
+        let named: Vec<usize> = (0..self.editors.tabs.len()).rev().filter(|index| which.includes(*index, active)).collect();
+        let (pinned, wanted): (Vec<usize>, Vec<usize>) = named.into_iter().partition(|index| self.editors.tabs[*index].pinned);
         let closing: Vec<usize> = wanted.iter().copied().filter(|index| !self.is_modified(*index)).collect();
 
         for index in &closing {
@@ -44,11 +46,14 @@ impl Ide {
         }
 
         let kept = wanted.len() - closing.len();
-        let plural = |count: usize| if count == 1 { "" } else { "s" };
-        let mut message = format!("Closed {} tab{}", closing.len(), plural(closing.len()));
+        let mut message = format!("Closed {}", count_of(closing.len(), "tab", "s"));
 
         if kept > 0 && which != CloseTabs::Unmodified {
-            message.push_str(&format!("; kept {kept} tab{} with unsaved changes", plural(kept)));
+            message.push_str(&format!("; kept {} with unsaved changes", count_of(kept, "tab", "s")));
+        }
+
+        if !pinned.is_empty() {
+            message.push_str(&format!("; kept {}", count_of(pinned.len(), "pinned tab", "s")));
         }
 
         Ok(message)

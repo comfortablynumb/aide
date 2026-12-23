@@ -129,7 +129,7 @@ impl RunBuilder {
     }
 }
 
-fn char_width(c: char, visual: usize, tab_width: usize) -> usize {
+pub(crate) fn char_width(c: char, visual: usize, tab_width: usize) -> usize {
     if c == '\t' {
         return tab_width - visual % tab_width;
     }

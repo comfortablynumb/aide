@@ -4,9 +4,9 @@
 
 use crate::ide::Ide;
 use crate::refresh::Refresh;
-use aide_editor::{offset_for_visual_column, visual_column, Document};
+use aide_editor::{offset_for_visual_column, visual_column, Document, View};
 use aide_lsp::{InlayHint, LspPosition, LspRange, Request};
-use aide_text::{Change, RopeExt};
+use aide_text::{Change, Point, Rope, RopeExt};
 use std::collections::BTreeMap;
 
 /// A hint shown before the character at `offset`.
@@ -99,6 +99,16 @@ impl HintedLine<'_> {
     }
 }
 
+/// Whether the hints of `line` are shown: always, except in a view that
+/// wraps lines when they would push text over its edge.
+pub(crate) fn has_room(view: &View, rope: &Rope, line: usize, hints: &[Hint]) -> bool {
+    let Some(wrap) = view.wrap else {
+        return true;
+    };
+    let width: usize = hints.iter().map(Hint::width).sum();
+    !view.rows_of(rope, line).is_wrapped() && view.cell_of(rope, Point::new(line, rope.line_len(line))) + width <= wrap.width
+}
+
 impl Ide {
     /// Hints to draw for `document`: none when the setting is off.
     pub(crate) fn hints_of(&self, document: &Document) -> &[Hint] {
@@ -106,11 +116,20 @@ impl Ide {
         hints.map(Vec::as_slice).unwrap_or_default()
     }
 
-    /// Hints of line `line` of `document`, sliced for a [`HintedLine`].
-    pub(crate) fn line_hints(&self, document: &Document, line: usize) -> &[Hint] {
+    /// Hints of line `line` of the active editor, for a [`HintedLine`].
+    pub(crate) fn line_hints(&self, line: usize) -> &[Hint] {
+        let Some((document, view)) = self.editors.active_document().zip(self.editors.active_view()) else {
+            return &[];
+        };
         let rope = document.rope();
         let start = rope.line_start(line);
-        hints_between(self.hints_of(document), start, start + rope.line_text(line).chars().count())
+        let hints = hints_between(self.hints_of(document), start, start + rope.line_len(line));
+
+        if hints.is_empty() || has_room(view, rope, line, hints) {
+            hints
+        } else {
+            &[]
+        }
     }
 
     pub(crate) fn hints_follow(&mut self, path: &str, changes: &[Change]) {
@@ -188,8 +207,7 @@ mod tests {
         let mut ide = Ide::new(test_services(MemoryFs::new().with_file("/w/a.c", "f(1);\ng(2);\n")));
         ide.open_file("/w/a.c").unwrap();
         ide.hints.by_path.insert("/w/a.c".into(), vec![hint(2, "x: "), hint(8, "y: ")]);
-        let document = ide.editors.active_document().unwrap();
-        assert_eq!(ide.line_hints(document, 1), [hint(8, "y: ")]);
+        assert_eq!(ide.line_hints(1), [hint(8, "y: ")]);
         ide.edit(EditorAction::Insert("  ".into()));
         ide.lsp_sync();
         assert_eq!(ide.hints.by_path["/w/a.c"], [hint(4, "x: "), hint(10, "y: ")]);

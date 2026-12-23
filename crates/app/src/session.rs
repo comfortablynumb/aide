@@ -32,6 +32,9 @@ struct Stored {
     /// Open files, relative to the project folder, in tab order.
     #[serde(default)]
     files: Vec<String>,
+    /// Those of them that are pinned.
+    #[serde(default)]
+    pinned: Vec<String>,
     #[serde(default)]
     active: Option<String>,
     /// Marked lines, by file relative to the project folder.
@@ -43,9 +46,11 @@ impl Ide {
     fn session_json(&self, root: &str) -> String {
         let inside =
             |index: usize| self.editors.document(index)?.path.as_ref().filter(|path| path.starts_with(root)).map(|path| relative_to(path, root).to_string());
-        let files = self.editors.document_tabs().into_iter().filter_map(inside).collect();
+        let tabs = self.editors.document_tabs();
+        let pinned = tabs.iter().copied().filter(|index| self.editors.tabs[*index].pinned).filter_map(inside).collect();
+        let files = tabs.into_iter().filter_map(inside).collect();
         let bookmarks = self.history.bookmarks.renamed(|path| path.starts_with(root).then(|| relative_to(path, root).to_string()));
-        let stored = Stored { dock: self.dock.clone(), files, active: self.editors.active.and_then(inside), bookmarks };
+        let stored = Stored { dock: self.dock.clone(), files, pinned, active: self.editors.active.and_then(inside), bookmarks };
         serde_json::to_string_pretty(&stored).unwrap_or_default()
     }
 
@@ -82,7 +87,11 @@ impl Ide {
         register_tool_windows(&mut self.dock);
 
         for file in stored.files.iter().chain(&stored.active) {
-            let _ = self.open_file(&format!("{root}/{file}"));
+            let opened = self.open_file(&format!("{root}/{file}"));
+
+            if let Some(index) = opened.ok().filter(|_| stored.pinned.contains(file)) {
+                self.editors.set_pinned(index, true);
+            }
         }
 
         self.history.clear_places();

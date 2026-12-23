@@ -52,4 +52,6 @@ bindings = [
   { keys = "ctrl+x v", command = "vcs.commit_prompt" },
   { keys = "ctrl+x t", command = "window.toggle_terminal" },
   { keys = "ctrl+x s", command = "run.stop" },
+  { keys = "ctrl+x w", command = "view.toggle_word_wrap" },
+  { keys = "ctrl+x i", command = "editor.insert_snippet", when = "editor" },
 ]

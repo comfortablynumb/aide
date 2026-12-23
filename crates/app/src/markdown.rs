@@ -249,7 +249,7 @@ impl Ide {
 
     /// The document whose rendered view is on screen in place of its text.
     pub(crate) fn markdown_previewed(&self) -> Option<DocId> {
-        self.active_markdown().filter(|doc| self.editors.previews.shown.contains(doc) && !self.agent.page.shown)
+        self.active_markdown().filter(|doc| self.editors.previews.shown.contains(doc) && !self.editors_covered())
     }
 
     /// Switches the active Markdown file between text and rendered view.

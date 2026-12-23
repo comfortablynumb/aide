@@ -85,6 +85,8 @@ pub struct Geometry {
     pub other: Option<OtherPane>,
     /// The bar that asks what to do with a file changed outside AIDE.
     pub disk_bar: Option<Rect>,
+    /// The bar over a file with merge conflicts.
+    pub conflict_bar: Option<Rect>,
 }
 
 /// Where the editor pane without keyboard focus is.
@@ -293,6 +295,7 @@ impl Ide {
         self.set_status(format!("Opened {root} ({} files)", index.files().count()));
         self.remember_project(&root);
         self.workspace = Some(Workspace { root, index });
+        self.editors.snippets = Default::default();
         self.tree = ProjectTree::default();
         self.say_loading(&format!("Preparing {name}\u{2026}"));
         self.load_plugins();
@@ -456,6 +459,7 @@ impl Ide {
         self.set_status(format!("Saved {path}{note}"));
         self.save_breakpoints();
         self.custom_configs_saved(&path);
+        self.snippets_saved(&path);
         self.vcs_refresh();
         Ok(())
     }
@@ -531,6 +535,7 @@ impl Ide {
         self.drain_find_results();
         laps.lap("tick.debug_agent_find");
         self.drain_vcs();
+        self.drain_compare();
         laps.lap("tick.vcs");
         self.apply_auto_hide();
         self.drain_coverage();

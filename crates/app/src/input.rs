@@ -6,7 +6,7 @@ use crate::ide::{Focus, Ide};
 use crate::popup::{PopupAction, PopupMode};
 use crate::target::Target;
 use crate::text_field::FieldKey;
-use aide_editor::{Corner, EditorAction};
+use aide_editor::{Corner, EditorAction, RowAt};
 use aide_text::RopeExt;
 use aide_ui::{DockSide, InputEvent, Key, KeyPress, Modifiers, MouseButton, Point, Resolution, Stroke};
 use serde_json::Value;
@@ -62,32 +62,38 @@ impl Ide {
         }
     }
 
+    /// Gives a key to the dialog, menu or popup that is open.
+    fn overlay_key(&mut self, press: &KeyPress) -> bool {
+        if self.modals.form.is_some() {
+            self.form_key(press);
+        } else if self.prefs.is_some() {
+            self.prefs_key(press);
+        } else if self.menu.is_some() {
+            self.menu_key(press);
+        } else if self.popup.is_none() {
+            return false;
+        } else if !self.search_form_key(press) {
+            self.popup_key(press);
+        }
+
+        true
+    }
+
     fn on_key(&mut self, press: KeyPress) {
         self.tooltip_dismiss();
         self.input.last_shift_tap_ms = None;
         self.lsp.hover = None;
 
-        if self.modals.form.is_some() {
-            return self.form_key(&press);
-        }
-
-        if self.prefs.is_some() {
-            return self.prefs_key(&press);
-        }
-
-        if self.menu.is_some() {
-            return self.menu_key(&press);
-        }
-
-        if self.popup.is_some() {
-            if !self.search_form_key(&press) {
-                self.popup_key(&press);
-            }
-
+        if self.overlay_key(&press) {
             return;
         }
 
-        let handled = self.completion_key(&press) || self.agent_key(&press) || self.terminal_key(&press) || self.debug_key(&press) || self.git_key(&press);
+        let handled = self.completion_key(&press)
+            || self.agent_key(&press)
+            || self.terminal_key(&press)
+            || self.debug_key(&press)
+            || self.git_key(&press)
+            || self.compare_key(&press);
 
         if handled || self.markdown_key(&press) {
             return;
@@ -226,7 +232,11 @@ impl Ide {
         self.popup = None;
         (self.search.editing_mask, self.search.editing_replacement) = (false, false);
         // A popup opened from the Agent page gives the keyboard back to it.
-        self.focus = if self.agent.page.shown { Focus::Panel("agent".into()) } else { Focus::Editor };
+        self.focus = match (self.agent.page.shown, self.editors.compare.shown) {
+            (true, _) => Focus::Panel("agent".into()),
+            (_, true) => Focus::Panel("compare".into()),
+            _ => Focus::Editor,
+        };
     }
 
     fn cycle_popup_mode(&mut self) {
@@ -262,6 +272,8 @@ impl Ide {
             }
             PopupAction::Thread(id) => self.select_thread(id),
             PopupAction::Agent(id) => self.select_agent(&id),
+            PopupAction::Compare(path) => self.compare_chosen(&path),
+            PopupAction::Snippet(name) => self.insert_snippet(&name, 0),
         };
 
         match result {
@@ -338,7 +350,7 @@ impl Ide {
 
         match (down.button, target) {
             (MouseButton::Right, target) => self.right_click(target, down.position),
-            (MouseButton::Middle, Some(Target::Tab(index) | Target::TabClose(index))) => self.ask_close_tab(index),
+            (MouseButton::Middle, Some(Target::Tab(index) | Target::TabClose(index) | Target::TabPin(index))) => self.ask_close_tab(index),
             (MouseButton::Middle, _) => {}
             (MouseButton::Left, target) => self.left_click(target, down),
         }
@@ -367,10 +379,14 @@ impl Ide {
                 self.focus = Focus::Editor;
                 self.edit(EditorAction::ToggleFold(Some(line)));
             }
+            Some(Target::Conflict { index, keep }) => {
+                let done = self.resolve_conflict(index, keep);
+                self.status_of(done);
+            }
             Some(Target::Lens(offset)) => self.activate_lens(offset),
+            Some(Target::ComparePage) => self.click_compare(down.position, down.clicks),
             Some(Target::PanelTab(window)) => self.show_panel(&window),
-            Some(Target::Tab(index)) => self.activate_tab(index),
-            Some(Target::TabClose(index)) => self.ask_close_tab(index),
+            Some(Target::Tab(_) | Target::TabPin(_) | Target::TabClose(_) | Target::CompareTab) => self.click_tab(target),
             Some(Target::TreeRow(path)) => self.click_tree(&path),
             Some(Target::TreeArea) => self.focus = Focus::Tree,
             Some(Target::Stripe(id)) => crate::commands::toggle_tool_window(self, &id),
@@ -386,6 +402,22 @@ impl Ide {
             Some(Target::PrefCategory(_) | Target::ModalTitle(_) | Target::MemoryMeter | Target::DiskBar) => {}
             Some(Target::ShortcutRow(_) | Target::ShortcutFilter) => {}
             Some(target) => debug_assert!(target.is_debug() || target.is_git() || target.is_agent() || target.is_form(), "a click on {target:?} does nothing"),
+        }
+    }
+
+    /// A press in the tab row.
+    fn click_tab(&mut self, target: Option<Target>) {
+        match target {
+            Some(Target::CompareTab) => self.show_compare(),
+            Some(Target::Tab(index)) => {
+                self.activate_tab(index);
+                self.input.dragging = Some(Target::Tab(index));
+            }
+            Some(Target::TabPin(index)) => {
+                self.toggle_pin(index);
+            }
+            Some(Target::TabClose(index)) => self.ask_close_tab(index),
+            _ => {}
         }
     }
 
@@ -418,7 +450,7 @@ impl Ide {
         match target {
             Some(Target::TreeRow(path)) => self.open_tree_menu(position, Some(path)),
             Some(Target::TreeArea) => self.open_tree_menu(position, None),
-            Some(Target::Tab(index) | Target::TabClose(index)) => self.open_tab_menu(position, index),
+            Some(Target::Tab(index) | Target::TabClose(index) | Target::TabPin(index)) => self.open_tab_menu(position, index),
             Some(Target::DebugLine(line) | Target::DebugArrow(line)) => self.open_debug_menu(position, Some(line)),
             Some(Target::DebugFrame(_)) => self.open_debug_menu(position, None),
             Some(Target::GitRow(index) | Target::GitArrow(index) | Target::GitCheck(index)) => self.open_git_menu(position, index),
@@ -506,6 +538,7 @@ impl Ide {
         match self.input.dragging.clone() {
             Some(Target::EditorText) => self.drag_selection(position),
             Some(Target::Scrollbar) => self.drag_scrollbar(position),
+            Some(Target::Tab(index)) => self.drag_tab(index, position),
             Some(Target::AgentArea) => self.drag_terminal(position),
             Some(Target::PanelRow { window, .. }) => self.drag_panel_rows(&window, position),
             Some(Target::Splitter(side)) => self.drag_splitter(side, position),
@@ -606,6 +639,7 @@ impl Ide {
                     view.scroll_by(delta, document.rope());
                 }
             }
+            Some(Target::ComparePage) => self.scroll_compare(delta),
             Some(Target::MarkdownView) => self.scroll_markdown(delta as f32 * 20.0),
             _ => {
                 if let Some((document, view)) = self.editors.active_pair_mut() {
@@ -620,8 +654,9 @@ impl Ide {
         let (document, view) = self.editors.active_document().zip(self.editors.active_view())?;
         let text = self.geometry.editor_text;
         let row = ((position.y - text.y) / self.metrics.line).floor().max(0.0) as isize;
-        let line = view.folds.shown(view.folds.step(view.scroll_line, row).min(document.rope().line_count() - 1));
-        let cell = ((position.x - text.x) / self.metrics.cell).round().max(0.0) as usize + view.scroll_column;
+        let RowAt { line, row } = view.walk(document.rope(), view.top(), row);
+        let x = ((position.x - text.x) / self.metrics.cell).round().max(0.0) as usize + view.scroll_column;
+        let cell = view.rows_of(document.rope(), line).cell_at(row, x);
         Some(Corner { line, cell })
     }
 
@@ -632,7 +667,7 @@ impl Ide {
         let Corner { line, cell } = self.editor_cell_at(position)?;
         let (start, text) = (document.rope().line_start(line), document.rope().line_text(line));
         let tab_width = document.settings.indent_width.max(1);
-        let hinted = HintedLine { text: &text, start, hints: self.line_hints(document, line), tab_width };
+        let hinted = HintedLine { text: &text, start, hints: self.line_hints(line), tab_width };
         let (chars, width) = (text.chars().count(), aide_editor::visual_column(&text, usize::MAX, tab_width));
         let hints = hinted.cell(chars) - width;
         let inside = cell < width + hints;
@@ -646,7 +681,7 @@ impl Ide {
         let rope = document.rope();
         let Corner { line, cell } = self.editor_cell_at(position)?;
         let (start, text) = (rope.line_start(line), rope.line_text(line));
-        let hinted = HintedLine { text: &text, start, hints: self.line_hints(document, line), tab_width: document.settings.indent_width.max(1) };
+        let hinted = HintedLine { text: &text, start, hints: self.line_hints(line), tab_width: document.settings.indent_width.max(1) };
         Some(start + hinted.column(cell))
     }
 }

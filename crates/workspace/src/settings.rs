@@ -27,6 +27,8 @@ pub struct EditorSettings {
     pub indent_guides: bool,
     /// Dots for spaces and arrows for tabs.
     pub show_whitespace: bool,
+    /// Show lines wider than the window on several rows.
+    pub word_wrap: bool,
     /// Save when the window loses the keyboard.
     pub auto_save: bool,
 }
@@ -49,6 +51,7 @@ impl Default for EditorSettings {
             code_vision: true,
             indent_guides: true,
             show_whitespace: false,
+            word_wrap: false,
             auto_save: false,
         }
     }
@@ -82,6 +85,7 @@ pub struct SettingsPatch {
     pub code_vision: Option<bool>,
     pub indent_guides: Option<bool>,
     pub show_whitespace: Option<bool>,
+    pub word_wrap: Option<bool>,
     pub auto_save: Option<bool>,
 }
 
@@ -119,6 +123,7 @@ impl SettingsPatch {
                 code_vision,
                 indent_guides,
                 show_whitespace,
+                word_wrap,
                 auto_save
             ]
         );
@@ -143,6 +148,7 @@ impl SettingsPatch {
                 code_vision,
                 indent_guides,
                 show_whitespace,
+                word_wrap,
                 auto_save
             ]
         );

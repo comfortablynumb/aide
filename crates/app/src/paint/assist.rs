@@ -1,7 +1,7 @@
 //! Popups anchored to the caret: the completion list and quick documentation.
 
+use super::editor::EditorFrame;
 use super::painter::Painter;
-use crate::hints::HintedLine;
 use crate::ide::Ide;
 use crate::lsp::Completion;
 use aide_text::RopeExt;
@@ -31,17 +31,11 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
 
 /// Top-left corner of the text cell at `offset`, if it is on screen.
 fn cell_origin(ide: &Ide, painter: &Painter, offset: usize) -> Option<Point> {
-    let (document, view) = ide.editors.active_document().zip(ide.editors.active_view())?;
-    let rope = document.rope();
+    let frame = EditorFrame::active(ide)?;
+    let rope = frame.document.rope();
     let point = rope.offset_to_point(offset.min(rope.len_chars()));
-    let shown = point.line >= view.scroll_line && !view.folds.is_hidden(point.line);
-    let row = shown.then(|| view.folds.rows_between(view.scroll_line, point.line)).filter(|row| *row < view.visible_lines)?;
-    let (start, line) = (rope.line_start(point.line), rope.line_text(point.line));
-    let hints = ide.line_hints(document, point.line);
-    let column = HintedLine { text: &line, start, hints, tab_width: document.settings.indent_width.max(1) }.cell(point.column);
-    let text = ide.geometry.editor_text;
-    let x = text.x + (column as f32 - view.scroll_column as f32) * painter.metrics.cell;
-    Some(Point::new(x, text.y + row as f32 * painter.metrics.line))
+    let at = frame.is_visible(point.line).then(|| frame.place(point.line, point.column, &painter.metrics))?;
+    (at.y >= frame.text.y && at.y < frame.text.bottom()).then_some(at)
 }
 
 /// Places a box of `size` below the cell at `origin`, or above it when the

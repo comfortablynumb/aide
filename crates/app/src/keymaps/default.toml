@@ -78,4 +78,8 @@ bindings = [
   { keys = "ctrl+f9", command = "run.build" },
   { keys = "ctrl+f2", command = "run.stop" },
   { keys = "ctrl+shift+f12", command = "window.distraction_free" },
+  { keys = "alt+z", command = "view.toggle_word_wrap" },
+  { keys = "ctrl+shift+pageup", command = "window.move_tab_left" },
+  { keys = "ctrl+shift+pagedown", command = "window.move_tab_right" },
+  { keys = "ctrl+j", command = "editor.insert_snippet", when = "editor" },
 ]

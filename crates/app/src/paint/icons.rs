@@ -30,6 +30,8 @@ pub enum Icon {
     ChevronDown,
     /// Points up: makes a tool window as tall as it can be.
     ChevronUp,
+    /// A drawing pin: a tab that stays.
+    Pin,
 }
 
 /// A row of an icon: `#` is drawn.
@@ -366,6 +368,25 @@ const CHEVRON_UP: Rows = [
     "................",
 ];
 
+const PIN: Rows = [
+    "................",
+    "................",
+    "....#######.....",
+    ".....#####......",
+    ".....#####......",
+    ".....#####......",
+    ".....#####......",
+    "....#######.....",
+    "...#########....",
+    ".......#........",
+    ".......#........",
+    ".......#........",
+    ".......#........",
+    "................",
+    "................",
+    "................",
+];
+
 impl Icon {
     fn rows(self) -> &'static Rows {
         match self {
@@ -386,6 +407,7 @@ impl Icon {
             Icon::ChevronRight => &CHEVRON_RIGHT,
             Icon::ChevronDown => &CHEVRON_DOWN,
             Icon::ChevronUp => &CHEVRON_UP,
+            Icon::Pin => &PIN,
         }
     }
 
@@ -428,8 +450,9 @@ impl Painter<'_> {
 mod tests {
     use super::*;
 
-    const ALL_ICONS: [Icon; 17] = [
+    const ALL_ICONS: [Icon; 18] = [
         Icon::ChevronUp,
+        Icon::Pin,
         Icon::File,
         Icon::ChevronRight,
         Icon::ChevronDown,

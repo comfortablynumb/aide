@@ -7,6 +7,12 @@ pub fn register(registry: &mut Registry<Ide>) {
     registry.toolset("project", "Keyboard navigation of the Project tool window.");
     add(registry, "window.next_tab", "Select Next Tab", |ide| cycle_tab(ide, 1));
     add(registry, "window.previous_tab", "Select Previous Tab", |ide| cycle_tab(ide, -1));
+    add(registry, "window.move_tab_left", "Move Tab Left", |ide| ide.shift_tab(-1));
+    add(registry, "window.move_tab_right", "Move Tab Right", |ide| ide.shift_tab(1));
+    let pin = "Pins the active tab (it goes first, and stays open when many tabs are closed at once), or lets go of it. Returns whether it is pinned.";
+    registry.add(ToolSpec::new("window.toggle_pin", Level::Edit, pin).command("Pin or Unpin Tab"), |ide: &mut Ide, _: NoArgs| {
+        ide.editors.active.and_then(|active| ide.toggle_pin(active)).ok_or_else(|| ToolError::failed("no file is open"))
+    });
     add(registry, "window.focus_editor", "Focus Editor", |ide| ide.focus = Focus::Editor);
     add(registry, "window.split_right", "Split Right", Ide::split_right);
     add(registry, "window.unsplit", "Unsplit", Ide::unsplit);

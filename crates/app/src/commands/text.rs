@@ -157,8 +157,7 @@ fn register_editor_tools(registry: &mut Registry<Ide>) {
     registry.add(scroll, |ide: &mut Ide, args: LineArgs| {
         let index = tab_for(ide, args.path.as_deref())?;
         let (document, view) = ide.editors.pair_mut(index).ok_or_else(|| ToolError::failed("no such tab"))?;
-        view.scroll_line = args.line.saturating_sub(1);
-        view.clamp_scroll(document.rope());
+        view.scroll_to(args.line.saturating_sub(1), document.rope());
         Ok(())
     });
 }

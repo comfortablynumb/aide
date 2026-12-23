@@ -21,6 +21,21 @@ fn git_tip(target: &Target) -> Option<String> {
     }
 }
 
+/// The name and the key of an option of the find prompts.
+fn option_tip(option: crate::search_form::SearchOption) -> String {
+    let (_, name, key) = option.describe();
+    format!("{name} (Alt+{})", key.to_ascii_uppercase())
+}
+
+/// What a button beside a merge conflict does.
+fn keep_tip(keep: aide_vcs::Keep) -> &'static str {
+    match keep {
+        aide_vcs::Keep::Current => "Keep the version of the branch that is merged into",
+        aide_vcs::Keep::Incoming => "Keep the version that comes in with the merge",
+        aide_vcs::Keep::Both => "Keep both versions, the current one first",
+    }
+}
+
 impl Ide {
     /// Name and shortcut of a command, then what it does.
     fn command_tip(&self, command: &str) -> Option<String> {
@@ -52,16 +67,14 @@ impl Ide {
             Target::Stripe(id) => Some(format!("{} tool window\nClick to show or hide it", Ide::panel_title(id))),
             Target::PanelTab(id) => Some(format!("Show the {} tool window", Ide::panel_title(id))),
             Target::Tab(index) => self.tab_tip(*index).map(|path| format!("{path}\nRight-click for more actions")),
+            Target::TabPin(_) => Some("Unpin the tab".to_string()),
             Target::TabClose(_) => self.command_tip("file.close"),
             Target::TreeRow(path) => Some(format!("{path}\nRight-click for more actions")),
             Target::GutterRun(_) => Some("Run this function\nUses the Run tool window; Debug starts it under the debugger".to_string()),
             Target::Fold(_) => self.command_tip("editor.toggle_fold"),
             Target::Lens(_) => Some("List the usages of this function in the Usages tool window".to_string()),
             Target::MenuRow(index) => self.menu.as_ref().and_then(|menu| menu.items.get(*index)).and_then(|item| self.command_tip(item.command()?)),
-            Target::SearchOption(option) => {
-                let (_, name, key) = option.describe();
-                Some(format!("{name} (Alt+{})", key.to_ascii_uppercase()))
-            }
+            Target::SearchOption(option) => Some(option_tip(*option)),
             Target::PrefRow(row) => Pref::ALL.get(*row).map(|pref| format!("{}\nClick to change", pref.describe().2)),
             Target::PrefStep { forward, .. } => Some(if *forward { "Next value" } else { "Previous value" }.to_string()),
             Target::ShortcutRow(_) => {
@@ -87,6 +100,8 @@ impl Ide {
                 format!("{} = {}\nRight-click for more actions", row.variable.name, crate::util::truncate(&row.variable.value, 300))
             }),
             Target::DebugThread => Some("Choose the thread whose frames are shown".to_string()),
+            Target::Conflict { keep, .. } => Some(keep_tip(*keep).to_string()),
+            Target::CompareTab => self.compared_titles(),
             Target::AgentTab => self.command_tip("agent.focus").map(|tip| format!("{tip}\nThe conversation with the coding agent, over the whole editor area")),
             Target::AgentChoice(index) => {
                 self.agent_choices().get(*index).map(|choice| format!("Work with {}\nRuns: {}", choice.name, choice.command.join(" ")))

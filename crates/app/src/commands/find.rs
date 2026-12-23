@@ -191,6 +191,10 @@ fn register_shortcuts(registry: &mut Registry<Ide>) {
         };
         done.map_err(ToolError::failed)
     });
+    let snippets = "Opens the user's snippets.toml in a tab, made with an explanation when there is none (a project may have its own in .aide/snippets.toml).";
+    registry.add(ToolSpec::new("settings.edit_snippets", Level::Edit, snippets).command("Edit Snippets"), |ide: &mut Ide, _: NoArgs| {
+        ide.edit_snippets().map_err(ToolError::failed)
+    });
     let list = "Lists the commands with their shortcuts and whether the user changed them.";
     registry.add(ToolSpec::new("settings.shortcuts", Level::Read, list), |ide: &mut Ide, args: ShortcutsArgs| {
         Ok(ide.shortcut_rows(args.filter.as_deref().unwrap_or_default()))

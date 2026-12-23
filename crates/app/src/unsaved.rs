@@ -194,17 +194,13 @@ impl Ide {
             view.selections = selections;
         }
 
-        self.move_tab(opened, index);
+        // The new tab takes the place of the old one, pinned like it.
+        self.editors.split = None;
+        self.editors.tabs[opened].pinned = self.editors.tabs[index].pinned;
+        self.editors.move_tab(opened, index);
         self.close_tab(index + 1);
         self.editors.activate(index);
         self.save_tab(index).map_err(|error| error.to_string())
-    }
-
-    /// Moves tab `from` to the place of tab `to`, to its left.
-    fn move_tab(&mut self, from: usize, to: usize) {
-        self.editors.split = None;
-        let tab = self.editors.tabs.remove(from);
-        self.editors.tabs.insert(to, tab);
     }
 }
 

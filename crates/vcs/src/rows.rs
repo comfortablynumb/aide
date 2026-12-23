@@ -2,6 +2,7 @@
 //! old and in the new text.
 
 use crate::linediff::{diff_lines, kept, starts_group, DiffLine, LineKind};
+use std::ops::Range;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffRow {
@@ -22,6 +23,51 @@ pub fn diff_rows(old: &str, new: &str, context: Option<usize>) -> Vec<DiffRow> {
         Some(context) => grouped(rows, context),
         None => rows,
     }
+}
+
+/// A row of a view with the old text on the left and the new one on the
+/// right: indexes into the rows of [`diff_rows`]. Both are the same for a
+/// line without a change; one is missing where only the other side has a line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SideRow {
+    pub left: Option<usize>,
+    pub right: Option<usize>,
+}
+
+/// Puts the removed lines of every change beside the added ones.
+pub fn side_by_side(rows: &[DiffRow]) -> Vec<SideRow> {
+    let mut sides = Vec::new();
+    let (mut removed, mut added): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
+    let flush = |sides: &mut Vec<SideRow>, removed: &mut Vec<usize>, added: &mut Vec<usize>| {
+        let pair = |at: usize| SideRow { left: removed.get(at).copied(), right: added.get(at).copied() };
+        sides.extend((0..removed.len().max(added.len())).map(pair));
+        removed.clear();
+        added.clear();
+    };
+
+    for (index, row) in rows.iter().enumerate() {
+        match row.kind {
+            LineKind::Removed => removed.push(index),
+            LineKind::Added => added.push(index),
+            LineKind::Same | LineKind::Hunk => {
+                flush(&mut sides, &mut removed, &mut added);
+                sides.push(SideRow { left: Some(index), right: Some(index) });
+            }
+        }
+    }
+
+    flush(&mut sides, &mut removed, &mut added);
+    sides
+}
+
+/// The characters of each of two lines between what they have in common
+/// at the start and at the end.
+pub fn changed_part(old: &str, new: &str) -> (Range<usize>, Range<usize>) {
+    let (old_len, new_len) = (old.chars().count(), new.chars().count());
+    let start = old.chars().zip(new.chars()).take_while(|(a, b)| a == b).count();
+    let room = old_len.min(new_len) - start;
+    let end = old.chars().rev().zip(new.chars().rev()).take(room).take_while(|(a, b)| a == b).count();
+    (start..old_len - end, start..new_len - end)
 }
 
 fn numbered(lines: &[DiffLine]) -> Vec<DiffRow> {
@@ -73,6 +119,20 @@ mod tests {
         assert_eq!(shown(&rows), ["1 1 a", "2 - b", "- 2 x", "- 3 y", "3 4 c"]);
         assert_eq!(rows[1].kind, LineKind::Removed);
         assert_eq!(rows[2].kind, LineKind::Added);
+    }
+
+    #[test]
+    fn changed_lines_stand_beside_each_other() {
+        let rows = diff_rows("a\nb\nc\nd\n", "a\nx\nd\ne\n", None);
+        let sides: Vec<_> = side_by_side(&rows).iter().map(|row| [row.left, row.right].map(|at| at.map_or("", |at| rows[at].text.as_str()))).collect();
+        assert_eq!(sides, [["a", "a"], ["b", "x"], ["c", ""], ["d", "d"], ["", "e"]]);
+    }
+
+    #[test]
+    fn only_the_part_that_differs_is_marked() {
+        assert_eq!(changed_part("let a = 1;", "let abc = 1;"), (5..5, 5..7));
+        assert_eq!(changed_part("aa", "aaa"), (2..2, 2..3));
+        assert_eq!(changed_part("x", "y"), (0..1, 0..1));
     }
 
     #[test]

@@ -14,7 +14,7 @@ aide my-project
 - [Build and run](#build-and-run)
   - [Command line](#command-line)
 - [Using the IDE](#using-the-ide)
-  - [Highlighting](#highlighting) · [Markdown](#markdown-the-rendered-view) · [Searching](#searching) · [Project tree](#project-tree) · [Editing](#editing) · [Completion](#completion) · [Editor tabs](#editor-tabs) · [Preferences](#preferences)
+  - [Highlighting](#highlighting) · [Markdown](#markdown-the-rendered-view) · [Searching](#searching) · [Project tree](#project-tree) · [Editing](#editing) · [Completion](#completion) · [Snippets](#snippets) · [Editor tabs](#editor-tabs) · [Comparing files](#comparing-files) · [Preferences](#preferences)
   - [Run configurations of your own](#run-configurations-of-your-own) · [Mouse feedback, tooltips and moving dialogs](#mouse-feedback-tooltips-and-moving-dialogs)
   - [Several projects](#several-projects) · [Large projects and large files](#large-projects-and-large-files) · [The Debug tool window](#the-debug-tool-window)
 - [Agents: the MCP server](#agents-the-mcp-server)
@@ -67,17 +67,17 @@ More screens: [the Open dialog](#several-projects), [Preferences](#preferences),
 
 | Area | What you get |
 |---|---|
-| Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line and block comments, move/duplicate/join/sort lines, folding, column selection, extend selection, indent guides, files kept in their encoding, find and replace with every match marked, matching brackets, zoom, a context menu, a question before unsaved changes are lost, incremental tree-sitter highlighting for Rust, Go and C, built-in highlighting for some 35 more languages (JSON, YAML, XML, SQL with a choice of dialect, Makefile, Python, shell ...) without a language server, a rendered view of Markdown, split panes |
+| Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line and block comments, move/duplicate/join/sort lines, folding, word wrap, snippets, column selection, extend selection, indent guides, files kept in their encoding, find and replace with every match marked, matching brackets, zoom, a context menu, a question before unsaved changes are lost, incremental tree-sitter highlighting for Rust, Go and C, built-in highlighting for some 35 more languages (JSON, YAML, XML, SQL with a choice of dialect, Makefile, Python, shell ...) without a language server, a rendered view of Markdown, split panes |
 | Navigation | Search Everywhere (Shift Shift), Go to File, Find Action, Go to Symbol (project-wide, through the language server), File Structure, Go to Line, Go Back / Forward, Recent Files, Find and Replace in file, Find and Replace in files (text or regex), bookmarks, TODO comments |
 | Code insight | Completion, quick documentation, parameter info, inlay hints (parameter names and inferred types), semantic highlighting (parameters, macros, type names, enum members), usage counts after function declarations, quick fixes (Alt+Enter), go to definition, find usages, rename, reformat — through the language server (clangd, rust-analyzer, gopls) |
 | Validation | Three layers in one Problems window: tree-sitter syntax errors as you type, language server diagnostics, compiler output of the last build |
 | Build and run | Zero configuration: run configurations are detected from `Cargo.toml`, `go.mod`, `CMakeLists.txt`, or a single `.c`/`.rs`/`.go` file. Gutter ▶ next to `main` and tests. Your own configurations go in `.aide/run.toml` |
 | Tests | Run all tests or the one under the caret; per-test results parsed for cargo, `go test` and ctest |
 | Coverage | Run Go tests with coverage, or load an lcov report; covered and missed lines are marked in the gutter |
-| Version control | Git: a tree of changes with staging checkboxes beside a diff of the selected file, commit from the window, log of commits, gutter change marks, branch in the status bar, history, annotate, rollback, branches |
+| Version control | Git: a tree of changes with staging checkboxes beside a diff of the selected file, commit from the window, log of commits, gutter change marks, branch in the status bar, history, annotate, rollback, branches, merge conflicts resolved in the editor; any two files side by side |
 | Terminal | A shell in a tool window: command line with history, streamed output, state kept between commands |
 | Debugger | Debug Adapter Protocol client (lldb-dap, gdb, Delve for Go): gutter breakpoints that follow edits, conditional and log breakpoints, stepping, run to cursor, threads and frames, a variables tree with changed values marked, watches, expression evaluation, set value, values shown in the code, program console |
-| Agents | Built-in MCP server exposing ~300 tools in 27 toolsets behind 5 meta-tools; an Agent tab the size of the editor that finds the coding agents installed (Claude, Codex, OpenCode, Gemini CLI, ...) and either runs the agent's own program in a terminal, with everything its interface offers, or hosts it through the Agent Client Protocol and shows its file changes as diffs to accept or reject |
+| Agents | Built-in MCP server exposing ~300 tools in 33 toolsets behind 5 meta-tools; an Agent tab the size of the editor that finds the coding agents installed (Claude, Codex, OpenCode, Gemini CLI, ...) and either runs the agent's own program in a terminal, with everything its interface offers, or hosts it through the Agent Client Protocol and shows its file changes as diffs to accept or reject |
 | Plugins | Sandboxed WebAssembly plugins with a capability manifest |
 | Keymaps | A default preset, plus VS Code and Emacs presets; every shortcut can be changed in Preferences |
 
@@ -194,6 +194,8 @@ On a Mac press **Cmd** where a shortcut says Ctrl (Cmd+C, Cmd+V, Cmd+A, Cmd+S, C
 | Duplicate line / Delete line / Comment / Move line | Ctrl+D / Ctrl+Y / Ctrl+/ / Alt+Shift+Up, Down |
 | Block comment / Join lines / New line below / Matching bracket | Ctrl+Shift+/ / Ctrl+Shift+J / Shift+Enter / Ctrl+Shift+M |
 | Extend / Shrink Selection / Column selection | Ctrl+W / Ctrl+Shift+W / drag with Alt |
+| Toggle Word Wrap | Alt+Z |
+| Insert Snippet / next, previous place to fill in | Ctrl+J, or type its name and Tab / Tab, Shift+Tab |
 | Fold or unfold a block / Fold All / Unfold All | Ctrl+. or the arrow in the gutter / Ctrl+Shift+, / Ctrl+Shift+. |
 | Code larger / smaller / as in the settings | Ctrl+= or Ctrl+wheel / Ctrl+- / Ctrl+0 |
 | Next occurrence / All occurrences / Caret above, below | Alt+J / Ctrl+Alt+Shift+J / Ctrl+Alt+Up, Down |
@@ -201,6 +203,7 @@ On a Mac press **Cmd** where a shortcut says Ctrl (Cmd+C, Cmd+V, Cmd+A, Cmd+S, C
 | Commit | Ctrl+K |
 | Markdown: rendered view / back to the text | Ctrl+Shift+V or the Preview button / Escape |
 | Project tree: New File / Rename / Delete / Copy / Paste / Copy Path / Find in Folder / Context menu | Ctrl+N / F2 / Delete / Ctrl+C / Ctrl+V / Ctrl+Shift+C / Ctrl+Shift+F / Shift+F10 or right-click |
+| Move Tab Left / Right | Ctrl+Shift+Page Up / Page Down, or drag the tab |
 | Editor tab: context menu (Close, Close Other Tabs, Close All Tabs, ...) | right-click the tab |
 | Preferences | Ctrl+Alt+S, or the gear button at the right of the top bar |
 | Open Project (system folder dialog) / Open Recent Project / Open File (system file dialog) | Ctrl+Alt+O / Ctrl+Alt+Shift+O / Ctrl+O |
@@ -262,6 +265,7 @@ The icons of the buttons are drawn by AIDE itself, so they look the same on ever
 - **Extend Selection** (Ctrl+W) selects more with every press: the word, the text in the brackets, the brackets, the expression, the line, the block, the file. **Shrink Selection** (Ctrl+Shift+W) goes back.
 - **Columns.** Drag with Alt held to select a rectangle: every line gets a caret, so typing changes all of them. Alt+Shift+click adds a single caret.
 - **Folding.** A line followed by deeper indented ones has an arrow in the gutter; a click (or Ctrl+.) hides them behind `...`. It goes by indentation, so it works in every language. Going to a hidden place (a search, an error, a definition) opens its block.
+- **Word wrap** (Alt+Z, for the file in view; Preferences ▸ Editor ▸ General for all) shows a long line on several rows, broken between words and indented like the line. Up, Down and the page keys move by rows, Home and End go to the ends of the line. The text in the file stays as it is. Parameter hints are left out of lines that wrap.
 - **Indent guides** are on, and dots and arrows for spaces and tabs off, until changed in Preferences ▸ Editor ▸ General.
 - **Encodings.** A file is saved the way it was stored: UTF-8 with or without a byte order mark, UTF-16 (LE, BE), and anything that is not valid UTF-8 as Windows-1252. The status bar shows which; click it to choose another. A character that Windows-1252 lacks turns the file into UTF-8 when saving, and the status bar says so. Agents: `file.set_encoding {"encoding": "UTF-8"}`.
 - **Bookmarks.** F11 marks the line of the caret (its number is highlighted) and Shift+F11 lists the marks; Next and Previous Bookmark are in Find Action. They move with the text and are kept with the project.
@@ -336,11 +340,63 @@ strings.ToU        list: ToUpper  func(s string) string
 Enter              strings.ToUpper(|)     tip: ToUpper(s string) string
 ```
 
+### Snippets
+
+A snippet is a piece of code with places to fill in. Type its name, take it from the completion list with Tab, and go through the places with **Tab** and **Shift+Tab**; places that repeat are filled in together. **Escape**, or moving away, ends it.
+
+```
+for  Tab           for [item] in items {      Tab goes to items, then into the block
+                       
+                   }
+```
+
+AIDE comes with snippets for Rust, Go, C, C++, Python, JavaScript, TypeScript, Java, C#, shell, SQL, HTML, Markdown and Dockerfile. **Insert Snippet...** (Ctrl+J; Ctrl+K Ctrl+N in the VS Code preset, Ctrl+X I in Emacs) lists those for the file.
+
+**Edit Snippets** in Find Action opens your own, `snippets.toml` in the user folder; a project can have more in `.aide/snippets.toml`. Saving either file applies it:
+
+```toml
+["rust".todo]
+description = "a note for later"
+body = '''
+// TODO(${1:name}): $0'''
+
+["javascript, typescript".log]     # several languages; [any.name] is for every file
+body = "console.log('$TM_FILENAME', ${1:value});$0"
+
+["rust".loop]                      # an empty body takes one of AIDE's away
+body = ""
+```
+
+| Written | Means |
+|---|---|
+| `$1`, `$2` | Places, in the order of Tab |
+| `${1:text}` | A place with a text to start from |
+| `${1\|one,two\|}` | A place that starts with the first of the choices |
+| `$0` | Where the caret ends |
+| `$TM_FILENAME`, `$TM_FILENAME_BASE`, `$TM_DIRECTORY`, `$TM_LINE_NUMBER`, `$TM_SELECTED_TEXT`, `$CLIPBOARD` | What they say |
+| A tab character | One step of indentation, as the file has it |
+
 ### Editor tabs
+
+**Drag a tab** along the row to move it, or use Move Tab Left and Move Tab Right. **Pin or Unpin Tab**, in the menu of the tab, puts it before the others and shows a pin in place of its close button (click it to unpin). Pinned tabs stay open when several tabs are closed at once; the order and the pins are kept with the project.
 
 When the tabs do not fit, the row moves so that the active one is in view. The middle mouse button closes a tab, Ctrl+Shift+T opens the one closed last again, and Ctrl+E lists the files used last.
 
-Right-click a tab for its menu: Close, Close Other Tabs, Close All Tabs, Close Tabs to the Left, Close Tabs to the Right, Close Unmodified Tabs, Copy Path, Save, Split Right and Select in Project Tree. The commands that close several tabs never close one with unsaved changes; the status bar says how many were kept, e.g. `Closed 3 tabs; kept 1 tab with unsaved changes`. They are also in Find Action and available to agents as `file.close_others`, `file.close_all`, `file.close_left`, `file.close_right`, `file.close_unmodified` and `file.copy_path`.
+Right-click a tab for its menu: Close, Close Other Tabs, Close All Tabs, Close Tabs to the Left, Close Tabs to the Right, Close Unmodified Tabs, Pin or Unpin Tab, Copy Path, Save, Compare With..., Compare With Saved, Split Right and Select in Project Tree. The commands that close several tabs never close a pinned one or one with unsaved changes; the status bar says how many were kept, e.g. `Closed 3 tabs; kept 1 tab with unsaved changes`. They are also in Find Action and available to agents as `file.close_others`, `file.close_all`, `file.close_left`, `file.close_right`, `file.close_unmodified` and `file.copy_path`.
+
+### Comparing files
+
+![Two versions of a file side by side, with the words that differ marked](docs/screens/compare.png)
+
+**Compare With...**, in the menu of a tab or of a file in the Project tree, asks for another file and shows the two side by side, with a tab of its own. The part of a line that differs is marked.
+
+| Command | Compares the active file with |
+|---|---|
+| Compare With... | A file of the project or an open one; *Another File...* takes one from any folder |
+| Compare With Saved | What is on disk, to see what you changed (Ctrl+K D in the VS Code preset) |
+| Compare With Clipboard | The text you copied |
+
+**Next** and **Previous** (`n`, `p`) go through the changes, **Changes Only** hides what is the same, **Swap** changes the sides. The arrows and the page keys scroll, a double click opens the file at that line, Escape goes back to the files. Unsaved text counts, and the page follows it. Files over 2 MB and binary files are not compared. Agents: `compare.files {"left": "a.txt", "right": "b.txt"}`, then `compare.result`.
 
 ### Files changed outside AIDE
 
@@ -374,7 +430,7 @@ The gear button in the top bar (or Ctrl+Alt+S, or **Preferences...** in Find Act
 | Category | Settings | Values |
 |---|---|---|
 | Keymap | Keymap | default, vscode, emacs |
-| Editor ▸ General | Font size; Line numbers, Indent guides, Show white space | 8 to 40; On / Off |
+| Editor ▸ General | Font size; Line numbers, Word wrap, Indent guides, Show white space | 8 to 40; On / Off |
 | Editor ▸ Code Insight | Inlay hints, Semantic highlighting, Usage counts | On / Off |
 | Editor ▸ Saving | Format on save, Trim trailing spaces; End files with a newline, Save when leaving the window | Language default / On / Off; On / Off |
 | Tools ▸ Agent | Review agent edits | On / Off |
@@ -785,6 +841,19 @@ Commands in Find Action act on the selected row or the active file:
 | Git: Checkout Branch... | Switches branch; `+name` creates it. Unmodified open files are reloaded |
 | Git: Fetch / Pull / Push, Git: Create Repository | As named |
 
+#### Merge conflicts
+
+![A file with a merge conflict: both versions tinted, and a bar with the choices over the text](docs/screens/merge-conflict.png)
+
+After a merge, rebase or pull with conflicts, a file that has any shows a bar over its text. The current version (the branch merged into) is tinted green, the incoming one blue.
+
+- **Accept Current**, **Accept Incoming** or **Accept Both**, beside a conflict, resolve that one. The same buttons in the bar resolve the one the caret is in and go on to the next; with the caret elsewhere they first go to a conflict, so that nothing is decided unseen.
+- **Previous** and **Next** go through them; **Compare** shows the whole file with either version side by side. You can also edit the text as usual. Everything can be undone.
+- **Merge: Accept All Current** and **Accept All Incoming** in Find Action resolve the whole file.
+- When none is left the bar offers **Mark as Resolved**, which saves the file and stages it (`git add`). Then commit.
+
+Agents: `merge.conflicts {"path": "src/main.rs"}` lists them with both versions, `merge.resolve {"conflict": 1, "keep": "incoming"}` and `merge.mark_resolved` finish the job.
+
 Agents use the `vcs` toolset:
 
 ```json
@@ -974,6 +1043,7 @@ semantic_highlighting = true # colour names by what the language server says the
 code_vision = true           # "N usages" after function declarations; click to list them (not shown on main and tests)
 indent_guides = true         # thin lines at every level of indentation
 show_whitespace = false      # dots for spaces, arrows for tabs
+word_wrap = false            # show long lines on several rows
 auto_save = false            # save when you switch to another program
 
 [language.go]
@@ -1056,7 +1126,8 @@ AIDE keeps per-project state in `.aide/` inside the opened folder:
 | File | Contents |
 | --- | --- |
 | `settings.toml` | Project settings (see Settings) |
-| `session.json` | Tool window layout (sides, sizes, which are open) the open tabs and the bookmarks; restored when the folder is opened again |
+| `session.json` | Tool window layout (sides, sizes, which are open), the open tabs with their order and pins, and the bookmarks; restored when the folder is opened again |
+| `snippets.toml` | Snippets of the project (see Snippets) |
 | `breakpoints.json` | Breakpoints with their conditions |
 | `run.toml` | Your own run configurations (see Run configurations of your own) |
 
@@ -1077,11 +1148,11 @@ git push origin v0.2.0
 ## What is not included
 
 - A terminal emulator in the Terminal tool window: it is line based (no cursor addressing, no full-screen programs). The Agent tab has one, for coding agents; it does not report the mouse to the program.
-- Word wrap, a minimap, snippets, breadcrumbs, and moving or pinning tabs.
-- Comparing two files, and a local history besides Git.
+- A minimap, breadcrumbs, and a local history besides Git.
+- Editing in the page that compares two files, and merging in three columns; conflicts are resolved in the text.
 - Encodings other than UTF-8, UTF-16 and Windows-1252.
 - A recycle bin for files deleted from the Project tree: they are deleted from disk after the question.
-- Merge conflict resolution, interactive rebase and a side-by-side diff viewer; diffs are shown as unified text.
+- Interactive rebase. The diffs of the Git window are unified text.
 - More than two editor panes, and horizontal splits.
 - A WASI component model for plugins: plugins are core WebAssembly modules with the ABI above.
 - Code lenses sent by the language server (run/debug lenses); the usage counts are AIDE's own.

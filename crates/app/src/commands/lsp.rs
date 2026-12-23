@@ -28,7 +28,27 @@ fn command(registry: &mut Registry<Ide>, name: &str, title: &str, run: fn(&mut I
     });
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct SnippetArgs {
+    /// Name of the snippet, e.g. `for`; without it a list to choose from opens.
+    name: Option<String>,
+}
+
+fn register_snippets(registry: &mut Registry<Ide>) {
+    let insert = "Puts a snippet at the carets, in place of what is selected. Tab then goes through its places to fill in.";
+    registry.add(ToolSpec::new("editor.insert_snippet", Level::Edit, insert).command("Insert Snippet..."), |ide: &mut Ide, args: SnippetArgs| {
+        match args.name {
+            Some(name) => ide.insert_snippet(&name, 0).map_err(ToolError::failed),
+            None => {
+                super::open_popup(ide, crate::popup::PopupMode::Snippets);
+                Ok(())
+            }
+        }
+    });
+}
+
 fn register_commands(registry: &mut Registry<Ide>) {
+    register_snippets(registry);
     command(registry, "editor.complete", "Basic Code Completion", Ide::request_completion);
     command(registry, "editor.quick_documentation", "Quick Documentation", Ide::request_hover);
     command(registry, "editor.reformat", "Reformat Code", Ide::reformat);

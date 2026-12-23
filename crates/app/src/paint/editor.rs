@@ -6,9 +6,10 @@ use crate::ide::{Focus, Ide};
 use crate::metrics::Metrics;
 use crate::semantic::CellRange;
 use crate::target::Target;
-use aide_editor::{display_line_prefix, Document, StyledRun, View};
+use aide_editor::{display_line_prefix, Document, LineRows, StyledRun, View};
 use aide_text::RopeExt;
 use aide_ui::{Color, Point, Rect, TextSpan};
+use std::ops::Range;
 
 pub(crate) const SCROLLBAR_WIDTH: f32 = 12.0;
 pub(super) const GUTTER_PADDING: f32 = 28.0;
@@ -23,8 +24,17 @@ pub(crate) fn gutter_width(lines: usize, metrics: &Metrics) -> f32 {
     (digits as f32 + 1.0) * metrics.cell + GUTTER_PADDING + gutter::FOLD_WIDTH
 }
 
+/// A line on screen: where its first row is, counted from the top of the
+/// view (above it when the line began earlier), and how it is wrapped.
+struct ShownLine {
+    line: usize,
+    first_row: isize,
+    rows: LineRows,
+}
+
 /// Everything the editor paint steps share.
 pub(super) struct EditorFrame<'a> {
+    pub doc: crate::tabs::DocId,
     pub document: &'a Document,
     pub view: &'a View,
     area: Rect,
@@ -32,42 +42,140 @@ pub(super) struct EditorFrame<'a> {
     pub focused: bool,
     /// The pane with keyboard focus; only it takes clicks on text and gutter.
     pub primary: bool,
-    /// One past the last line on screen.
-    last: usize,
+    /// The lines on screen, without the folded ones.
+    shown: Vec<ShownLine>,
     /// Inlay hints of the document, sorted by offset.
     hints: &'a [Hint],
 }
 
-impl EditorFrame<'_> {
+/// The lines `view` shows, from the top.
+fn shown_lines(document: &Document, view: &View) -> Vec<ShownLine> {
+    let rope = document.rope();
+    let mut row = -(view.scroll_row as isize);
+    let place = |line| {
+        let rows = view.rows_of(rope, line);
+        let first_row = row;
+        row += rows.count() as isize;
+        ShownLine { line, first_row, rows }
+    };
+    view.lines_in_view(rope).map(place).collect()
+}
+
+impl<'a> EditorFrame<'a> {
+    /// The pane with keyboard focus.
+    pub fn active(ide: &'a Ide) -> Option<Self> {
+        let (document, view) = ide.editors.active_document().zip(ide.editors.active_view())?;
+        Some(Self {
+            doc: ide.editors.tabs[ide.editors.active?].doc,
+            document,
+            view,
+            area: ide.geometry.editor_area,
+            text: ide.geometry.editor_text,
+            focused: ide.focus == Focus::Editor,
+            primary: true,
+            shown: shown_lines(document, view),
+            hints: ide.hints_of(document),
+        })
+    }
+
+    /// The pane beside it, when the editor is split.
+    fn other(ide: &'a Ide) -> Option<Self> {
+        let (split, pane) = ide.editors.split.zip(ide.geometry.other)?;
+        let (document, tab) = ide.editors.document(split.other).zip(ide.editors.tabs.get(split.other))?;
+        let (view, shown) = (&tab.view, shown_lines(document, &tab.view));
+        Some(Self { doc: tab.doc, document, view, area: pane.area, text: pane.text, focused: false, primary: false, shown, hints: ide.hints_of(document) })
+    }
+
     pub fn tab_width(&self) -> usize {
         self.document.settings.indent_width.max(1)
     }
 
     /// The lines on screen, without the folded ones.
     pub fn lines(&self) -> impl Iterator<Item = usize> + '_ {
-        (self.view.scroll_line..self.last).filter(|line| !self.view.folds.is_hidden(*line))
+        self.shown.iter().map(|shown| shown.line)
+    }
+
+    fn shown(&self, line: usize) -> Option<&ShownLine> {
+        self.shown.binary_search_by_key(&line, |shown| shown.line).ok().map(|index| &self.shown[index])
+    }
+
+    pub fn is_visible(&self, line: usize) -> bool {
+        self.shown(line).is_some()
+    }
+
+    fn row_y(&self, row: isize, metrics: &Metrics) -> f32 {
+        self.text.y + row as f32 * metrics.line
+    }
+
+    /// The top of the first row of a line; above the text when only its
+    /// later rows are in view.
+    pub fn line_y(&self, line: usize, metrics: &Metrics) -> f32 {
+        self.row_y(self.shown(line).map_or(0, |shown| shown.first_row), metrics)
+    }
+
+    /// The height of all rows of a line.
+    pub fn line_height(&self, line: usize, metrics: &Metrics) -> f32 {
+        self.shown(line).map_or(1, |shown| shown.rows.count()) as f32 * metrics.line
+    }
+
+    /// The top left corner of the character at `column` of `line`.
+    pub fn place(&self, line: usize, column: usize, metrics: &Metrics) -> Point {
+        let Some(shown) = self.shown(line) else {
+            return Point::new(self.text.x, self.text.y);
+        };
+        let index = shown.rows.row_of_column(column);
+        let row = shown.rows.row(index);
+        let cell = (self.cell_of(shown, column) + row.indent) as f32 - (row.cells.start + self.view.scroll_column) as f32;
+        Point::new(self.text.x + cell * metrics.cell, self.row_y(shown.first_row + index as isize, metrics))
+    }
+
+    /// The cell of the line at which `column` is drawn, tabs and hints
+    /// counted.
+    fn cell_of(&self, shown: &ShownLine, column: usize) -> usize {
+        let point = aide_text::Point::new(shown.line, column);
+
+        if shown.rows.is_wrapped() {
+            return self.view.cell_of(self.document.rope(), point);
+        }
+
+        if self.is_plain(shown.line, column) {
+            return column;
+        }
+
+        self.hinted(shown.line, &self.document.rope().line_prefix(shown.line, column)).cell(column)
+    }
+
+    /// The rectangles that the characters `columns` of `line` take, one
+    /// on each row, cut to the text area.
+    pub fn spans(&self, line: usize, columns: Range<usize>, metrics: &Metrics) -> Vec<Rect> {
+        let Some(shown) = self.shown(line) else {
+            return Vec::new();
+        };
+        let (first, last) = (shown.rows.row_of_column(columns.start), shown.rows.row_of_column(columns.end));
+        let from = self.place(line, columns.start, metrics);
+        let span = |index: usize| {
+            let row = shown.rows.row(index);
+            let left = if index == first { from.x } else { self.text.x + row.indent as f32 * metrics.cell };
+            let right = match index == last {
+                true => self.place(line, columns.end, metrics).x,
+                false => self.text.x + (row.indent + row.cells.len()) as f32 * metrics.cell,
+            };
+            Rect::new(left, self.row_y(shown.first_row + index as isize, metrics), right - left, metrics.line).intersect(&self.text)
+        };
+        (first..=last).filter(|index| self.sees(shown, *index)).map(span).collect()
+    }
+
+    /// Whether row `index` of a line is in view.
+    fn sees(&self, shown: &ShownLine, index: usize) -> bool {
+        (0..=self.view.visible_lines as isize).contains(&(shown.first_row + index as isize))
     }
 
     /// Where notes after the text of a line begin.
-    fn after_text(&self, line: usize, metrics: &Metrics) -> f32 {
+    pub fn after_text(&self, line: usize, metrics: &Metrics) -> Point {
         let end = self.document.rope().line_text(line).trim_end().chars().count();
         let folded = if self.view.folds.at(line).is_some() { gutter::FOLDED_CELLS } else { 0 };
-        self.column_x(line, end, metrics) + (3 + folded) as f32 * metrics.cell
-    }
-
-    pub fn line_y(&self, line: usize, metrics: &Metrics) -> f32 {
-        self.text.y + self.view.folds.rows_between(self.view.scroll_line, line) as f32 * metrics.line
-    }
-
-    /// X position of char `column` on `line`, accounting for tabs and scroll.
-    pub fn column_x(&self, line: usize, column: usize, metrics: &Metrics) -> f32 {
-        if self.is_plain(line, column) {
-            return self.text.x + (column as f32 - self.view.scroll_column as f32) * metrics.cell;
-        }
-
-        let text = self.document.rope().line_prefix(line, column);
-        let visual = self.hinted(line, &text).cell(column) as f32 - self.view.scroll_column as f32;
-        self.text.x + visual * metrics.cell
+        let at = self.place(line, end, metrics);
+        Point::new(at.x + (3 + folded) as f32 * metrics.cell, at.y)
     }
 
     /// Whether the first `chars` characters of a very long line each take
@@ -81,17 +189,50 @@ impl EditorFrame<'_> {
     fn hinted<'b>(&'b self, line: usize, text: &'b str) -> HintedLine<'b> {
         let start = self.document.rope().line_start(line);
         let hints = hints_between(self.hints, start, start + text.chars().count());
-        HintedLine { text, start, hints, tab_width: self.tab_width() }
+        let (rope, tab_width) = (self.document.rope(), self.tab_width());
+        let hints = if hints.is_empty() || crate::hints::has_room(self.view, rope, line, hints) { hints } else { &[] };
+        HintedLine { text, start, hints, tab_width }
     }
 
     /// How many characters of a line can reach the screen: a cell shows
     /// at most one, so no more than the cells up to the right edge.
-    pub fn shown_chars(&self) -> usize {
-        self.view.scroll_column + self.view.visible_columns + 2
+    pub fn shown_chars(&self, line: usize) -> usize {
+        match self.shown(line).filter(|shown| shown.rows.is_wrapped()) {
+            Some(shown) => shown.rows.row((self.view.visible_lines as isize - shown.first_row).max(0) as usize).chars.end,
+            None => self.view.scroll_column + self.view.visible_columns + 2,
+        }
     }
 
-    pub fn is_visible(&self, line: usize) -> bool {
-        line >= self.view.scroll_line && line < self.last && !self.view.folds.is_hidden(line)
+    /// The parts of a line to draw: where each is drawn, and which of the
+    /// cells of the line it shows.
+    fn drawn(&self, line: usize, metrics: &Metrics) -> Vec<(Point, Range<usize>)> {
+        let Some(shown) = self.shown(line) else {
+            return Vec::new();
+        };
+
+        if !shown.rows.is_wrapped() {
+            let from = self.view.scroll_column;
+            return vec![(Point::new(self.text.x, self.line_y(line, metrics)), from..from + self.view.visible_columns + 2)];
+        }
+
+        let first = (-shown.first_row).max(0) as usize;
+        let last = shown.rows.count().min((self.view.visible_lines as isize + 1 - shown.first_row).max(0) as usize);
+        let part = |index: usize| {
+            let row = shown.rows.row(index);
+            (Point::new(self.text.x + row.indent as f32 * metrics.cell, self.row_y(shown.first_row + index as isize, metrics)), row.cells)
+        };
+        (first..last).map(part).collect()
+    }
+
+    /// Draws the cells of a line, coloured in pieces, on its rows.
+    pub fn paint_cells(&self, painter: &mut Painter, line: usize, pieces: &[TextSpan]) {
+        for (at, cells) in self.drawn(line, &painter.metrics) {
+            let spans = cut_pieces(pieces, cells);
+
+            if spans.iter().any(|span| !span.text.trim().is_empty()) {
+                painter.code_line(at, self.text, spans);
+            }
+        }
     }
 }
 
@@ -99,24 +240,13 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
     let mut center = ide.geometry.dock.center;
     center.take_top(TAB_BAR_HEIGHT);
     painter.fill(center, painter.theme.editor_bg);
-    let Some((document, view)) = ide.editors.active_document().zip(ide.editors.active_view()) else {
+    let Some(frame) = EditorFrame::active(ide) else {
         super::welcome::paint(ide, painter, center);
         return;
     };
-    let focused = ide.focus == Focus::Editor;
-    let frame = EditorFrame {
-        document,
-        view,
-        area: ide.geometry.editor_area,
-        text: ide.geometry.editor_text,
-        focused,
-        primary: true,
-        last: view.end_line(document.rope()),
-        hints: ide.hints_of(document),
-    };
 
     match ide.markdown_previewed() {
-        Some(doc) => super::markdown::paint(ide, painter, frame.area, (doc, &document.rope().to_string())),
+        Some(doc) => super::markdown::paint(ide, painter, frame.area, (doc, &frame.document.rope().to_string())),
         None => paint_frame(ide, &frame, painter),
     }
 
@@ -127,6 +257,7 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
 /// Paints one editor pane.
 fn paint_frame(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
     paint_rulers(frame, painter);
+    super::conflicts::paint_tints(ide, frame, painter);
     paint_current_line(frame, painter);
     paint_execution_point(ide, frame, painter);
     gutter::paint_guides(frame, painter);
@@ -142,6 +273,7 @@ fn paint_frame(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
         paint_run_markers(ide, frame, painter);
         painter.scene.hit(frame.text, Target::EditorText);
         gutter::paint_folded(frame, painter);
+        super::conflicts::paint_buttons(ide, frame, painter);
         paint_lenses(ide, frame, painter);
         paint_inline_values(ide, frame, painter);
         let track = Rect::new(frame.area.right() - SCROLLBAR_WIDTH, frame.area.y, SCROLLBAR_WIDTH, frame.area.h);
@@ -154,26 +286,10 @@ fn paint_frame(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
 /// Paints the pane without keyboard focus; a click anywhere in it moves the
 /// focus there.
 fn paint_other_pane(ide: &Ide, painter: &mut Painter) {
-    let Some((split, pane)) = ide.editors.split.zip(ide.geometry.other) else {
+    let Some(((split, pane), frame)) = ide.editors.split.zip(ide.geometry.other).zip(EditorFrame::other(ide)) else {
         return;
     };
-    let Some((document, tab)) = ide.editors.document(split.other).zip(ide.editors.tabs.get(split.other)) else {
-        return;
-    };
-    paint_frame(
-        ide,
-        &EditorFrame {
-            document,
-            view: &tab.view,
-            area: pane.area,
-            text: pane.text,
-            focused: false,
-            primary: false,
-            last: tab.view.end_line(document.rope()),
-            hints: ide.hints_of(document),
-        },
-        painter,
-    );
+    paint_frame(ide, &frame, painter);
     let divider = if split.active_on_right { pane.area.right() } else { pane.area.x - 1.0 };
     painter.fill(Rect::new(divider, pane.area.y, 1.0, pane.area.h), painter.theme.border);
     painter.scene.hit(pane.area, Target::OtherPane);
@@ -195,7 +311,8 @@ fn paint_current_line(frame: &EditorFrame, painter: &mut Painter) {
 
     if frame.view.selections.len() == 1 && primary.is_empty() && frame.is_visible(line) {
         let y = frame.line_y(line, &painter.metrics);
-        painter.fill(Rect::new(frame.area.x, y, frame.area.w, painter.metrics.line).intersect(&frame.area), painter.theme.line_highlight);
+        let height = frame.line_height(line, &painter.metrics);
+        painter.fill(Rect::new(frame.area.x, y, frame.area.w, height).intersect(&frame.area), painter.theme.line_highlight);
     }
 }
 
@@ -210,11 +327,16 @@ fn paint_selections(frame: &EditorFrame, painter: &mut Painter) {
         for line in frame.lines().filter(|line| (start.line..=end.line).contains(line)) {
             let from = if line == start.line { start.column } else { 0 };
             let to = if line == end.line { end.column } else { rope.line_len(line) };
-            let x0 = frame.column_x(line, from, &metrics);
-            let newline = if line < end.line { metrics.cell } else { 0.0 };
-            let x1 = frame.column_x(line, to, &metrics) + newline;
-            let rect = Rect::new(x0, frame.line_y(line, &metrics), x1 - x0, metrics.line).intersect(&frame.text);
-            painter.fill(rect, painter.theme.selection);
+            let mut spans = frame.spans(line, from..to, &metrics);
+
+            // The line break is selected too.
+            if let Some(last) = spans.last_mut().filter(|_| line < end.line) {
+                *last = Rect::new(last.x, last.y, last.w + metrics.cell, last.h).intersect(&frame.text);
+            }
+
+            for span in spans {
+                painter.fill(span, painter.theme.selection);
+            }
         }
     }
 }
@@ -230,22 +352,23 @@ fn paint_lines(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
     for line in frame.lines() {
         let y = frame.line_y(line, &metrics);
         let row = Rect::new(gutter.x, y, gutter.w, metrics.line).intersect(&gutter);
+        let rows = Rect::new(gutter.x, y, gutter.w, frame.line_height(line, &metrics)).intersect(&gutter);
         let number = (line + 1).to_string();
         let bright = line == caret_line || gutter::is_bookmarked(ide, frame, line);
         let color = if bright { painter.theme.text } else { painter.theme.gutter_text };
         let x = gutter.right() - GUTTER_PADDING / 2.0 - gutter::FOLD_WIDTH - number.len() as f32 * metrics.cell;
 
-        gutter::paint_bookmark(ide, frame, painter, (line, row));
+        gutter::paint_bookmark(ide, frame, painter, (line, rows));
 
         if !paint_breakpoint(ide, frame, painter, line) && frame.document.settings.line_numbers {
             painter.code_line(Point::new(x, y), row, vec![TextSpan { text: number, color }]);
         }
 
-        paint_change_mark(marks, line + 1, row, painter);
-        paint_coverage_mark(coverage.and_then(|lines| lines.get(&(line + 1))), row, painter);
+        paint_change_mark(marks, line + 1, rows, painter);
+        paint_coverage_mark(coverage.and_then(|lines| lines.get(&(line + 1))), rows, painter);
 
         if frame.primary {
-            painter.scene.hit(row, Target::Gutter(line));
+            painter.scene.hit(rows, Target::Gutter(line));
         }
 
         gutter::paint_fold_arrow(frame, painter, (line, row));
@@ -257,23 +380,27 @@ fn paint_lines(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
 /// Draws the text of one line: coloured by syntax and the language
 /// server, with inlay hints, cut to the columns in view.
 fn paint_line_text(ide: &Ide, frame: &EditorFrame, painter: &mut Painter, line: usize) {
-    let at = Point::new(frame.text.x, frame.line_y(line, &painter.metrics));
     let rope = frame.document.rope();
+    let chars = frame.shown_chars(line);
 
-    if frame.is_plain(line, frame.shown_chars()) {
+    if rope.line_len(line) > LONG_LINE && (frame.view.wrap.is_some() || frame.is_plain(line, chars)) {
         // Like other editors, lines this long are shown without colours.
-        let text = rope.line_window(line, frame.view.scroll_column, frame.view.visible_columns + 2);
-        return painter.code_line(at, frame.text, vec![TextSpan { text, color: painter.theme.text }]);
+        for (at, cells) in frame.drawn(line, &painter.metrics) {
+            let text = rope.line_window(line, cells.start, cells.len()).replace('\t', " ");
+            painter.code_line(at, frame.text, vec![TextSpan { text, color: painter.theme.text }]);
+        }
+
+        return;
     }
 
-    let text = rope.line_prefix(line, frame.shown_chars());
+    let text = rope.line_prefix(line, chars);
     let cells = ide.line_token_cells(frame.document, line);
-    let shown = display_line_prefix(frame.document, line, frame.shown_chars());
+    let shown = display_line_prefix(frame.document, line, chars);
     let colored = recolor(line_pieces(&shown.runs, painter), &cells, painter);
     let hinted = frame.hinted(line, &text);
     let pieces = with_hints(colored, &hinted.inserts(), painter.theme.gutter_text);
     gutter::paint_whitespace(frame, painter, (line, &text), &hinted.inserts());
-    painter.code_line(at, frame.text, clip_pieces(pieces, frame));
+    frame.paint_cells(painter, line, &pieces);
 }
 
 /// Draws the usage counts after the lines that declare functions.
@@ -288,9 +415,9 @@ fn paint_lenses(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
             continue;
         }
 
-        let x = frame.after_text(line, &metrics);
-        let area = Rect::new(x, frame.line_y(line, &metrics), lens.label.chars().count() as f32 * metrics.cell, metrics.line).intersect(&frame.text);
-        painter.code_line(Point::new(x, area.y), frame.text, vec![TextSpan { text: lens.label.clone(), color: painter.theme.gutter_text }]);
+        let Point { x, y } = frame.after_text(line, &metrics);
+        let area = Rect::new(x, y, lens.label.chars().count() as f32 * metrics.cell, metrics.line).intersect(&frame.text);
+        painter.code_line(Point::new(x, y), frame.text, vec![TextSpan { text: lens.label.clone(), color: painter.theme.gutter_text }]);
         painter.widget(area, Target::Lens(lens.offset), "code-lens", &lens.label);
     }
 }
@@ -308,8 +435,8 @@ fn paint_inline_values(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
         };
         let lens = ide.lenses_of(frame.document).iter().find(|lens| rope.offset_to_point(lens.offset.min(rope.len_chars())).line == line);
         let after_lens = lens.map_or(0, |lens| lens.label.chars().count() + 3);
-        let x = frame.after_text(line, &metrics) + after_lens as f32 * metrics.cell;
-        let y = frame.line_y(line, &metrics);
+        let end = frame.after_text(line, &metrics);
+        let (x, y) = (end.x + after_lens as f32 * metrics.cell, end.y);
         painter.code_line(Point::new(x, y), frame.text, vec![TextSpan { text: text.to_string(), color: painter.theme.syntax_color("comment") }]);
         let area = Rect::new(x, y, text.chars().count() as f32 * metrics.cell, metrics.line).intersect(&frame.text);
         painter.scene.node("inline-value", text, area);
@@ -371,7 +498,8 @@ fn paint_breakpoint(ide: &Ide, frame: &EditorFrame, painter: &mut Painter, line:
     let radius = RUN_MARKER / 2.0;
     let center = Point::new(frame.text.x - GUTTER_PADDING / 2.0 - gutter::FOLD_WIDTH - radius - 1.0, y + height / 2.0);
     // The line itself is tinted, so the breakpoint shows at a glance.
-    painter.fill(Rect::new(frame.text.x, y, frame.area.right() - frame.text.x, height), Color::rgba(color.r, color.g, color.b, 24));
+    let rows = Rect::new(frame.text.x, y, frame.area.right() - frame.text.x, frame.line_height(line, &painter.metrics));
+    painter.fill(rows.intersect(&frame.area), Color::rgba(color.r, color.g, color.b, 24));
     painter.disc(center, radius, color);
 
     if !ide.debug.is_verified(path, line + 1) {
@@ -393,7 +521,7 @@ fn paint_execution_point(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) 
 
     if frame.is_visible(line) {
         let y = frame.line_y(line, &painter.metrics);
-        let row = Rect::new(frame.area.x, y, frame.area.w, painter.metrics.line).intersect(&frame.area);
+        let row = Rect::new(frame.area.x, y, frame.area.w, frame.line_height(line, &painter.metrics)).intersect(&frame.area);
         painter.fill(row, painter.theme.accent.with_alpha(70));
         painter.scene.node("execution-point", &format!("Paused at line {}", point.line), row);
     }
@@ -404,6 +532,12 @@ fn paint_run_markers(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
     for (index, entry) in ide.entries.items.iter().enumerate().filter(|(_, entry)| frame.is_visible(entry.line)) {
         let y = frame.line_y(entry.line, &painter.metrics);
         let marker = Rect::new(frame.area.x + 2.0, y, 18.0, painter.metrics.line).intersect(&frame.area);
+
+        if marker.h <= 0.0 {
+            // The line began above the view.
+            continue;
+        }
+
         painter.ui_text_centered(marker, "\u{25B6}", painter.theme.success);
         painter.widget(marker, Target::GutterRun(index), "run-marker", &format!("Run {}", entry.name));
     }
@@ -423,16 +557,18 @@ fn paint_problems(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
         let word = aide_text::movement::word_range_at(rope, offset);
         let start = rope.offset_to_point(word.start).column;
         let end = start + (word.end - word.start).max(1);
-        let (x0, x1) = (frame.column_x(line, start, &metrics), frame.column_x(line, end, &metrics));
         let color = match problem.severity {
             aide_runner::Severity::Error => painter.theme.error,
             aide_runner::Severity::Warning => painter.theme.warning,
             _ => painter.theme.info,
         };
-        let y = frame.line_y(line, &metrics);
-        painter.fill(Rect::new(x0, y + metrics.line - 3.0, x1 - x0, 2.0).intersect(&frame.text), color);
-        painter.fill(Rect::new(frame.text.x - 8.0, y + 3.0, 3.0, metrics.line - 6.0).intersect(&frame.area), color);
-        painter.scene.node("problem", &format!("{}:{} {}", problem.line, problem.column, problem.message), Rect::new(x0, y, x1 - x0, metrics.line));
+        let mark = Rect::new(frame.text.x - 8.0, frame.line_y(line, &metrics) + 3.0, 3.0, metrics.line - 6.0);
+        painter.fill(mark.intersect(&frame.area), color);
+
+        for span in frame.spans(line, start..end, &metrics) {
+            painter.fill(Rect::new(span.x, span.y + metrics.line - 3.0, span.w, 2.0).intersect(&frame.text), color);
+            painter.scene.node("problem", &format!("{}:{} {}", problem.line, problem.column, problem.message), span);
+        }
     }
 }
 
@@ -503,10 +639,9 @@ pub(super) fn with_hints(pieces: Vec<TextSpan>, inserts: &[(usize, &str)], color
     result
 }
 
-/// Keeps the part of a line that is inside the horizontal scroll window.
-pub(super) fn clip_pieces(pieces: Vec<TextSpan>, frame: &EditorFrame) -> Vec<TextSpan> {
-    let mut skip = frame.view.scroll_column;
-    let mut room = frame.view.visible_columns + 2;
+/// The part of a line in `cells`, in the same colours.
+pub(super) fn cut_pieces(pieces: &[TextSpan], cells: Range<usize>) -> Vec<TextSpan> {
+    let (mut skip, mut room) = (cells.start, cells.len());
     let mut spans = Vec::with_capacity(pieces.len());
 
     for piece in pieces {
@@ -542,11 +677,11 @@ fn paint_carets(frame: &EditorFrame, painter: &mut Painter) {
             continue;
         }
 
-        let x = frame.column_x(point.line, point.column, &metrics);
-        let caret = Rect::new(x, frame.line_y(point.line, &metrics) + 1.0, 2.0, metrics.line - 2.0);
+        let at = frame.place(point.line, point.column, &metrics);
+        let caret = Rect::new(at.x, at.y + 1.0, 2.0, metrics.line - 2.0);
         painter.fill(caret.intersect(&frame.text), color);
 
-        if frame.focused && *selection == frame.view.selections.primary() {
+        if caret.y >= frame.text.y && frame.focused && *selection == frame.view.selections.primary() {
             painter.scene.caret = Some(caret);
         }
     }
