@@ -69,15 +69,16 @@ More screens: [the Open dialog](#several-projects), [Preferences](#preferences),
 |---|---|
 | Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line and block comments, move/duplicate/join/sort lines, folding, word wrap, snippets, column selection, extend selection, indent guides, files kept in their encoding, find and replace with every match marked, matching brackets, zoom, a context menu, a question before unsaved changes are lost, incremental tree-sitter highlighting for Rust, Go and C, built-in highlighting for some 35 more languages (JSON, YAML, XML, SQL with a choice of dialect, Makefile, Python, shell ...) without a language server, a rendered view of Markdown, split panes |
 | Navigation | Search Everywhere (Shift Shift), Go to File, Find Action, Go to Symbol (project-wide, through the language server), File Structure, Go to Line, Go Back / Forward, Recent Files, Find and Replace in file, Find and Replace in files (text or regex), bookmarks, TODO comments |
-| Code insight | Completion, quick documentation, parameter info, inlay hints (parameter names and inferred types), semantic highlighting (parameters, macros, type names, enum members), usage counts after function declarations, quick fixes (Alt+Enter), go to definition, find usages, rename, reformat — through the language server (clangd, rust-analyzer, gopls) |
+| Code insight | Completion, quick documentation, parameter info, inlay hints (parameter names and inferred types), semantic highlighting (parameters, macros, type names, enum members), usage counts after function declarations, quick fixes (Alt+Enter), go to definition, implementation and type definition, find usages, call hierarchy, the other uses of the symbol under the caret marked, rename, reformat — through the language server (clangd, rust-analyzer, gopls) |
 | Validation | Three layers in one Problems window: tree-sitter syntax errors as you type, language server diagnostics, compiler output of the last build |
 | Build and run | Zero configuration: run configurations are detected from `Cargo.toml`, `go.mod`, `CMakeLists.txt`, or a single `.c`/`.rs`/`.go` file. Gutter ▶ next to `main` and tests. Your own configurations go in `.aide/run.toml` |
 | Tests | Run all tests or the one under the caret; per-test results parsed for cargo, `go test` and ctest |
 | Coverage | Run Go tests with coverage, or load an lcov report; covered and missed lines are marked in the gutter |
-| Version control | Git: a tree of changes with staging checkboxes beside a diff of the selected file, commit from the window, log of commits, gutter change marks, branch in the status bar, history, annotate, rollback, branches, merge conflicts resolved in the editor; any two files side by side |
-| Terminal | A shell in a tool window: command line with history, streamed output, state kept between commands |
+| Version control | Git: a tree of changes with staging checkboxes beside a diff of the selected file, commit from the window, log of commits, gutter change marks, branch in the status bar, history, annotate, rollback, staging and rolling back single changes, amend, stash, branches, merge and rebase, merge conflicts resolved in the editor; any two files side by side |
+| Local history | Earlier versions of every file you or an agent changed, kept without Git |
+| Terminal | Your shell in a real terminal, in as many tabs as you like; full-screen programs such as vim, htop and lazygit work |
 | Debugger | Debug Adapter Protocol client (lldb-dap, gdb, Delve for Go): gutter breakpoints that follow edits, conditional and log breakpoints, stepping, run to cursor, threads and frames, a variables tree with changed values marked, watches, expression evaluation, set value, values shown in the code, program console |
-| Agents | Built-in MCP server exposing ~300 tools in 33 toolsets behind 5 meta-tools; an Agent tab the size of the editor that finds the coding agents installed (Claude, Codex, OpenCode, Gemini CLI, ...) and either runs the agent's own program in a terminal, with everything its interface offers, or hosts it through the Agent Client Protocol and shows its file changes as diffs to accept or reject |
+| Agents | Built-in MCP server exposing over 300 tools in 35 toolsets behind 5 meta-tools; an Agent tab the size of the editor that finds the coding agents installed (Claude, Codex, OpenCode, Gemini CLI, ...) and either runs the agent's own program in a terminal, with everything its interface offers, or hosts it through the Agent Client Protocol and shows its file changes as diffs to accept or reject |
 | Plugins | Sandboxed WebAssembly plugins with a capability manifest |
 | Keymaps | A default preset, plus VS Code and Emacs presets; every shortcut can be changed in Preferences |
 
@@ -188,6 +189,7 @@ On a Mac press **Cmd** where a shortcut says Ctrl (Cmd+C, Cmd+V, Cmd+A, Cmd+S, C
 | Quick fixes (Show Context Actions) / Parameter Info | Alt+Enter / Ctrl+P |
 | Go to Symbol | Ctrl+Alt+Shift+N |
 | Go to Definition / Find Usages / File Structure | Ctrl+B or Ctrl+Click / Alt+F7 / Ctrl+F12 |
+| Go to Implementation / Type Definition / Show Callers | Ctrl+Alt+B / Ctrl+Shift+B / Ctrl+Alt+H |
 | Rename / Reformat | Shift+F6 / Ctrl+Alt+L |
 | Run / Run Current File / Choose Configuration / Build / Stop | Shift+F10 / Ctrl+Shift+F10 / Alt+Shift+F10 / Ctrl+F9 / Ctrl+F2 |
 | Debug / Resume / Step Over / Into / Out / Toggle Breakpoint | Shift+F9 / F9 / F8 / F7 / Shift+F8 / Ctrl+F8 or click the line number |
@@ -201,6 +203,7 @@ On a Mac press **Cmd** where a shortcut says Ctrl (Cmd+C, Cmd+V, Cmd+A, Cmd+S, C
 | Next occurrence / All occurrences / Caret above, below | Alt+J / Ctrl+Alt+Shift+J / Ctrl+Alt+Up, Down |
 | Split Right / Unsplit / Go to Other Split | Ctrl+\\ / Ctrl+Shift+\\ / F6 |
 | Commit | Ctrl+K |
+| Next / previous change since the last commit / Roll it back | Ctrl+Alt+Shift+Down / Ctrl+Alt+Shift+Up / Ctrl+Alt+Z |
 | Markdown: rendered view / back to the text | Ctrl+Shift+V or the Preview button / Escape |
 | Project tree: New File / Rename / Delete / Copy / Paste / Copy Path / Find in Folder / Context menu | Ctrl+N / F2 / Delete / Ctrl+C / Ctrl+V / Ctrl+Shift+C / Ctrl+Shift+F / Shift+F10 or right-click |
 | Move Tab Left / Right | Ctrl+Shift+Page Up / Page Down, or drag the tab |
@@ -310,6 +313,22 @@ The scope is the whole project, or one folder when the search was opened from th
 
 Agents replace with `search.replace_in_files {"text": "old_name", "replacement": "new_name", "whole_word": true, "glob": "rs"}`, which does not ask, and use the same search: `search.find_in_files {"text": "fn \\w+_of", "regex": true, "whole_word": false, "glob": "rs !target/*", "folder": "rust-demo"}`.
 
+### Around a symbol
+
+These ask the language server (rust-analyzer, gopls, clangd):
+
+- **The other uses in the file** are marked when the caret rests on a name.
+- **Go to Implementation** (Ctrl+Alt+B) goes from a trait, an interface or one of its methods to what implements it, **Go to Type Definition** (Ctrl+Shift+B) from a variable to its type. Several places are listed in the Usages window.
+- **Show Callers** (Ctrl+Alt+H) and **Show Callees** show who calls a function, or what it calls, as a tree in the Usages window. Right or the arrow opens a level, Left closes it, Enter goes to the place:
+
+```
+v twice   src/main.rs:13
+  > area  src/main.rs:9
+  > main  src/main.rs:19
+```
+
+Agents: `nav.implementations`, `nav.type_definition`, `nav.callers` and `nav.callees`, each with `{"path": "src/main.rs", "line": 13, "column": 5}`.
+
 ### Project tree
 
 Folders show a folder icon (open when expanded) and an arrow; files show a page icon, tinted for the languages AIDE knows best.
@@ -397,6 +416,26 @@ Right-click a tab for its menu: Close, Close Other Tabs, Close All Tabs, Close T
 | Compare With Clipboard | The text you copied |
 
 **Next** and **Previous** (`n`, `p`) go through the changes, **Changes Only** hides what is the same, **Swap** changes the sides. The arrows and the page keys scroll, a double click opens the file at that line, Escape goes back to the files. Unsaved text counts, and the page follows it. Files over 2 MB and binary files are not compared. Agents: `compare.files {"left": "a.txt", "right": "b.txt"}`, then `compare.result`.
+
+### Local history
+
+Before a file gets another text, AIDE keeps the one it had, with or without Git: when you save, when an agent or another program writes over an open file, when Git rolls something back, and on Replace in Files.
+
+**Local History...**, in the menu of a tab or of a file in the Project tree, lists the versions with their age and what changed the file then. The chosen one is shown beside the file as it is now; **Restore** brings it back as an edit that Ctrl+Z undoes and that is only written when you save.
+
+Versions are files in `local-history` in the user folder of AIDE, never held in memory. Up to 50 per file are kept for 30 days, 200 MB in all; saves within 30 seconds of the last version add none, and files over 1 MB and binary files are left out. A file that no tab shows is only covered when AIDE itself writes it.
+
+```toml
+[local_history]
+enabled = true    # false keeps no versions; also per project
+days = 30         # user settings only
+```
+
+```json
+{ "tool": "history.list", "arguments": { "path": "src/main.rs" } }
+[{ "stored": ".../local-history/main.rs-5d261ccfc06c9488/1797993748141-agent", "until_ms": 1797993748141, "reason": "agent" }]
+{ "tool": "history.restore", "arguments": { "path": "src/main.rs", "stored": ".../1797993748141-agent" } }
+```
 
 ### Files changed outside AIDE
 
@@ -708,7 +747,7 @@ To keep the agent's context small, the server exposes five meta-tools instead of
 | `search_tools` | Find tools by keyword |
 | `call_tool` | Call a tool: `{ "tool": "text.get_range", "arguments": { ... } }` |
 
-Toolsets: `workspace`, `files`, `editor`, `text`, `search`, `nav`, `lsp`, `refactor`, `format`, `diagnostics`, `build`, `run`, `test`, `debug`, `coverage`, `vcs`, `terminal`, `plugins`, `agent`, `settings`, `toolchain`, `commands`, `window`, `panel`, `project`, `file`, `ui`.
+Toolsets: `workspace`, `files`, `editor`, `text`, `search`, `nav`, `lsp`, `refactor`, `format`, `diagnostics`, `build`, `run`, `test`, `debug`, `coverage`, `vcs`, `terminal`, `plugins`, `agent`, `settings`, `toolchain`, `commands`, `window`, `panel`, `project`, `file`, `history`, `compare`, `merge`, `view`, `ui`.
 
 Each tool has a level — `read`, `edit`, `execute` or `system` — and `--mcp-level` caps what agents may call. `files.write`, `files.create`, `files.delete` and `files.rename` only act inside the open folder. `vcs.fetch`, `vcs.pull` and `vcs.push` are `system` level, so agents cannot reach a remote unless you raise the cap. Positions are 1-based lines and columns; relative paths resolve against the open folder. A misspelt argument name is an error that lists the names the tool takes, so a call never runs with a default the caller did not mean.
 
@@ -841,6 +880,34 @@ Commands in Find Action act on the selected row or the active file:
 | Git: Checkout Branch... | Switches branch; `+name` creates it. Unmodified open files are reloaded |
 | Git: Fetch / Pull / Push, Git: Create Repository | As named |
 
+#### One change at a time
+
+A file with several changes need not go into one commit:
+
+- **In the editor**, click the mark in the gutter to see what stood there, and to stage or roll back that change alone. Ctrl+Alt+Shift+Down and Up go from change to change, Ctrl+Alt+Z rolls the one at the caret back; it is an edit, so Ctrl+Z brings it back.
+- **In the diff of the Git window**, every change has a box to stage it and **Roll Back**.
+
+Agents: `vcs.stage_change`, `vcs.unstage_change` and `vcs.rollback_change` act at the caret.
+
+#### Amend, stash, merge and rebase
+
+| Command, or button of the Git window | Effect |
+|---|---|
+| **Amend** beside Commit | The next commit replaces the last one, whose message is filled in to edit |
+| **Stash** / **Unstash** | Puts the uncommitted changes aside under a name / lists what was put aside and brings one back |
+| Git: Apply Stash... / Drop Stash... | Brings a stash back and keeps it / deletes it after a question |
+| **Merge** | Merges the branch you choose into the current one |
+| **Rebase** | Puts the commits of the current branch on top of the one you choose |
+
+A merge or rebase that stops at a conflict says so beside the branch, and its buttons become **Continue** and **Abort**: resolve the files, then continue, or go back to how it was. **Git: Skip This Commit of the Rebase** is in Find Action. Git works in the background, so the editor stays usable.
+
+```json
+{ "tool": "vcs.stash", "arguments": { "message": "half of the parser" } }
+{ "tool": "vcs.rebase", "arguments": { "branch": "main" } }
+{ "tool": "vcs.continue", "arguments": {} }
+{ "tool": "vcs.amend", "arguments": { "message": "Fix the parser" } }
+```
+
 #### Merge conflicts
 
 ![A file with a merge conflict: both versions tinted, and a bar with the choices over the text](docs/screens/merge-conflict.png)
@@ -874,23 +941,29 @@ and drive the window itself: `vcs.select_change` selects a file in the tree, `vc
 
 ## Terminal
 
-Alt+F12 opens a shell in the project folder. Type a command and press Enter; Up and Down recall earlier commands, Ctrl+C stops the shell and what it runs, Escape returns to the editor. The shell stays alive, so `cd` and variables persist.
+Alt+F12 opens your shell in the project folder: PowerShell on Windows, `$SHELL` elsewhere. It is a real terminal, so full-screen and coloured programs (vim, htop, lazygit, pagers) work.
 
-The terminal is line based: output is streamed as text with escape sequences removed, so full-screen programs (editors, pagers) do not work in it (coding agents get a real terminal in [the Agent tab](#the-agents-own-program-in-a-terminal)). The default shell is PowerShell on Windows and `sh` elsewhere:
+- **Tabs.** **+** or **New Terminal Tab** opens another one (Ctrl+Shift+backtick in the VS Code preset), the x ends it with everything it runs. **Open in Terminal** in the Project tree opens one in that folder.
+- **Keys** go to the program, Escape and Ctrl+C included. AIDE keeps the Ctrl+Shift shortcuts, Alt with a digit, function keys with Ctrl, Shift or Alt, and Ctrl+backtick.
+- **Copy and paste.** Drag, double-click or triple-click selects; Ctrl+C copies while something is selected, Ctrl+Shift+C always does, Ctrl+Shift+V pastes. The wheel scrolls back through the last 5000 lines.
+- **Memory.** No shell runs before the window is first opened, and a closed tab leaves nothing behind.
+
+The **Commands** tab holds what agents and AIDE itself run with `terminal.run`, in a shell of its own that keeps `cd` and variables from one command to the next.
 
 ```toml
-[language_servers]
-idle_minutes = 30          # stop the language servers after this long without use; 0 = never
-
 [terminal]
-shell = ["bash"]        # any shell that reads commands from stdin
+program = ["bash", "-l"]   # the shell of the tabs
+shell = ["bash"]           # the one of terminal.run: any that reads commands from stdin
 ```
 
 ```json
 { "tool": "terminal.run", "arguments": { "command": "cargo tree -d", "timeout_ms": 120000 } }
+{ "tool": "terminal.new_tab", "arguments": { "folder": "crates/app" } }
+{ "tool": "terminal.send_keys", "arguments": { "text": "git log --oneline\n" } }
+{ "tool": "terminal.screen", "arguments": {} }
 ```
 
-`terminal.run` waits for the command and returns its output; `terminal.send_input` answers a program that reads stdin.
+`terminal.run` waits for the command and returns its output; `terminal.send_input` answers a program that reads stdin. `terminal.send_keys` types into the tab in view and `terminal.screen` reads it.
 
 ## The Agent tab
 
@@ -1061,7 +1134,11 @@ adapter = ["gdb", "--interpreter=dap"]  # replaces auto-detection
 # adapter = ["dlv", "dap", "--listen={address}"]
 
 [terminal]
-shell = ["pwsh", "-NoLogo", "-NoProfile", "-Command", "-"]
+program = ["pwsh", "-NoLogo"]   # the shell of the terminal tabs
+shell = ["pwsh", "-NoLogo", "-NoProfile", "-Command", "-"]   # the one of terminal.run
+
+[local_history]
+days = 30
 
 [sql]
 dialect = "postgresql"   # standard, postgresql, mysql, sqlite, sqlserver
@@ -1147,8 +1224,8 @@ git push origin v0.2.0
 
 ## What is not included
 
-- A terminal emulator in the Terminal tool window: it is line based (no cursor addressing, no full-screen programs). The Agent tab has one, for coding agents; it does not report the mouse to the program.
-- A minimap, breadcrumbs, and a local history besides Git.
+- Mouse reports to the programs in a terminal: the mouse selects text there.
+- A minimap and breadcrumbs.
 - Editing in the page that compares two files, and merging in three columns; conflicts are resolved in the text.
 - Encodings other than UTF-8, UTF-16 and Windows-1252.
 - A recycle bin for files deleted from the Project tree: they are deleted from disk after the question.

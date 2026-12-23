@@ -15,6 +15,8 @@ const NEVER: u64 = u64::MAX;
 fn git_tip(target: &Target) -> Option<String> {
     match target {
         Target::GitCheck(_) => Some("Stage for the next commit, or take out of it".to_string()),
+        Target::GitStageChange(_) => Some("Put only this change into the next commit, or take it out".to_string()),
+        Target::GitRollbackChange(_) => Some("Give these lines the text of the last commit".to_string()),
         Target::GitMessage => Some("The message of the next commit\nEnter commits what is staged, or every changed tracked file when nothing is".to_string()),
         Target::GitRow(_) => Some("Double-click opens the file\nRight-click for more actions".to_string()),
         _ => None,
@@ -67,10 +69,14 @@ impl Ide {
             Target::Stripe(id) => Some(format!("{} tool window\nClick to show or hide it", Ide::panel_title(id))),
             Target::PanelTab(id) => Some(format!("Show the {} tool window", Ide::panel_title(id))),
             Target::Tab(index) => self.tab_tip(*index).map(|path| format!("{path}\nRight-click for more actions")),
+            Target::TermTab(_) => Some("Show this terminal".to_string()),
+            Target::TermTabClose(_) => Some("Close the terminal and stop what runs in it".to_string()),
             Target::TabPin(_) => Some("Unpin the tab".to_string()),
             Target::TabClose(_) => self.command_tip("file.close"),
             Target::TreeRow(path) => Some(format!("{path}\nRight-click for more actions")),
             Target::GutterRun(_) => Some("Run this function\nUses the Run tool window; Debug starts it under the debugger".to_string()),
+            Target::ChangeMark(_) => Some("Changed since the last commit\nClick to see what stood here, to roll it back or to stage it".to_string()),
+            Target::CallArrow(_) => Some("Open or close this level\nRight and Left do so with the keyboard".to_string()),
             Target::Fold(_) => self.command_tip("editor.toggle_fold"),
             Target::Lens(_) => Some("List the usages of this function in the Usages tool window".to_string()),
             Target::MenuRow(index) => self.menu.as_ref().and_then(|menu| menu.items.get(*index)).and_then(|item| self.command_tip(item.command()?)),
@@ -91,6 +97,19 @@ impl Ide {
             Target::PrefClose => Some("Close (Escape)".to_string()),
             Target::PrefCategory(_) => Some("Show the settings of this category".to_string()),
             Target::MemoryMeter => Some("Memory used by AIDE right now".to_string()),
+            Target::Conflict { keep, .. } => Some(keep_tip(*keep).to_string()),
+            Target::CompareTab => self.compared_titles(),
+            Target::AgentTab => self.command_tip("agent.focus").map(|tip| format!("{tip}\nThe conversation with the coding agent, over the whole editor area")),
+            Target::AgentChoice(index) => {
+                self.agent_choices().get(*index).map(|choice| format!("Work with {}\nRuns: {}", choice.name, choice.command.join(" ")))
+            }
+            _ => self.debug_tip(target),
+        }
+    }
+
+    /// What the controls of the Debug tool window are for.
+    fn debug_tip(&self, target: &Target) -> Option<String> {
+        match target {
             Target::DebugFrame(index) => self.debug.frames.get(*index).map(|frame| match &frame.path {
                 Some(path) => format!("{}\n{path}:{}", frame.name, frame.line),
                 None => format!("{}\nNo source for this frame", frame.name),
@@ -100,12 +119,6 @@ impl Ide {
                 format!("{} = {}\nRight-click for more actions", row.variable.name, crate::util::truncate(&row.variable.value, 300))
             }),
             Target::DebugThread => Some("Choose the thread whose frames are shown".to_string()),
-            Target::Conflict { keep, .. } => Some(keep_tip(*keep).to_string()),
-            Target::CompareTab => self.compared_titles(),
-            Target::AgentTab => self.command_tip("agent.focus").map(|tip| format!("{tip}\nThe conversation with the coding agent, over the whole editor area")),
-            Target::AgentChoice(index) => {
-                self.agent_choices().get(*index).map(|choice| format!("Work with {}\nRuns: {}", choice.name, choice.command.join(" ")))
-            }
             _ => None,
         }
     }
@@ -150,7 +163,7 @@ impl Ide {
         let parked = (!self.pending.is_empty()).then_some(50);
         let tooltip = self.tooltip_wait().map(|wait| wait + 1);
         let syntax = self.syntax_wait().map(|wait| wait + 1);
-        let tokens = [self.tokens_wait(), self.lens_wait(), self.debug_hover_wait()].into_iter().flatten().min().map(|wait| wait + 1);
+        let tokens = [self.tokens_wait(), self.occurrences_wait(), self.lens_wait(), self.debug_hover_wait()].into_iter().flatten().min().map(|wait| wait + 1);
         let selecting = matches!(self.input.dragging, Some(Target::EditorText)).then_some(40);
         let earliest = [parked, tooltip, syntax, tokens, selecting].into_iter().flatten().fold(crate::status::MEMORY_EVERY_MS, u64::min);
         Duration::from_millis(earliest)

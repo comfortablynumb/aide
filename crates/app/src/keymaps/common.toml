@@ -68,6 +68,8 @@ bindings = [
   { keys = "up", command = "panel.up", when = "panel" },
   { keys = "down", command = "panel.down", when = "panel" },
   { keys = "enter", command = "panel.activate", when = "panel" },
+  { keys = "right", command = "panel.open_row", when = "panel" },
+  { keys = "left", command = "panel.close_row", when = "panel" },
   { keys = "shift+up", command = "panel.extend_up", when = "panel" },
   { keys = "shift+down", command = "panel.extend_down", when = "panel" },
   { keys = "ctrl+c", command = "panel.copy", when = "panel" },

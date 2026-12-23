@@ -99,6 +99,9 @@ pub enum Target {
     GitArrow(usize),
     GitCheck(usize),
     GitCommitRow(usize),
+    /// Beside a change of the diff: into the next commit, or undone.
+    GitStageChange(usize),
+    GitRollbackChange(usize),
     GitMessage,
     GitSplitter,
     GitPane(crate::git::GitPane),
@@ -106,6 +109,11 @@ pub enum Target {
     /// row that can be clicked, the message field, an agent to choose.
     AgentTab,
     AgentArea,
+    /// The Terminal tool window: a tab (`None` is Commands), its close
+    /// button, and the terminal itself.
+    TermTab(Option<usize>),
+    TermTabClose(usize),
+    TermArea,
     /// The bar that asks what to do with a file changed outside AIDE.
     DiskBar,
     /// A button beside a merge conflict: the version it keeps.
@@ -115,6 +123,10 @@ pub enum Target {
     },
     /// The arrow or the mark that folds and unfolds the block of a line.
     Fold(usize),
+    /// The arrow of a row of the call hierarchy.
+    CallArrow(usize),
+    /// The mark of a line changed since the last commit.
+    ChangeMark(usize),
     AgentRow(usize),
     AgentInput,
     AgentChoice(usize),
@@ -158,7 +170,8 @@ impl Target {
     /// Whether the target is a part of the Git tool window.
     pub fn is_git(&self) -> bool {
         let row = matches!(self, Target::GitRow(_) | Target::GitArrow(_) | Target::GitCheck(_) | Target::GitCommitRow(_));
-        row || matches!(self, Target::GitTab(_) | Target::GitMessage | Target::GitSplitter | Target::GitPane(_))
+        let change = matches!(self, Target::GitStageChange(_) | Target::GitRollbackChange(_));
+        row || change || matches!(self, Target::GitTab(_) | Target::GitMessage | Target::GitSplitter | Target::GitPane(_))
     }
 
     /// Whether the target is the Agent tab or a part of its page.
@@ -200,6 +213,7 @@ impl Target {
                 | Target::DebugPane(_)
                 | Target::AgentArea
                 | Target::AgentInput
+                | Target::TermArea
                 | Target::DiskBar
                 | Target::GitMessage
                 | Target::GitArrow(_)

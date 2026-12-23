@@ -461,6 +461,7 @@ impl Ide {
     /// one undoable edit, and is saved.
     pub(crate) fn agent_write(&mut self, path: &str, content: &str) -> Result<(), String> {
         let path = self.workspace_path(path)?;
+        self.keep_version(&path, crate::local_history::Reason::Agent);
 
         if let Some(index) = self.editors.find_path(&path) {
             let end = self.editors.document(index).map_or(0, |document| document.rope().len_chars());

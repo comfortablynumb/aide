@@ -143,7 +143,12 @@ impl Ide {
         }
 
         let message = self.vcs.ui.message.to_string();
-        self.vcs_commit(&message, None)?;
+
+        match self.vcs.ui.amend.clone() {
+            Some(last) => self.amend_typed(&message, &last)?,
+            None => self.vcs_commit(&message, None).map(|_| ())?,
+        }
+
         self.vcs.ui.message.clear();
         self.vcs.ui.typing = false;
         Ok(())
@@ -205,6 +210,14 @@ impl Ide {
                 let done = self.toggle_git_check(&key_at(self, *index));
                 self.status_of(done);
             }
+            Some(Target::GitStageChange(index)) => {
+                let done = self.toggle_shown_change(*index);
+                self.status_of(done);
+            }
+            Some(Target::GitRollbackChange(index)) => {
+                let done = self.rollback_shown_change(*index);
+                self.status_of(done);
+            }
             Some(Target::GitCommitRow(index)) => self.select_git_commit(*index),
             Some(Target::GitMessage) => {
                 self.focus_git(GitPane::List);
@@ -248,9 +261,7 @@ impl Ide {
     /// `forward` false to the one before.
     pub(crate) fn git_next_change(&mut self, forward: bool) {
         let ui = &mut self.vcs.ui;
-        let rows = &ui.diff.rows;
-        let changed = |index: usize| rows[index].kind != aide_vcs::LineKind::Same && rows[index].kind != aide_vcs::LineKind::Hunk;
-        let starts: Vec<usize> = (0..rows.len()).filter(|index| changed(*index) && (*index == 0 || !changed(index - 1))).collect();
+        let starts = &ui.diff.starts;
         let next = match forward {
             true => starts.iter().find(|start| **start > ui.content_scroll + 1),
             false => starts.iter().rev().find(|start| **start < ui.content_scroll + 1),

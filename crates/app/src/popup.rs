@@ -1,3 +1,4 @@
+use crate::git::GitPick;
 use crate::text_field::TextField;
 use aide_workspace::fuzzy_score;
 
@@ -18,6 +19,10 @@ pub enum PopupAction {
     DebugOffer(bool),
     /// Shows the frames of this thread of the paused program.
     Thread(i64),
+    /// Use this branch or stash for what the list was opened for.
+    Git(GitPick, String),
+    /// Show this stored version beside the file.
+    Version(String),
     /// Show this file beside the one the popup was opened for.
     Compare(String),
     /// Put this snippet at the carets.
@@ -72,6 +77,16 @@ pub enum PopupMode {
     DeletePath,
     /// Asks before discarding uncommitted changes; what is typed is ignored.
     Rollback,
+    /// Asks before giving up a merge or rebase, or deleting a stash; what
+    /// is typed is ignored.
+    AbortGit,
+    DropStash,
+    /// A name for the changes put aside.
+    Stash,
+    /// Branches or stashes to choose from.
+    Git(GitPick),
+    /// Earlier versions of a file.
+    LocalHistory,
     /// Folders to open as a project: recent ones and those matching a typed path.
     OpenProject,
     /// A one-line prompt for the command of a new run configuration.
@@ -118,6 +133,9 @@ impl PopupMode {
                     | PopupMode::GoToLine
                     | PopupMode::Commit
                     | PopupMode::Rollback
+                    | PopupMode::AbortGit
+                    | PopupMode::DropStash
+                    | PopupMode::Stash
                     | PopupMode::Checkout
                     | PopupMode::SetValue
                     | PopupMode::BreakpointCondition
@@ -142,6 +160,13 @@ impl PopupMode {
             PopupMode::Rollback => {
                 ("Press Enter to roll back, Escape to keep the changes", "Enter restores the files from the last commit; their changes are lost")
             }
+            PopupMode::AbortGit => {
+                ("Press Enter to give it up, Escape to go on", "Enter puts files and branch back as they were before; conflicts resolved so far are lost")
+            }
+            PopupMode::DropStash => ("Press Enter to delete the stash, Escape to keep it", "Enter deletes the changes put aside; this cannot be undone"),
+            PopupMode::Stash => ("What the changes are (may stay empty)", "Enter puts the changes of tracked files aside; Unstash brings them back"),
+            PopupMode::LocalHistory => ("Type to filter the versions", "No such version"),
+            PopupMode::Git(_) => ("Type to filter the list", "Nothing of that name"),
             PopupMode::GoToLine => ("line or line:column", "Enter moves the caret"),
             PopupMode::Commit => ("Commit message", "Enter commits the staged files, or all changed tracked files when nothing is staged"),
             PopupMode::Checkout => ("Branch name", "Enter switches to the branch; start with + to create it"),
@@ -202,6 +227,11 @@ impl Popup {
             PopupMode::RenamePath => "Rename",
             PopupMode::DeletePath => "Delete",
             PopupMode::Rollback => "Rollback Changes",
+            PopupMode::AbortGit => "Abort Merge or Rebase",
+            PopupMode::DropStash => "Drop Stash",
+            PopupMode::Stash => "Stash Changes",
+            PopupMode::LocalHistory => "Local History",
+            PopupMode::Git(pick) => pick.title(),
             PopupMode::OpenProject => "Open Project",
             PopupMode::AddRunConfig => "Add Run Configuration",
             PopupMode::DebugOffer => "Debugging Needs a Tool",

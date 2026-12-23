@@ -89,7 +89,7 @@ impl State {
             return;
         }
 
-        self.history.extend(gone);
+        self.history.extend(gone.into_iter().map(trimmed));
 
         while self.history.len() > HISTORY {
             self.history.pop_front();
@@ -361,6 +361,15 @@ impl Perform for State {
     }
 }
 
+/// A line for the history without the blanks at its end: most lines are
+/// far shorter than the screen is wide, and thousands are kept.
+fn trimmed(mut line: Vec<Cell>) -> Vec<Cell> {
+    let used = line.iter().rposition(|cell| *cell != Cell::BLANK).map_or(0, |last| last + 1);
+    line.truncate(used);
+    line.shrink_to_fit();
+    line
+}
+
 impl Screen {
     pub fn new(rows: usize, cols: usize) -> Self {
         let state = State {
@@ -424,7 +433,7 @@ impl Screen {
     }
 
     /// The `row`-th line shown when the view is `back` lines up in the
-    /// history.
+    /// history. Lines of the history end with their text.
     pub fn line(&self, row: usize, back: usize) -> &[Cell] {
         let back = back.min(self.history_len());
         let history = &self.state.history;
@@ -516,6 +525,14 @@ mod tests {
         assert_eq!(screen.feed(b"\x1b]0;Claude\x07\x1b[?25l\x1b[?1h\x1b[?2004h"), b"");
         assert_eq!((screen.title(), screen.cursor()), ("Claude", None));
         assert_eq!(screen.modes(), Modes { app_cursor: true, bracketed_paste: true });
+    }
+
+    #[test]
+    fn lines_of_the_history_keep_only_what_was_written() {
+        let screen = screen(1, 200, "ab\r\n\r\n\x1b[41m \x1b[0m\r\nend");
+        let kept: Vec<usize> = (1..=3).rev().map(|back| screen.line(0, back).len()).collect();
+        assert_eq!(kept, [2, 0, 1], "a coloured blank is something written");
+        assert!(screen.state.history.iter().all(|line| line.capacity() == line.len()));
     }
 
     #[test]

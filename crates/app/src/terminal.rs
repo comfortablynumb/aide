@@ -1,6 +1,7 @@
-//! The Terminal tool window: a shell that runs command lines and streams
-//! their output. Line based: there is no cursor addressing, so full-screen
-//! programs do not work in it.
+//! The Commands tab of the Terminal tool window: a shell that runs
+//! command lines one by one and tells when each has finished, for agents
+//! and installers. Line based; shells for the keyboard and full-screen
+//! programs are in the other tabs (`shell_tabs.rs`).
 
 use crate::fields::FieldId;
 use crate::ide::{Focus, Ide};
@@ -20,6 +21,8 @@ enum ShellEvent {
 }
 
 pub struct TerminalState {
+    /// The tabs with shells in terminals.
+    pub tabs: crate::shell_tabs::ShellTabs,
     child: Option<SharedChild>,
     stdin: Option<Box<dyn Write + Send>>,
     pub lines: Vec<String>,
@@ -39,6 +42,7 @@ impl Default for TerminalState {
     fn default() -> Self {
         let (outbox, inbox) = channel();
         Self {
+            tabs: Default::default(),
             child: None,
             stdin: None,
             lines: Vec::new(),
@@ -245,7 +249,7 @@ impl Ide {
         };
         let mut lines: Vec<PanelLine> = terminal.lines.iter().map(|line| PanelLine { text: line.clone(), tone: tone(line), location: None }).collect();
         let focused = self.focus == Focus::Panel("terminal".into());
-        let hint = if terminal.input.is_empty() && !focused { "  Press Alt+F12, then type a command." } else { "" };
+        let hint = if terminal.input.is_empty() && !focused { "  Type a command, or press + for a terminal." } else { "" };
         lines.push(PanelLine {
             text: format!("\u{276F} {}{hint}", terminal.input),
             tone: if hint.is_empty() { Tone::Normal } else { Tone::Dim },
@@ -258,6 +262,10 @@ impl Ide {
     pub(crate) fn terminal_key(&mut self, press: &KeyPress) -> bool {
         if self.focus != Focus::Panel("terminal".into()) {
             return false;
+        }
+
+        if self.terminal.tabs.active().is_some() {
+            return self.shell_key(press);
         }
 
         let selected = !self.terminal.input.selection().is_empty() || self.panel_has_selection("terminal");

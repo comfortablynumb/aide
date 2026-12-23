@@ -17,6 +17,9 @@ pub struct CommandSpec {
     pub args: Vec<String>,
     pub cwd: Option<String>,
     pub env: Vec<(String, String)>,
+    /// What a captured program reads from its standard input.
+    #[serde(skip)]
+    pub input: Option<Vec<u8>>,
 }
 
 impl CommandSpec {
@@ -35,6 +38,12 @@ impl CommandSpec {
 
     pub fn cwd(mut self, cwd: impl Into<String>) -> Self {
         self.cwd = Some(cwd.into());
+        self
+    }
+
+    /// Gives the program `input` to read; only for [`ProcessHost::capture`].
+    pub fn input(mut self, input: impl Into<Vec<u8>>) -> Self {
+        self.input = Some(input.into());
         self
     }
 

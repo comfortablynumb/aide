@@ -11,8 +11,10 @@ mod editor;
 mod file;
 mod find;
 mod form;
+mod git_change;
 mod git_window;
 mod history;
+mod local_history;
 mod lsp;
 mod merge;
 mod plugins;
@@ -51,6 +53,7 @@ pub fn build_registry() -> Registry<Ide> {
     ui::register(&mut registry);
     run::register(&mut registry);
     lsp::register(&mut registry);
+    local_history::register(&mut registry);
     merge::register(&mut registry);
     quickfix::register(&mut registry);
     compare::register(&mut registry);
@@ -64,6 +67,7 @@ pub fn build_registry() -> Registry<Ide> {
     form::register(&mut registry);
     vcs::register(&mut registry);
     git_window::register(&mut registry);
+    git_change::register(&mut registry);
     terminal::register(&mut registry);
     registry
 }

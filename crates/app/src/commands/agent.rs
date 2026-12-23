@@ -1,5 +1,6 @@
 use crate::agent::Speaker;
 use crate::ide::Ide;
+use crate::term_session::TermPlace;
 use aide_tools::{JsonSchema, Level, NoArgs, Outcome, Registry, ToolError, ToolSpec};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -99,26 +100,26 @@ struct SendArgs {
     raw: bool,
 }
 
-/// What the terminal of the Agent tab shows.
-fn terminal_screen(ide: &Ide) -> Result<Value, ToolError> {
-    let session = ide.agent.term.session.as_ref().ok_or_else(|| ToolError::failed("no agent runs in a terminal"))?;
+/// What a terminal shows.
+pub(super) fn terminal_screen(ide: &Ide, place: TermPlace) -> Result<Value, ToolError> {
+    let session = ide.term(place).ok_or_else(|| ToolError::failed("no terminal is open there"))?;
     let screen = &session.screen;
     let (rows, columns) = screen.size();
     let cursor = screen.cursor().map(|(row, column)| json!({ "line": row + 1, "column": column + 1 }));
     let exit = session.exited.map(|code| json!({ "code": code }));
     Ok(
-        json!({ "agent": session.name, "title": screen.title(), "rows": rows, "columns": columns, "cursor": cursor, "history": screen.history_len(), "ended": exit, "lines": screen.text() }),
+        json!({ "name": session.name, "title": screen.title(), "rows": rows, "columns": columns, "cursor": cursor, "history": screen.history_len(), "ended": exit, "lines": screen.text() }),
     )
 }
 
 fn register_terminal_tools(registry: &mut Registry<Ide>) {
     let send = "Types into the terminal of the Agent tab, where the agent's own program runs: as a paste, or with `raw` byte for byte (keys such as Enter).";
     registry.add(ToolSpec::new("agent.terminal_send", Level::Execute, send), |ide: &mut Ide, args: SendArgs| {
-        let sent = if args.raw { ide.agent_terminal_send(&args.text) } else { ide.agent_terminal_paste(&args.text) };
+        let sent = if args.raw { ide.send_term(TermPlace::Agent, &args.text) } else { ide.paste_term(TermPlace::Agent, &args.text) };
         sent.map_err(ToolError::failed)
     });
     let screen = "The text on the terminal of the Agent tab, its size, cursor and title, and whether the program has ended.";
-    registry.add(ToolSpec::new("agent.terminal_screen", Level::Read, screen), |ide: &mut Ide, _: NoArgs| terminal_screen(ide));
+    registry.add(ToolSpec::new("agent.terminal_screen", Level::Read, screen), |ide: &mut Ide, _: NoArgs| terminal_screen(ide, TermPlace::Agent));
 }
 
 pub fn register(registry: &mut Registry<Ide>) {

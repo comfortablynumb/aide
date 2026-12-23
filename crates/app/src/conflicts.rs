@@ -6,7 +6,7 @@ use crate::compare::Side;
 use crate::ide::Ide;
 use crate::tabs::DocId;
 use crate::util::count_of;
-use aide_text::{Edit, Rope, RopeExt, Selection, SelectionSet};
+use aide_text::{Edit, Rope, RopeExt};
 use aide_vcs::{find_conflicts, Conflict, FileState, Keep};
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -164,13 +164,7 @@ impl Ide {
             false => found.iter().rev().find(|conflict| conflict.end < line).or(found.last()),
         };
         let start = next.ok_or("there is no conflict in this file")?.start;
-
-        if let Some((document, view)) = self.editors.active_pair_mut() {
-            view.selections = SelectionSet::single(Selection::cursor(document.rope().line_start(start)));
-            view.center_cursor(document.rope());
-        }
-
-        self.request_redraw();
+        self.caret_to_line(start);
         Ok(())
     }
 

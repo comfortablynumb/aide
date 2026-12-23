@@ -100,7 +100,7 @@ fn register_reads(registry: &mut Registry<Ide>) {
     let status = ToolSpec::new(
         "vcs.status",
         Level::Read,
-        "Re-reads the git repository and returns branch, tracking counts and changed files (paths relative to `root`).",
+        "Re-reads the git repository and returns branch, tracking counts and changed files (paths relative to `root`); `waiting` is the merge or rebase that stopped at a conflict.",
     );
     registry.add_outcome(status, |ide: &mut Ide, _: NoArgs| {
         ide.git(&text(&["rev-parse", "--show-toplevel"])).map_err(ToolError::failed)?;
@@ -109,7 +109,7 @@ fn register_reads(registry: &mut Registry<Ide>) {
         let deadline = ide.services.clock.now_ms() + REFRESH_TIMEOUT_MS;
         Ok(Outcome::Wait(Box::new(move |ide: &mut Ide| {
             let expired = ide.services.clock.now_ms() > deadline;
-            (ide.vcs.refreshes != before || expired).then(|| Ok(json!({ "root": ide.vcs.root, "status": ide.vcs.status })))
+            (ide.vcs.refreshes != before || expired).then(|| Ok(json!({ "root": ide.vcs.root, "status": ide.vcs.status, "waiting": ide.vcs.operation })))
         })))
     });
     let diff = ToolSpec::new("vcs.diff", Level::Read, "Unified diff of the working tree (or the staged changes) against the last commit.");
@@ -152,7 +152,10 @@ fn register_changes(registry: &mut Registry<Ide>) {
         ("vcs.push", "push", "Uploads the branch's commits to its upstream."),
     ] {
         let spec = ToolSpec::new(name, Level::System, what).command(format!("Git: {}{}", verb[..1].to_uppercase(), &verb[1..]));
-        registry.add(spec, move |ide: &mut Ide, _: NoArgs| change(ide, text(&[verb])));
+        registry.add_outcome(spec, move |ide: &mut Ide, _: NoArgs| {
+            let title = format!("{}{}", verb[..1].to_uppercase(), &verb[1..]);
+            super::git_change::wait_for_git(ide, |ide| ide.start_git(&title, text(&[verb])))
+        });
     }
 }
 

@@ -14,7 +14,7 @@ use aide_vcs::{ChangeNode, ChangeRow, Check, FileState};
 
 const PADDING: f32 = 10.0;
 const INDENT: f32 = 16.0;
-const CHECK: f32 = 12.0;
+pub(super) const CHECK: f32 = 12.0;
 
 /// A button that says what it does.
 pub(super) struct TextButton {
@@ -90,8 +90,15 @@ fn paint_toolbar(ide: &Ide, painter: &mut Painter, toolbar: Rect) {
     let mut x = paint_tabs(ide, painter, toolbar);
     let in_repository = ide.vcs.root.is_some();
     let selected = ide.vcs.ui.selected.is_some() && ide.vcs.ui.tab == GitTab::Changes;
-    let groups: [&[(&'static str, &'static str, bool)]; 2] = [
+    let stopped = ide.vcs.operation.is_some();
+    let branches: &[(&'static str, &'static str, bool)] = match stopped {
+        true => &[("Continue", "vcs.continue", true), ("Abort", "vcs.abort_prompt", true)],
+        false => &[("Merge", "vcs.merge_prompt", in_repository), ("Rebase", "vcs.rebase_prompt", in_repository)],
+    };
+    let groups: [&[(&'static str, &'static str, bool)]; 4] = [
         &[("Refresh", "vcs.refresh", true), ("Rollback", "vcs.rollback_prompt", selected)],
+        &[("Stash", "vcs.stash_prompt", in_repository), ("Unstash", "vcs.unstash_prompt", in_repository)],
+        branches,
         &[("Fetch", "vcs.fetch", in_repository), ("Pull", "vcs.pull", in_repository), ("Push", "vcs.push", in_repository)],
     ];
 
@@ -100,7 +107,7 @@ fn paint_toolbar(ide: &Ide, painter: &mut Painter, toolbar: Rect) {
         x += 9.0;
 
         for (label, command, enabled) in group {
-            x = paint_text_button(painter, toolbar, x, &TextButton { label, command, enabled: *enabled, active: false });
+            x = paint_text_button(painter, toolbar, x, &TextButton { label, command, enabled: *enabled, active: stopped && *label == "Continue" });
         }
     }
 
@@ -164,7 +171,7 @@ fn state_color(painter: &Painter, state: Option<FileState>) -> Color {
 }
 
 /// A box that is empty, holds a bar (some files staged) or a tick.
-fn paint_check(painter: &mut Painter, place: Rect, check: Check) {
+pub(super) fn paint_check(painter: &mut Painter, place: Rect, check: Check) {
     let on = check != Check::Off;
     painter.fill(place, if on { painter.theme.accent } else { painter.theme.text_dim });
 
@@ -204,7 +211,8 @@ fn paint_message(ide: &Ide, painter: &mut Painter) {
     let ui = &ide.vcs.ui;
     let rects = ui.rects;
     painter.fill(Rect::new(rects.message.x, rects.message.y, rects.message.w + rects.commit.w, 1.0), painter.theme.border);
-    let field = Rect::new(rects.message.x + 6.0, rects.message.y + 5.0, rects.message.w - 10.0, rects.message.h - 9.0);
+    let amend = painter.ui_width("Amend") + 18.0;
+    let field = Rect::new(rects.message.x + 6.0, rects.message.y + 5.0, (rects.message.w - 10.0 - amend).max(0.0), rects.message.h - 9.0);
     painter.fill(field, painter.theme.editor_bg);
     let typing = ui.typing && ide.focus == Focus::Panel("git".into());
     painter.fill(Rect::new(field.x, field.bottom() - 1.0, field.w, 1.0), if typing { painter.theme.accent } else { painter.theme.border });
@@ -213,6 +221,13 @@ fn paint_message(ide: &Ide, painter: &mut Painter) {
     let area = Rect::new(field.x + 8.0, field.y, field.w - 16.0, field.h);
     text_field::paint(painter, area, &ui.message, FieldLook { id: FieldId::CommitMessage, focused: typing, hint });
     painter.scene.node("git-message", if ui.message.is_empty() { hint } else { &ui.message }, rects.message);
+    let bar = Rect::new(field.right() + 2.0, rects.message.y + 2.0, amend, rects.message.h - 2.0);
+    paint_text_button(
+        painter,
+        bar,
+        bar.x,
+        &TextButton { label: "Amend", command: "vcs.toggle_amend", enabled: ide.vcs.root.is_some(), active: ui.amend.is_some() },
+    );
     let button = Rect::new(rects.commit.x, rects.commit.y + 5.0, rects.commit.w - 6.0, rects.commit.h - 9.0);
     painter.fill(button, painter.theme.accent);
     painter.ui_text_centered(button, "Commit", Color::rgb(255, 255, 255));

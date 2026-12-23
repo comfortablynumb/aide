@@ -107,6 +107,11 @@ pub(crate) fn toggle_tool_window(ide: &mut Ide, id: &str) {
         (true, other) => Focus::Panel(other.to_string()),
         (false, _) => Focus::Editor,
     };
+
+    if id == "terminal" {
+        ide.ensure_shell();
+    }
+
     ide.request_redraw();
 }
 

@@ -3,6 +3,7 @@
 
 use crate::ide::{Focus, Ide};
 use crate::target::Target;
+use crate::term_session::TermPlace;
 use aide_ui::{Key, KeyPress, Point};
 use serde_json::Value;
 
@@ -52,7 +53,7 @@ pub struct ContextMenu {
 }
 
 /// Rows of the Project tree's menu: label, command, starts a group.
-const TREE_MENU: [(&str, &str, bool); 12] = [
+const TREE_MENU: [(&str, &str, bool); 13] = [
     ("New File...", "project.new_file", false),
     ("New Folder...", "project.new_folder", false),
     ("Find in Folder...", "project.find_in_folder", true),
@@ -61,6 +62,7 @@ const TREE_MENU: [(&str, &str, bool); 12] = [
     ("Copy Path", "project.copy_path", false),
     ("Copy Relative Path", "project.copy_relative_path", false),
     ("Compare With...", "project.compare", true),
+    ("Local History...", "project.local_history", false),
     ("Rename...", "project.rename", true),
     ("Delete...", "project.delete", false),
     ("Open in Terminal", "project.open_in_terminal", true),
@@ -68,7 +70,7 @@ const TREE_MENU: [(&str, &str, bool); 12] = [
 ];
 
 /// Rows of an editor tab's menu; the commands act on the active tab.
-const TAB_MENU: [(&str, &str, bool); 13] = [
+const TAB_MENU: [(&str, &str, bool); 14] = [
     ("Close", "file.close", false),
     ("Close Other Tabs", "file.close_others", false),
     ("Close All Tabs", "file.close_all", false),
@@ -80,6 +82,7 @@ const TAB_MENU: [(&str, &str, bool); 13] = [
     ("Save", "file.save", false),
     ("Compare With...", "compare.ask", true),
     ("Compare With Saved", "compare.with_saved", false),
+    ("Local History...", "history.show", false),
     ("Split Right", "window.split_right", true),
     ("Select in Project Tree", "window.show_project", false),
 ];
@@ -110,14 +113,28 @@ const CHANGE_MENU: [(&str, &str, bool); 6] = [
     ("Refresh", "vcs.refresh", true),
 ];
 
+/// What the mark of a changed line offers; the commands act on the change
+/// at the caret, which is put there.
+const MARK_MENU: [(&str, &str, bool); 6] = [
+    ("Roll Back Change", "vcs.rollback_change", true),
+    ("Stage Change", "vcs.stage_change", false),
+    ("Unstage Change", "vcs.unstage_change", false),
+    ("Next Change", "nav.next_change", true),
+    ("Previous Change", "nav.previous_change", false),
+    ("Compare With Saved", "compare.with_saved", true),
+];
+
 /// What the right button offers over the text of the editor.
-const EDITOR_MENU: [(&str, &str, bool); 13] = [
+const EDITOR_MENU: [(&str, &str, bool); 16] = [
     ("Cut", "editor.cut", false),
     ("Copy", "editor.copy", false),
     ("Paste", "editor.paste", false),
     ("Select All", "editor.select_all", false),
     ("Go to Declaration or Usages", "nav.go_to_definition", true),
+    ("Go to Implementation", "nav.go_to_implementation", false),
+    ("Go to Type Definition", "nav.go_to_type_definition", false),
     ("Find Usages", "nav.find_usages", false),
+    ("Call Hierarchy", "nav.show_callers", false),
     ("Quick Documentation", "editor.quick_documentation", false),
     ("Rename...", "refactor.rename_symbol", true),
     ("Quick Fixes", "editor.show_quick_fixes", false),
@@ -130,6 +147,12 @@ const EDITOR_MENU: [(&str, &str, bool); 13] = [
 const PANEL_MENU: [(&str, &str, bool); 3] =
     [("Copy", "panel.copy", false), ("Select All", "panel.select_all", false), ("Jump to Source", "panel.activate", true)];
 const TERMINAL_MENU: [(&str, &str, bool); 2] = [("Copy", "agent.copy_selection", false), ("Paste", "agent.paste", false)];
+const SHELL_MENU: [(&str, &str, bool); 4] = [
+    ("Copy", "terminal.copy_selection", false),
+    ("Paste", "terminal.paste", false),
+    ("New Terminal Tab", "terminal.new_tab", true),
+    ("Close Terminal Tab", "terminal.close_tab", false),
+];
 
 const FRAME_MENU: [(&str, &str, bool); 1] = [("Copy Stack", "debug.copy_stack", false)];
 
@@ -240,9 +263,13 @@ impl Ide {
         self.open_menu(origin, &EDITOR_MENU);
     }
 
-    pub(crate) fn open_terminal_menu(&mut self, origin: Point) {
-        self.focus = Focus::Panel("agent".to_string());
-        self.open_menu(origin, &TERMINAL_MENU);
+    pub(crate) fn open_mark_menu(&mut self, origin: Point) {
+        self.open_menu(origin, &MARK_MENU);
+    }
+
+    pub(crate) fn open_terminal_menu(&mut self, origin: Point, place: TermPlace) {
+        self.focus = Focus::Panel(place.window().to_string());
+        self.open_menu(origin, if place == TermPlace::Agent { &TERMINAL_MENU } else { &SHELL_MENU });
     }
 
     fn open_menu(&mut self, origin: Point, rows: &[(&'static str, &'static str, bool)]) {

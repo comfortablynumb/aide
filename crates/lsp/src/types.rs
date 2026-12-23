@@ -86,6 +86,20 @@ pub struct SymbolInfo {
     pub location: LspLocation,
 }
 
+/// A function in a call hierarchy.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CallItem {
+    pub name: String,
+    pub kind: &'static str,
+    pub detail: String,
+    /// Where to go: the call for a caller, else the function.
+    pub path: String,
+    pub range: LspRange,
+    /// The item as the server sent it, which it wants back.
+    #[serde(skip)]
+    pub raw: serde_json::Value,
+}
+
 /// A quick fix or refactoring offered at a position.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CodeAction {

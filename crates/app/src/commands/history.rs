@@ -3,6 +3,7 @@
 use super::open_popup;
 use crate::ide::Ide;
 use crate::popup::PopupMode;
+use crate::term_session::TermPlace;
 use aide_tools::{Level, NoArgs, Registry, ToolError, ToolSpec};
 
 pub fn register(registry: &mut Registry<Ide>) {
@@ -32,11 +33,11 @@ pub fn register(registry: &mut Registry<Ide>) {
     }
 
     let copy = ToolSpec::new("agent.copy_selection", Level::Edit, "Copies the text selected in the agent's terminal.").command("Agent: Copy Selection");
-    registry.add(copy, |ide: &mut Ide, _: NoArgs| ide.copy_agent_terminal().map_err(ToolError::failed));
+    registry.add(copy, |ide: &mut Ide, _: NoArgs| ide.copy_term(TermPlace::Agent).map_err(ToolError::failed));
     let paste = ToolSpec::new("agent.paste", Level::Edit, "Pastes the clipboard into the agent's terminal.").command("Agent: Paste");
     registry.add(paste, |ide: &mut Ide, _: NoArgs| {
         let text = ide.services.clipboard.get().unwrap_or_default();
-        ide.agent_terminal_paste(&text).map_err(ToolError::failed)
+        ide.paste_term(TermPlace::Agent, &text).map_err(ToolError::failed)
     });
 }
 

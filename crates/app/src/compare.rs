@@ -30,6 +30,8 @@ pub enum Side {
     File(String),
     /// The file as it is on disk.
     Saved(String),
+    /// An earlier version of a file, kept at `stored`.
+    Version { stored: String, name: String },
     /// A text that is no file: the clipboard, a side of a merge.
     Text { name: String, text: String },
 }
@@ -38,7 +40,7 @@ impl Side {
     pub fn path(&self) -> Option<&str> {
         match self {
             Side::File(path) | Side::Saved(path) => Some(path),
-            Side::Text { .. } => None,
+            Side::Version { .. } | Side::Text { .. } => None,
         }
     }
 
@@ -47,6 +49,7 @@ impl Side {
         match self {
             Side::File(path) => file_name_of(path).to_string(),
             Side::Saved(path) => format!("{} (saved)", file_name_of(path)),
+            Side::Version { .. } => "earlier".to_string(),
             Side::Text { name, .. } => name.clone(),
         }
     }
@@ -56,7 +59,7 @@ impl Side {
         match self {
             Side::File(path) => path.clone(),
             Side::Saved(path) => format!("{path} (as saved)"),
-            Side::Text { name, .. } => name.clone(),
+            Side::Version { name, .. } | Side::Text { name, .. } => name.clone(),
         }
     }
 }
@@ -358,7 +361,7 @@ impl Ide {
     fn source_of(&self, side: &Side) -> Source {
         match side {
             Side::Text { text, .. } => Source::Text(text.replace("\r\n", "\n")),
-            Side::Saved(path) => Source::Disk(path.clone()),
+            Side::Saved(path) | Side::Version { stored: path, .. } => Source::Disk(path.clone()),
             Side::File(path) => match self.editors.find_path(path).and_then(|index| self.editors.document(index)) {
                 Some(document) => Source::Open(document.rope().clone()),
                 None => Source::Disk(path.clone()),

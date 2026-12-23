@@ -4,16 +4,19 @@
 mod actions;
 mod keys;
 mod load;
+mod operation;
+mod partial;
 mod rollback;
 #[cfg(test)]
 mod tests;
 
 use crate::panels::{PanelLine, Tone};
 use aide_ui::Rect;
-use aide_vcs::{Commit, DiffRow, LineKind};
+use aide_vcs::{Change, Commit, DiffRow, LineKind};
 use std::collections::BTreeSet;
 
 pub(crate) use load::Loads;
+pub use operation::{GitJob, GitPick};
 
 pub const TOOLBAR: f32 = 30.0;
 /// Width of the Commit button beside the message field.
@@ -92,6 +95,12 @@ pub struct FileDiff {
     pub note: Option<String>,
     pub added: usize,
     pub removed: usize,
+    /// The changed passages, and the row each one starts at.
+    pub changes: Vec<Change>,
+    pub starts: Vec<usize>,
+    /// Which of them go into the next commit; empty when they cannot be
+    /// staged one by one.
+    pub staged: Vec<bool>,
 }
 
 impl FileDiff {
@@ -139,6 +148,13 @@ pub struct GitUi {
     pub log: LogView,
     /// Files a question about rolling back is open for.
     pub rollback: Vec<String>,
+    /// The message of the last commit while Commit changes that one.
+    pub amend: Option<String>,
+    /// What the list of branches or stashes offers.
+    pub choices: Vec<crate::popup::PopupItem>,
+    /// The stash a question about deleting it is open for.
+    pub dropping: usize,
+    pub job: GitJob,
     pub rects: GitRects,
     pub(crate) loads: Loads,
 }
@@ -160,6 +176,10 @@ impl Default for GitUi {
             diff: FileDiff::default(),
             log: LogView::default(),
             rollback: Vec::new(),
+            amend: None,
+            choices: Vec::new(),
+            dropping: 0,
+            job: GitJob::default(),
             rects: GitRects::default(),
             loads: Loads::default(),
         }

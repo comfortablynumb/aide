@@ -33,6 +33,8 @@ pub struct Editors {
     pub(crate) syntax: crate::syntax::SyntaxJobs,
     /// Files of the open documents that were written outside AIDE.
     pub(crate) disk: crate::disk::DiskWatch,
+    /// Earlier versions of the files.
+    pub(crate) versions: crate::local_history::LocalHistory,
     /// The snippets offered in the documents.
     pub(crate) snippets: crate::snippets::Snippets,
     /// Two texts side by side, over the editors.

@@ -39,12 +39,16 @@ fn window_state(ide: &Ide) -> Value {
         json!({ "key": row.key, "label": row.label, "depth": row.depth, "staged": check, "state": row.state, "files": row.count,
             "expanded": row.expanded, "selected": ui.selected.as_deref() == Some(row.key.as_str()) })
     };
+    let changes: Vec<Value> = ui.diff.starts.iter().enumerate().map(|(index, line)| json!({ "line": line, "staged": ui.diff.staged.get(index) })).collect();
     json!({
         "tab": ui.tab,
         "rows": ide.git_rows().iter().map(row).collect::<Vec<_>>(),
         "message": ui.message.as_str(),
+        "amend": ui.amend.is_some(),
+        "running": ui.job.running,
+        "waiting": ide.vcs.operation,
         "diff": { "path": ui.diff.path, "added": ui.diff.added, "removed": ui.diff.removed, "note": ui.diff.note, "whole_file": ui.whole_file,
-            "lines": diff_text(ide) },
+            "changes": changes, "lines": diff_text(ide) },
         "log": { "commits": ui.log.commits.len(), "selected": ui.log.commits.get(ui.log.selected), "lines": ui.log.lines.len() },
     })
 }
@@ -68,7 +72,8 @@ fn select_change(ide: &mut Ide, path: &str) -> Result<Value, ToolError> {
 
 fn register_reads(registry: &mut Registry<Ide>) {
     let state = "The Git tool window: its tab, the rows of the tree of changes (key, depth, staged off/mixed/on, state, selected), the commit \
-                 message being typed, the diff of the selected file against the last commit (first 400 lines, each starting with space, +, - or @) \
+                 message being typed, the diff of the selected file against the last commit (first 400 lines, each starting with space, +, - or @; `changes` \
+                 has the line each change starts at, from 0, and whether it is staged) \
                  and the log. The diff is read in the background while the window shows: call again if `diff.path` is not the selected file yet.";
     registry.add(ToolSpec::new("vcs.window_state", Level::Read, state), |ide: &mut Ide, _: NoArgs| Ok(window_state(ide)));
     let refresh = ToolSpec::new("vcs.refresh", Level::Read, "Reads the repository again: changed files, branch, the diff shown.").command("Git: Refresh");

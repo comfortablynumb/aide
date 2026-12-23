@@ -237,14 +237,13 @@ impl Ide {
             let noun = if found.matches.len() == 1 { "match" } else { "matches" };
             let files = crate::util::count_of(found.files, "file", "s");
             self.set_status(format!("{}{more} {noun} for `{}` in {files}", found.matches.len(), found.query));
-            self.lsp.usages = found.matches.clone();
+            let matches = found.matches.clone();
             self.find.results = found;
             let started = self.find.started.take();
             self.timed("search.project", started);
             self.find.searching = false;
             self.find.finished += 1;
-            self.panels.remove("usages");
-            self.show_panel("usages");
+            self.list_usages(matches);
             self.ask_to_replace();
         }
     }

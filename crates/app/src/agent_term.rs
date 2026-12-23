@@ -2,129 +2,38 @@
 //! terminal inside the Agent tab, so that everything its interface
 //! offers can be used.
 
-use crate::ide::{Focus, Ide};
-use aide_process::{CommandSpec, PtySize, SharedPty};
-use aide_term::{encode_key, encode_paste, Screen};
+use crate::ide::Ide;
+use crate::term_session::{TermPlace, TermSession};
+use aide_process::CommandSpec;
 use aide_ui::{Key, KeyPress, Rect};
-use std::io::{Read, Write};
-use std::sync::mpsc::{channel, Receiver, Sender};
 
-/// The size of the terminal before the page was laid out.
-const FIRST_SIZE: (usize, usize) = (30, 100);
 /// While the program writes and the files are in view, open files are
 /// read again from disk this often: the agent changes them itself.
 const RELOAD_EVERY_MS: u64 = 1500;
 /// Room left around the terminal.
 const INSET: f32 = 8.0;
 
-pub(crate) enum TermEvent {
-    Output(Vec<u8>),
-    Exited(Option<i32>),
-}
-
-/// A program running in the terminal of the Agent tab.
-pub struct TermSession {
-    pty: SharedPty,
-    input: Option<Box<dyn Write + Send>>,
-    pub screen: Screen,
-    /// Lines the view is scrolled back into the history.
-    pub scroll: usize,
-    /// The text selected with the mouse.
-    pub(crate) selection: Option<crate::term_select::TermSelection>,
-    /// Set when the program has ended: its exit code, if it has one.
-    pub exited: Option<Option<i32>>,
-    /// The agent's name.
-    pub name: String,
-}
-
-impl TermSession {
-    /// Sends bytes to the program, as if typed.
-    fn write(&mut self, bytes: &[u8]) {
-        if let Some(input) = self.input.as_mut().filter(|_| self.exited.is_none()) {
-            let _ = input.write_all(bytes).and_then(|()| input.flush());
-        }
-    }
-
-    /// Takes what the program wrote and answers what it asked.
-    pub(crate) fn feed(&mut self, bytes: &[u8]) {
-        let reply = self.screen.feed(bytes);
-
-        if !reply.is_empty() {
-            self.write(&reply);
-        }
-    }
-
-    /// Gives the terminal a new size, if it changed.
-    fn resize(&mut self, rows: usize, cols: usize) {
-        if self.screen.size() != (rows, cols) {
-            self.screen.resize(rows, cols);
-            self.pty.resize(PtySize { rows: rows as u16, cols: cols as u16 });
-            self.scroll = self.scroll.min(self.screen.history_len());
-        }
-    }
-
-    /// What the header says about the program.
-    pub fn status(&self) -> String {
-        match self.exited {
-            None => "running in a terminal".to_string(),
-            Some(Some(code)) => format!("ended (exit code {code}) \u{2014} Enter starts it again"),
-            Some(None) => "ended \u{2014} Enter starts it again".to_string(),
-        }
-    }
-}
-
-/// The terminal of the Agent tab and the channel its program reports on.
+/// The terminal of the Agent tab.
+#[derive(Default)]
 pub struct TermState {
     pub session: Option<TermSession>,
     /// The program wrote something since the open files were last read
     /// from disk: it may have changed them.
     files_stale: bool,
     reloaded_ms: u64,
-    generation: u64,
-    inbox: Receiver<(u64, TermEvent)>,
-    outbox: Sender<(u64, TermEvent)>,
-}
-
-impl Default for TermState {
-    fn default() -> Self {
-        let (outbox, inbox) = channel();
-        Self { session: None, files_stale: false, reloaded_ms: 0, generation: 0, inbox, outbox }
-    }
 }
 
 impl TermState {
     /// A program is running in the terminal.
     pub fn is_running(&self) -> bool {
-        self.session.as_ref().is_some_and(|session| session.exited.is_none())
+        self.session.as_ref().is_some_and(TermSession::is_running)
     }
-}
-
-/// Lines and columns of text that fit in `area`.
-fn size_of(area: Rect, line: f32, cell: f32) -> (usize, usize) {
-    if area.w <= 0.0 || area.h <= 0.0 {
-        return FIRST_SIZE;
-    }
-
-    (((area.h / line).floor() as usize).max(2), ((area.w / cell).floor() as usize).max(10))
 }
 
 /// Where the terminal is drawn in the page, under its header.
 pub(crate) fn terminal_rect(area: Rect, header: Rect) -> Rect {
     let top = header.bottom() + INSET;
     Rect::new(area.x + INSET, top, (area.w - 2.0 * INSET).max(0.0), (area.bottom() - top - INSET).max(0.0))
-}
-
-/// Reads what the program writes until its terminal closes.
-fn pump(mut output: Box<dyn Read + Send>, report: impl Fn(TermEvent)) {
-    let mut buffer = [0u8; 8192];
-
-    while let Ok(count) = output.read(&mut buffer) {
-        if count == 0 {
-            break;
-        }
-
-        report(TermEvent::Output(buffer[..count].to_vec()));
-    }
 }
 
 impl Ide {
@@ -136,47 +45,17 @@ impl Ide {
         let root = self.workspace.as_ref().map(|workspace| workspace.root.clone()).ok_or("open a folder before starting the agent")?;
         let found = self.services.processes.find_program(program).unwrap_or_else(|| program.clone());
         let spec = CommandSpec::new(&found).args(args.iter().cloned()).cwd(root);
-        let (rows, cols) = size_of(self.agent.page.rects.term, self.metrics.line, self.metrics.cell);
-        let size = PtySize { rows: rows as u16, cols: cols as u16 };
-        let pty = self.services.processes.spawn_pty(&spec, size).map_err(|error| format!("could not start the agent: {error}"))?;
-        let mut screen = Screen::new(rows, cols);
-        let (text, background) = (self.theme.text, self.theme.editor_bg);
-        screen.set_colors((text.r, text.g, text.b), (background.r, background.g, background.b));
-        let term = &mut self.agent.term;
-        term.generation += 1;
-        let session =
-            TermSession { input: pty.take_input(), screen, scroll: 0, selection: None, exited: None, name: crate::agents::name_of(command), pty: pty.clone() };
-        term.session = Some(session);
-        self.watch_agent_terminal(pty);
+        let mut session = self.spawn_term(&spec, TermPlace::Agent).map_err(|error| format!("could not start the agent: {error}"))?;
+        session.name = crate::agents::name_of(command);
+        self.agent.term.session = Some(session);
         self.request_redraw();
         Ok(())
-    }
-
-    /// Reports what the program writes and its end, each from a worker
-    /// of its own: on Windows the output only ends after the wait.
-    fn watch_agent_terminal(&mut self, pty: SharedPty) {
-        let term = &self.agent.term;
-        let (generation, waker) = (term.generation, self.waker.clone());
-        let reporter = |outbox: Sender<(u64, TermEvent)>, waker: std::sync::Arc<dyn Fn() + Send + Sync>| {
-            move |event| {
-                let _ = outbox.send((generation, event));
-                waker();
-            }
-        };
-        let (on_output, on_exit) = (reporter(term.outbox.clone(), waker.clone()), reporter(term.outbox.clone(), waker));
-
-        if let Some(output) = pty.take_output() {
-            self.services.background.spawn(Box::new(move || pump(output, on_output)));
-        }
-
-        self.services.background.spawn(Box::new(move || on_exit(TermEvent::Exited(pty.wait()))));
     }
 
     /// Stops the program in the terminal and takes the terminal away.
     pub(crate) fn stop_agent_terminal(&mut self) {
         if let Some(session) = self.agent.term.session.take() {
-            session.pty.kill();
-            self.agent.term.generation += 1;
+            session.kill();
             self.set_status(format!("{} stopped", session.name));
             self.request_redraw();
         }
@@ -184,18 +63,8 @@ impl Ide {
 
     /// Takes what the program wrote since the last frame.
     pub(crate) fn drain_agent_terminal(&mut self) {
-        let term = &mut self.agent.term;
-        let events: Vec<TermEvent> = term.inbox.try_iter().filter(|(generation, _)| *generation == term.generation).map(|(_, event)| event).collect();
-
-        if let Some(session) = term.session.as_mut().filter(|_| !events.is_empty()) {
-            for event in events {
-                match event {
-                    TermEvent::Output(bytes) => session.feed(&bytes),
-                    TermEvent::Exited(code) => session.exited = Some(code),
-                }
-            }
-
-            term.files_stale = true;
+        if self.agent.term.session.as_mut().is_some_and(TermSession::drain) {
+            self.agent.term.files_stale = true;
             self.request_redraw();
         }
 
@@ -220,72 +89,20 @@ impl Ide {
         let area = self.agent.page.rects.term;
 
         if let Some(session) = self.agent.term.session.as_mut() {
-            let (rows, cols) = size_of(area, line, cell);
-            session.resize(rows, cols);
+            session.fit(area, line, cell);
         }
     }
 
-    /// Scrolls the terminal through its history; false without one.
-    pub(crate) fn scroll_agent_terminal(&mut self, delta: isize) -> bool {
-        let Some(session) = self.agent.term.session.as_mut() else {
-            return false;
-        };
-        let back = (session.scroll as isize - delta).clamp(0, session.screen.history_len() as isize);
-        session.scroll = back as usize;
-        self.request_redraw();
-        true
-    }
-
-    /// Types `text` into the terminal, as a paste when the program
-    /// tells pastes from typing.
-    pub fn agent_terminal_paste(&mut self, text: &str) -> Result<(), String> {
-        let session = self.agent.term.session.as_mut().filter(|session| session.exited.is_none()).ok_or("no agent is running in a terminal")?;
-        let bytes = encode_paste(text, session.screen.modes());
-        session.write(&bytes);
-        session.scroll = 0;
-        Ok(())
-    }
-
-    /// Sends `text` to the program exactly as given: control characters
-    /// and escape sequences included.
-    pub fn agent_terminal_send(&mut self, text: &str) -> Result<(), String> {
-        let session = self.agent.term.session.as_mut().filter(|session| session.exited.is_none()).ok_or("no agent is running in a terminal")?;
-        session.write(text.as_bytes());
-        session.scroll = 0;
-        Ok(())
-    }
-
-    /// Keys of the Agent tab while it shows a terminal. Everything goes
-    /// to the program, but: pasting (Ctrl+Shift+V, Shift+Insert, Cmd+V),
-    /// and the IDE's own shortcuts with Ctrl+Shift, Cmd or a function key.
+    /// Keys of the Agent tab while it shows a terminal.
     pub(crate) fn agent_terminal_key(&mut self, press: &KeyPress) -> bool {
-        if self.terminal_copy_key(press) {
-            return true;
+        let focused = self.term_focused(TermPlace::Agent);
+
+        match self.agent.term.session.as_ref().filter(|_| focused).map(TermSession::is_running) {
+            None => false,
+            Some(true) => self.term_key(TermPlace::Agent, press),
+            Some(false) if self.term_copy_key(TermPlace::Agent, press) => true,
+            Some(false) => press.key == Key::Enter && !press.modifiers.is_command() && self.restart_agent().is_ok(),
         }
-
-        let modifiers = press.modifiers;
-        let letter_v = matches!(press.key, Key::Char('v' | 'V'));
-        let paste = (letter_v && (modifiers.meta || modifiers.ctrl && modifiers.shift)) || (press.key == Key::Insert && modifiers.shift);
-        let Some(session) = self.agent.term.session.as_mut().filter(|_| self.focus == Focus::Panel("agent".into())) else {
-            return false;
-        };
-
-        if session.exited.is_some() {
-            return press.key == Key::Enter && !modifiers.is_command() && self.restart_agent().is_ok();
-        }
-
-        if paste {
-            let text = self.services.clipboard.get().unwrap_or_default();
-            let _ = self.agent_terminal_paste(&text);
-        } else if modifiers.meta || modifiers.ctrl && modifiers.shift || matches!(press.key, Key::F(_)) {
-            return false;
-        } else if let Some(bytes) = encode_key(press, session.screen.modes()) {
-            session.write(&bytes);
-            (session.scroll, session.selection) = (0, None);
-        }
-
-        self.request_redraw();
-        true
     }
 }
 
@@ -293,7 +110,7 @@ impl Ide {
 mod tests {
     use super::*;
     use crate::services::test_services_with;
-    use aide_process::{MockProcessHost, MockPty, MockRun};
+    use aide_process::{MockProcessHost, MockPty, MockRun, PtySize};
     use aide_ui::Modifiers;
     use aide_workspace::MemoryFs;
     use std::sync::Arc;
@@ -393,11 +210,11 @@ mod tests {
         let session = ide.agent.term.session.as_mut().unwrap();
         session.feed("line\r\n".repeat(25).as_bytes());
         assert_eq!(session.screen.history_len(), 16);
-        assert!(ide.scroll_agent_terminal(-3));
+        assert!(ide.scroll_term(TermPlace::Agent, -3));
         assert_eq!(ide.agent.term.session.as_ref().unwrap().scroll, 3);
-        ide.scroll_agent_terminal(-100);
+        ide.scroll_term(TermPlace::Agent, -100);
         assert_eq!(ide.agent.term.session.as_ref().unwrap().scroll, 16);
-        ide.agent_terminal_send("x").unwrap();
+        ide.send_term(TermPlace::Agent, "x").unwrap();
         assert_eq!(ide.agent.term.session.as_ref().unwrap().scroll, 0, "typing returns to the end");
     }
 }

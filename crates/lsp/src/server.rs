@@ -1,4 +1,4 @@
-use crate::types::{CodeAction, CompletionItem, Diagnostic, FileEdits, InlayHint, LspLocation, SemanticToken, SignatureInfo, SymbolInfo};
+use crate::types::{CallItem, CodeAction, CompletionItem, Diagnostic, FileEdits, InlayHint, LspLocation, LspRange, SemanticToken, SignatureInfo, SymbolInfo};
 use crate::{params, parse};
 use aide_text::Change;
 use serde_json::{json, Value};
@@ -24,6 +24,15 @@ pub enum Request {
     ExecuteCommand,
     InlayHints,
     SemanticTokens,
+    Implementation,
+    TypeDefinition,
+    /// The other places of a symbol in the same file.
+    Highlights,
+    /// The function a call hierarchy starts from, who calls it, and what
+    /// it calls.
+    PrepareCalls,
+    IncomingCalls,
+    OutgoingCalls,
 }
 
 impl Request {
@@ -42,6 +51,12 @@ impl Request {
             Request::ExecuteCommand => "workspace/executeCommand",
             Request::InlayHints => "textDocument/inlayHint",
             Request::SemanticTokens => "textDocument/semanticTokens/full",
+            Request::Implementation => "textDocument/implementation",
+            Request::TypeDefinition => "textDocument/typeDefinition",
+            Request::Highlights => "textDocument/documentHighlight",
+            Request::PrepareCalls => "textDocument/prepareCallHierarchy",
+            Request::IncomingCalls => "callHierarchy/incomingCalls",
+            Request::OutgoingCalls => "callHierarchy/outgoingCalls",
         }
     }
 }
@@ -86,6 +101,14 @@ pub enum LspEvent {
     Locations {
         pending: Pending,
         locations: Vec<LspLocation>,
+    },
+    Highlights {
+        pending: Pending,
+        ranges: Vec<LspRange>,
+    },
+    Calls {
+        pending: Pending,
+        items: Vec<CallItem>,
     },
     Symbols {
         pending: Pending,
@@ -325,7 +348,11 @@ fn answer(pending: Pending, result: &Value) -> LspEvent {
     match pending.request {
         Request::Completion => LspEvent::Completions { items: parse::completions(result), pending },
         Request::Hover => LspEvent::Hover { text: parse::hover(result), pending },
-        Request::Definition | Request::References => LspEvent::Locations { locations: parse::locations(result), pending },
+        Request::Highlights => LspEvent::Highlights { ranges: parse::highlights(result), pending },
+        Request::PrepareCalls | Request::IncomingCalls | Request::OutgoingCalls => LspEvent::Calls { items: parse::calls(result), pending },
+        Request::Definition | Request::References | Request::Implementation | Request::TypeDefinition => {
+            LspEvent::Locations { locations: parse::locations(result), pending }
+        }
         Request::Symbols => LspEvent::Symbols { symbols: parse::symbols(result, &pending.path), pending },
         Request::Formatting => {
             let files = vec![FileEdits { path: pending.path.clone(), edits: parse::text_edits(result) }];

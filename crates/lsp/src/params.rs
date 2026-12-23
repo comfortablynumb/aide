@@ -1,6 +1,6 @@
 //! Builders for request and notification parameters.
 
-use crate::types::{Diagnostic, DiagnosticSeverity, LspPosition, LspRange};
+use crate::types::{CallItem, Diagnostic, DiagnosticSeverity, LspPosition, LspRange};
 use crate::uri::path_to_uri;
 use aide_text::Change;
 use serde_json::{json, Value};
@@ -23,6 +23,10 @@ pub fn initialize(root: Option<&str>, process_id: u32) -> Value {
                 "hover": { "contentFormat": ["plaintext", "markdown"] },
                 "definition": { "linkSupport": true },
                 "references": {},
+                "implementation": { "linkSupport": true },
+                "typeDefinition": { "linkSupport": true },
+                "documentHighlight": {},
+                "callHierarchy": {},
                 "documentSymbol": { "hierarchicalDocumentSymbolSupport": true },
                 "formatting": {},
                 "rename": { "prepareSupport": false },
@@ -110,6 +114,11 @@ pub fn code_action(path: &str, range: LspRange, diagnostics: &[Diagnostic]) -> V
 /// `workspace/executeCommand` parameters from a `Command` object.
 pub fn execute_command(command: &Value) -> Value {
     json!({ "command": command.get("command"), "arguments": command.get("arguments").cloned().unwrap_or_else(|| json!([])) })
+}
+
+/// Asks for the calls of a function of a call hierarchy.
+pub fn call_item(item: &CallItem) -> Value {
+    json!({ "item": item.raw })
 }
 
 pub fn workspace_symbol(query: &str) -> Value {

@@ -1,7 +1,7 @@
 //! Commands of the Project tree's context menu. Each acts on the selected
 //! row, so they also work from the keyboard and from Find Action.
 
-use crate::ide::{Focus, Ide};
+use crate::ide::Ide;
 use crate::popup::PopupMode;
 use crate::services::Pick;
 use aide_tools::{Level, NoArgs, Registry, ToolError, ToolSpec};
@@ -82,10 +82,8 @@ fn find_in_folder(ide: &mut Ide) -> Result<(), String> {
     Ok(())
 }
 
-/// Shows the terminal with its shell moved to the selected folder.
+/// Opens a terminal in the selected folder.
 fn open_in_terminal(ide: &mut Ide) -> Result<(), String> {
     let folder = ide.tree_folder()?;
-    ide.dock.show("terminal");
-    ide.focus = Focus::Panel("terminal".to_string());
-    ide.terminal_run(&format!("cd \"{folder}\""))
+    ide.new_shell_tab(Some(folder))
 }

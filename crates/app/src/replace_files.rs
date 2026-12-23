@@ -163,6 +163,7 @@ impl Ide {
 
         if !edits.is_empty() {
             let (bytes, _) = encoding.encode_or_utf8(&with_edits(&text, &edits));
+            self.keep_version(path, crate::local_history::Reason::Replaced);
             self.services.fs.write(path, &bytes).map_err(|error| error.to_string())?;
         }
 

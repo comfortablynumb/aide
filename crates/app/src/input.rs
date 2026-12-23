@@ -5,6 +5,7 @@ use crate::hints::HintedLine;
 use crate::ide::{Focus, Ide};
 use crate::popup::{PopupAction, PopupMode};
 use crate::target::Target;
+use crate::term_session::TermPlace;
 use crate::text_field::FieldKey;
 use aide_editor::{Corner, EditorAction, RowAt};
 use aide_text::RopeExt;
@@ -174,6 +175,9 @@ impl Ide {
             PopupMode::AddRunConfig => self.add_run_config_from_prompt(text),
             PopupMode::Commit => self.vcs_commit(text, None).map(|_| ()),
             PopupMode::Rollback => self.finish_rollback(),
+            PopupMode::AbortGit => self.abort_git(),
+            PopupMode::Stash => self.stash_changes(text),
+            PopupMode::DropStash => self.use_stash(aide_vcs::StashUse::Drop, self.vcs.ui.dropping),
             PopupMode::SetValue => self.set_selected_value(text),
             PopupMode::BreakpointCondition => self.finish_breakpoint_condition(text),
             PopupMode::Checkout => {
@@ -272,6 +276,8 @@ impl Ide {
             }
             PopupAction::Thread(id) => self.select_thread(id),
             PopupAction::Agent(id) => self.select_agent(&id),
+            PopupAction::Git(pick, value) => self.choose_git_pick(pick, &value),
+            PopupAction::Version(stored) => self.compare_version(&stored),
             PopupAction::Compare(path) => self.compare_chosen(&path),
             PopupAction::Snippet(name) => self.insert_snippet(&name, 0),
         };
@@ -351,6 +357,7 @@ impl Ide {
         match (down.button, target) {
             (MouseButton::Right, target) => self.right_click(target, down.position),
             (MouseButton::Middle, Some(Target::Tab(index) | Target::TabClose(index) | Target::TabPin(index))) => self.ask_close_tab(index),
+            (MouseButton::Middle, Some(Target::TermTab(Some(index)) | Target::TermTabClose(index))) => self.close_shell_tab(index),
             (MouseButton::Middle, _) => {}
             (MouseButton::Left, target) => self.left_click(target, down),
         }
@@ -358,7 +365,7 @@ impl Ide {
 
     fn left_click(&mut self, target: Option<Target>, down: &MouseDown) {
         if target == Some(Target::AgentArea) {
-            self.press_terminal(down.position, down.clicks);
+            self.press_terminal(TermPlace::Agent, down.position, down.clicks);
         }
 
         if self.click_debug(&target, down.clicks) || self.click_git(&target, down.clicks) || self.click_agent(&target) {
@@ -375,17 +382,16 @@ impl Ide {
             }
             Some(Target::Gutter(line)) => self.click_gutter(line),
             Some(Target::GutterRun(index)) => self.run_entry(index),
+            Some(Target::ChangeMark(line)) => self.open_change_menu(down.position, line),
             Some(Target::Fold(line)) => {
                 self.focus = Focus::Editor;
                 self.edit(EditorAction::ToggleFold(Some(line)));
             }
-            Some(Target::Conflict { index, keep }) => {
-                let done = self.resolve_conflict(index, keep);
-                self.status_of(done);
-            }
+            Some(Target::Conflict { index, keep }) => self.click_conflict(index, keep),
             Some(Target::Lens(offset)) => self.activate_lens(offset),
             Some(Target::ComparePage) => self.click_compare(down.position, down.clicks),
             Some(Target::PanelTab(window)) => self.show_panel(&window),
+            Some(Target::TermTab(_) | Target::TermTabClose(_) | Target::TermArea) => self.click_shell(target, down),
             Some(Target::Tab(_) | Target::TabPin(_) | Target::TabClose(_) | Target::CompareTab) => self.click_tab(target),
             Some(Target::TreeRow(path)) => self.click_tree(&path),
             Some(Target::TreeArea) => self.focus = Focus::Tree,
@@ -395,6 +401,7 @@ impl Ide {
             Some(Target::PopupRow(index)) => self.click_popup_row(index),
             Some(Target::Splitter(side)) => self.click_splitter(side, down.clicks),
             Some(Target::PanelRow { window, index }) => self.click_panel_row(&window, (index, down.modifiers.shift)),
+            Some(Target::CallArrow(index)) => self.toggle_call_row(index),
             Some(Target::PanelArea(window)) => self.focus = Focus::Panel(window),
             Some(Target::SearchOption(_) | Target::SearchField { .. } | Target::SearchReplacement | Target::ReplaceButton { .. }) => self.click_search(target),
             Some(Target::PopupArea | Target::MenuRow(_) | Target::MenuArea) | None => {}
@@ -403,6 +410,11 @@ impl Ide {
             Some(Target::ShortcutRow(_) | Target::ShortcutFilter) => {}
             Some(target) => debug_assert!(target.is_debug() || target.is_git() || target.is_agent() || target.is_form(), "a click on {target:?} does nothing"),
         }
+    }
+
+    fn click_conflict(&mut self, index: usize, keep: aide_vcs::Keep) {
+        let done = self.resolve_conflict(index, keep);
+        self.status_of(done);
     }
 
     /// A press in the tab row.
@@ -418,6 +430,18 @@ impl Ide {
             }
             Some(Target::TabClose(index)) => self.ask_close_tab(index),
             _ => {}
+        }
+    }
+
+    /// A press in the Terminal tool window.
+    fn click_shell(&mut self, target: Option<Target>, down: &MouseDown) {
+        match target {
+            Some(Target::TermTab(tab)) => self.select_shell_tab(tab),
+            Some(Target::TermTabClose(index)) => self.close_shell_tab(index),
+            _ => {
+                self.focus = Focus::Panel("terminal".into());
+                self.press_terminal(TermPlace::Shell, down.position, down.clicks);
+            }
         }
     }
 
@@ -454,11 +478,13 @@ impl Ide {
             Some(Target::DebugLine(line) | Target::DebugArrow(line)) => self.open_debug_menu(position, Some(line)),
             Some(Target::DebugFrame(_)) => self.open_debug_menu(position, None),
             Some(Target::GitRow(index) | Target::GitArrow(index) | Target::GitCheck(index)) => self.open_git_menu(position, index),
+            Some(Target::ChangeMark(line)) => self.open_change_menu(position, line),
             Some(Target::Gutter(line)) => self.edit_breakpoint_condition(line + 1),
             Some(Target::EditorText) => self.open_editor_menu(position),
             Some(Target::PanelRow { window, index }) => self.open_panel_menu(position, (window, Some(index))),
             Some(Target::PanelArea(window)) => self.open_panel_menu(position, (window, None)),
-            Some(Target::AgentArea) if self.agent.term.session.is_some() => self.open_terminal_menu(position),
+            Some(Target::AgentArea) if self.agent.term.session.is_some() => self.open_terminal_menu(position, TermPlace::Agent),
+            Some(Target::TermArea) => self.open_terminal_menu(position, TermPlace::Shell),
             _ => {}
         }
     }
@@ -539,7 +565,8 @@ impl Ide {
             Some(Target::EditorText) => self.drag_selection(position),
             Some(Target::Scrollbar) => self.drag_scrollbar(position),
             Some(Target::Tab(index)) => self.drag_tab(index, position),
-            Some(Target::AgentArea) => self.drag_terminal(position),
+            Some(Target::AgentArea) => self.drag_terminal(TermPlace::Agent, position),
+            Some(Target::TermArea) => self.drag_terminal(TermPlace::Shell, position),
             Some(Target::PanelRow { window, .. }) => self.drag_panel_rows(&window, position),
             Some(Target::Splitter(side)) => self.drag_splitter(side, position),
             Some(Target::DebugSplitter) => self.drag_debug_splitter(position.x),
@@ -631,6 +658,9 @@ impl Ide {
                 self.scroll_debug(crate::debug::DebugPane::Frames, delta)
             }
             Some(target) if target.is_debug() => self.scroll_debug(crate::debug::DebugPane::Tree, delta),
+            Some(Target::TermArea) => {
+                self.scroll_term(TermPlace::Shell, delta);
+            }
             Some(target) if target.is_git() => self.scroll_git_at(&target, delta),
             Some(target) if target.is_agent() => self.scroll_agent(delta),
             Some(Target::ShortcutRow(_) | Target::ShortcutFilter | Target::PrefArea | Target::PrefRow(_)) => self.scroll_shortcuts(delta),

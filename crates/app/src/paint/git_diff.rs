@@ -1,13 +1,13 @@
 //! Paints the diff of the Git tool window: a read-only view of the file
 //! with its line numbers before and after, added lines green, removed red.
 
-use super::git::{paint_text_button, TextButton};
+use super::git::{paint_check, paint_text_button, TextButton, CHECK};
 use super::painter::Painter;
 use crate::git::GitPane;
 use crate::ide::Ide;
 use crate::target::Target;
 use aide_ui::{Color, Point, Rect, TextSpan};
-use aide_vcs::{DiffRow, LineKind};
+use aide_vcs::{Check, DiffRow, LineKind};
 
 const PADDING: f32 = 10.0;
 /// Characters of a line that are drawn.
@@ -52,7 +52,30 @@ pub(super) fn paint(ide: &Ide, painter: &mut Painter) {
     for (slot, row) in ui.diff.rows.iter().skip(ui.content_scroll).take(visible).enumerate() {
         let place = Rect::new(area.x, area.y + slot as f32 * line, area.w, line).intersect(&area);
         paint_row(painter, place, (row, columns));
+
+        if let Ok(change) = ui.diff.starts.binary_search(&(ui.content_scroll + slot)) {
+            paint_change_buttons(painter, place, (change, ui.diff.staged.get(change).copied()));
+        }
     }
+}
+
+/// At the end of the first line of a change: whether it goes into the
+/// next commit, and a way to undo it. Nothing for files that only go in
+/// as a whole.
+fn paint_change_buttons(painter: &mut Painter, row: Rect, (change, staged): (usize, Option<bool>)) {
+    let Some(staged) = staged.filter(|_| row.h >= CHECK) else {
+        return;
+    };
+    let (stage, undo) = (painter.ui_width("Stage") + CHECK + 18.0, painter.ui_width("Roll Back") + 14.0);
+    let area = Rect::new(row.right() - stage - undo - 6.0, row.y, stage + undo, row.h).intersect(&row);
+    painter.fill(area, painter.theme.popup_bg);
+    let (left, right) = (Rect::new(area.x, area.y, stage, area.h).intersect(&row), Rect::new(area.x + stage, area.y, undo, area.h).intersect(&row));
+    let check = Rect::new(left.x + 6.0, left.y + ((left.h - CHECK) / 2.0).round(), CHECK, CHECK).intersect(&row);
+    paint_check(painter, check, if staged { Check::On } else { Check::Off });
+    painter.ui_text(left, check.right() + 6.0, "Stage", painter.theme.text);
+    painter.widget(left, Target::GitStageChange(change), "checkbox", &format!("Stage change {}", change + 1));
+    painter.ui_text_centered(right, "Roll Back", painter.theme.text);
+    painter.widget(right, Target::GitRollbackChange(change), "button", &format!("Roll back change {}", change + 1));
 }
 
 /// What stands in place of the rows.

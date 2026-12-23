@@ -211,6 +211,10 @@ pub struct TerminalSettings {
     /// Command and arguments of the shell; it must read commands from stdin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell: Option<Vec<String>>,
+    /// Command and arguments of the shell in the terminal tabs, for the
+    /// keyboard (default: PowerShell on Windows, else `$SHELL`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<Vec<String>>,
 }
 
 /// The `[sql]` section of a settings file.
@@ -220,6 +224,17 @@ pub struct SqlSettings {
     /// `sqlite` or `sqlserver`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dialect: Option<String>,
+}
+
+/// The `[local_history]` section of a settings file.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct LocalHistorySettings {
+    /// Keep the text of files before they change (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// For how many days (default 30).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days: Option<u64>,
 }
 
 /// A `settings.toml`, used for both the user file and `.aide/settings.toml`.
@@ -243,6 +258,8 @@ pub struct SettingsFile {
     pub terminal: TerminalSettings,
     #[serde(default)]
     pub sql: SqlSettings,
+    #[serde(default)]
+    pub local_history: LocalHistorySettings,
 }
 
 impl SettingsFile {

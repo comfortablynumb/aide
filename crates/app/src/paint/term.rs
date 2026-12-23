@@ -1,9 +1,9 @@
-//! Paints the terminal of the Agent tab: the cells the program drew,
-//! with their colours, and the cursor.
+//! Paints a terminal: the cells the program drew, with their colours,
+//! and the cursor.
 
 use super::painter::Painter;
-use crate::agent_term::TermSession;
-use crate::ide::{Focus, Ide};
+use crate::ide::Ide;
+use crate::term_session::{TermPlace, TermSession};
 use aide_term::{palette, Cell, Color as TermColor, Style};
 use aide_ui::{Color, Point, Rect, TextSpan};
 
@@ -133,11 +133,11 @@ fn paint_selected(painter: &mut Painter, session: &TermSession, (row, origin): (
     painter.fill(Rect::new(origin.x + columns.start as f32 * cell, origin.y, columns.len() as f32 * cell, line), painter.theme.selection);
 }
 
-pub(crate) fn paint(ide: &Ide, painter: &mut Painter, session: &TermSession) {
-    let area = ide.agent.page.rects.term;
+pub(crate) fn paint(ide: &Ide, painter: &mut Painter, (session, place): (&TermSession, TermPlace)) {
+    let area = ide.term_rect(place);
     let (line, cell) = (painter.metrics.line, painter.metrics.cell);
-    let focused = ide.focus == Focus::Panel("agent".into());
-    let cursor = session.screen.cursor().filter(|_| session.scroll == 0 && session.exited.is_none());
+    let focused = ide.term_focused(place);
+    let cursor = session.screen.cursor().filter(|_| session.scroll == 0 && session.is_running());
 
     for row in 0..session.screen.size().0 {
         let origin = Point::new(area.x, area.y + row as f32 * line);
@@ -150,5 +150,6 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter, session: &TermSession) {
         }
     }
 
-    painter.scene.node("agent-terminal", &session.screen.text().join("\n"), area);
+    let node = if place == TermPlace::Agent { "agent-terminal" } else { "terminal" };
+    painter.scene.node(node, &session.screen.text().join("\n"), area);
 }

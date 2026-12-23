@@ -1,9 +1,8 @@
-//! Selecting text in the terminal of the Agent tab with the mouse, and
-//! copying it.
+//! Selecting text in a terminal with the mouse, and copying it.
 
-use crate::agent_term::TermSession;
-use crate::ide::{Focus, Ide};
+use crate::ide::Ide;
 use crate::target::Target;
+use crate::term_session::{TermPlace, TermSession};
 use aide_term::Cell;
 use aide_ui::{Key, KeyPress, Point};
 use std::ops::Range;
@@ -78,52 +77,58 @@ impl TermSession {
 
 impl Ide {
     /// The cell under the mouse, past the edges the nearest one.
-    fn term_place(&self, position: Point) -> Option<Place> {
-        let session = self.agent.term.session.as_ref()?;
-        let area = self.agent.page.rects.term;
+    fn term_cell(&self, place: TermPlace, position: Point) -> Option<Place> {
+        let session = self.term(place)?;
+        let area = self.term_rect(place);
         let (rows, cols) = session.screen.size();
         let row = ((position.y - area.y) / self.metrics.line).floor().clamp(0.0, rows.saturating_sub(1) as f32);
         let column = ((position.x - area.x) / self.metrics.cell).round().clamp(0.0, cols as f32);
         Some((session.first_line() + row as usize, column as usize))
     }
 
-    /// A press on the terminal starts a selection; two clicks select a
+    /// A press on a terminal starts a selection; two clicks select a
     /// word, three a line.
-    pub(crate) fn press_terminal(&mut self, position: Point, clicks: u8) {
-        let Some(place) = self.term_place(position) else {
+    pub(crate) fn press_terminal(&mut self, place: TermPlace, position: Point, clicks: u8) {
+        let Some(cell) = self.term_cell(place, position) else {
             return;
         };
-        self.input.dragging = Some(Target::AgentArea);
+        self.input.dragging = Some(match place {
+            TermPlace::Agent => Target::AgentArea,
+            TermPlace::Shell => Target::TermArea,
+        });
 
-        if let Some(session) = self.agent.term.session.as_mut() {
-            let cells = session.cells(place.0);
+        if let Some(session) = self.term_mut(place) {
+            let cells = session.cells(cell.0);
             let columns = match clicks {
-                2 => word_at(cells, place.1),
+                2 => word_at(cells, cell.1),
                 3 => 0..cells.len(),
-                _ => place.1..place.1,
+                _ => cell.1..cell.1,
             };
-            session.selection = Some(TermSelection { anchor: (place.0, columns.start), head: (place.0, columns.end) });
+            session.selection = Some(TermSelection { anchor: (cell.0, columns.start), head: (cell.0, columns.end) });
         }
     }
 
-    pub(crate) fn drag_terminal(&mut self, position: Point) {
-        let area = self.agent.page.rects.term;
+    pub(crate) fn drag_terminal(&mut self, place: TermPlace, position: Point) {
+        let area = self.term_rect(place);
+        let steps = match position.y {
+            y if y < area.y => -1,
+            y if y > area.bottom() => 1,
+            _ => 0,
+        };
 
-        // Past an edge the view follows.
-        if position.y < area.y {
-            self.scroll_agent_terminal(-1);
-        } else if position.y > area.bottom() {
-            self.scroll_agent_terminal(1);
+        // Past an edge the view follows, if there is a history to see.
+        if steps != 0 && self.term(place).is_some_and(|session| session.screen.history_len() > 0) {
+            self.scroll_term(place, steps);
         }
 
-        if let Some((place, selection)) = self.term_place(position).zip(self.agent.term.session.as_mut().and_then(|session| session.selection.as_mut())) {
-            selection.head = place;
+        if let Some((cell, selection)) = self.term_cell(place, position).zip(self.term_mut(place).and_then(|session| session.selection.as_mut())) {
+            selection.head = cell;
         }
     }
 
-    /// Copies what is selected in the terminal and drops the selection.
-    pub fn copy_agent_terminal(&mut self) -> Result<(), String> {
-        let session = self.agent.term.session.as_mut().ok_or("no agent runs in a terminal")?;
+    /// Copies what is selected in a terminal and drops the selection.
+    pub fn copy_term(&mut self, place: TermPlace) -> Result<(), String> {
+        let session = self.term_mut(place).ok_or("no terminal is open")?;
         let text = session.selected_text().ok_or("nothing is selected in the terminal")?;
         session.selection = None;
         self.services.clipboard.set(&text);
@@ -134,11 +139,10 @@ impl Ide {
 
     /// Ctrl+C with a selection, Ctrl+Shift+C and Cmd+C copy. Without a
     /// selection Ctrl+C is the program's.
-    pub(crate) fn terminal_copy_key(&mut self, press: &KeyPress) -> bool {
-        let here = self.focus == Focus::Panel("agent".into());
+    pub(crate) fn term_copy_key(&mut self, place: TermPlace, press: &KeyPress) -> bool {
         let copies = matches!(press.key, Key::Char('c' | 'C')) && (press.modifiers.ctrl || press.modifiers.meta) && !press.modifiers.alt;
-        let selected = self.agent.term.session.as_ref().is_some_and(|session| session.selected_text().is_some());
-        here && copies && selected && self.copy_agent_terminal().is_ok()
+        let selected = self.term(place).is_some_and(|session| session.selected_text().is_some());
+        self.term_focused(place) && copies && selected && self.copy_term(place).is_ok()
     }
 }
 
@@ -173,7 +177,7 @@ mod tests {
     #[test]
     fn dragging_selects_and_ctrl_c_copies() {
         let mut ide = ide();
-        ide.press_terminal(cell(&ide, 0, 4), 1);
+        ide.press_terminal(TermPlace::Agent, cell(&ide, 0, 4), 1);
         ide.handle_input(InputEvent::MouseMove { position: cell(&ide, 1, 5) });
         press_c(&mut ide);
         assert_eq!(ide.services.clipboard.get().as_deref(), Some("two\nthree"));
@@ -185,10 +189,10 @@ mod tests {
     #[test]
     fn two_clicks_select_a_word_and_three_a_line() {
         let mut ide = ide();
-        ide.press_terminal(cell(&ide, 1, 7), 2);
+        ide.press_terminal(TermPlace::Agent, cell(&ide, 1, 7), 2);
         press_c(&mut ide);
         assert_eq!(ide.services.clipboard.get().as_deref(), Some("four"));
-        ide.press_terminal(cell(&ide, 1, 7), 3);
+        ide.press_terminal(TermPlace::Agent, cell(&ide, 1, 7), 3);
         press_c(&mut ide);
         assert_eq!(ide.services.clipboard.get().as_deref(), Some("three four"));
     }
@@ -196,9 +200,9 @@ mod tests {
     #[test]
     fn a_selection_stays_on_its_text_when_more_is_written() {
         let mut ide = ide();
-        ide.press_terminal(cell(&ide, 0, 0), 3);
+        ide.press_terminal(TermPlace::Agent, cell(&ide, 0, 0), 3);
         ide.agent.term.session.as_mut().unwrap().feed("\r\nx".repeat(20).as_bytes());
-        ide.copy_agent_terminal().unwrap();
+        ide.copy_term(TermPlace::Agent).unwrap();
         assert_eq!(ide.services.clipboard.get().as_deref(), Some("one two"));
     }
 }

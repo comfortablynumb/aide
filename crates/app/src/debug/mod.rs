@@ -483,6 +483,7 @@ impl Ide {
         self.kill_debug();
         self.stop_agent();
         self.stop_terminal();
+        self.stop_shells();
         self.stop_run();
         self.lsp.stop_all();
     }

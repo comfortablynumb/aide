@@ -1,7 +1,6 @@
 //! Builds the display list of a frame from the IDE state.
 
 mod agent;
-mod agent_term;
 mod assist;
 mod compare;
 mod conflicts;
@@ -22,8 +21,10 @@ mod popup;
 mod prefs;
 mod search;
 mod shell;
+mod shell_tabs;
 mod shortcuts;
 mod tabs;
+mod term;
 mod text_field;
 mod tooltip;
 mod tree;
@@ -179,7 +180,11 @@ impl Ide {
             return self.layout_git(panel::body_of(panel));
         }
 
-        let visible = panel::visible_rows(panel, self.metrics.line);
+        if active == "terminal" {
+            self.layout_shell(panel::body_of(panel));
+        }
+
+        let visible = panel::visible_rows(panel::list_part(panel, &active), self.metrics.line);
         let end = self.panel_len(&active).saturating_sub(visible);
         let follows = matches!(active.as_str(), "run" | "terminal");
         let state = self.panels.entry(active).or_default();

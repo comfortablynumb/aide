@@ -3,6 +3,7 @@
 //! text it has.
 
 use crate::ide::Ide;
+use crate::local_history::Reason;
 use crate::tabs::DocId;
 use aide_text::Edit;
 use std::collections::{BTreeMap, BTreeSet};
@@ -73,6 +74,11 @@ impl Ide {
         let Some(same) = self.tab_matches_disk(index) else {
             return false;
         };
+
+        if !same {
+            self.keep_tab(index, Reason::Outside);
+        }
+
         let watch = &mut self.editors.disk;
 
         match same {
@@ -131,6 +137,10 @@ impl Ide {
         let Some((disk, encoding)) = disk else {
             return false;
         };
+
+        if disk != current {
+            self.keep_tab(index, Reason::Outside);
+        }
 
         if disk != current && self.apply_edits_to_tab(index, vec![Edit::new(0, end, &disk)]).is_err() {
             return false;

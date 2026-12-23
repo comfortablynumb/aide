@@ -66,6 +66,11 @@ pub struct LspState {
     pub hover: Option<HoverInfo>,
     pub symbols: Vec<SymbolInfo>,
     pub usages: Vec<Usage>,
+    /// The call hierarchy shown in place of the usages, and which way the
+    /// one asked for goes.
+    pub calls: Option<crate::calls::CallTree>,
+    pub calls_incoming: bool,
+    pub occurrences: crate::occurrences::Occurrences,
     /// Diagnostics as the servers sent them, by file; fixes are matched against them.
     pub raw_diagnostics: BTreeMap<String, Vec<Diagnostic>>,
     /// Quick fixes offered last, and the file they are for.
@@ -100,6 +105,9 @@ impl Default for LspState {
             hover: None,
             symbols: Vec::new(),
             usages: Vec::new(),
+            calls: None,
+            calls_incoming: true,
+            occurrences: Default::default(),
             raw_diagnostics: BTreeMap::new(),
             actions: Vec::new(),
             actions_path: None,
@@ -382,6 +390,7 @@ impl Ide {
             LspEvent::Symbols { pending, .. } | LspEvent::Edits { pending, .. } | LspEvent::Failed { pending, .. } => Some(pending.id),
             LspEvent::Actions { pending, .. } | LspEvent::Signature { pending, .. } | LspEvent::Done { pending } => Some(pending.id),
             LspEvent::Hints { pending, .. } | LspEvent::Tokens { pending, .. } => Some(pending.id),
+            LspEvent::Highlights { pending, .. } | LspEvent::Calls { pending, .. } => Some(pending.id),
             _ => None,
         };
         let key = id.map(|id| (language.to_string(), id));
@@ -426,11 +435,17 @@ impl Ide {
             }
             LspEvent::Refresh => self.refresh_server_views_of_open_files(),
             LspEvent::Hints { pending, hints } => self.store_hints(&pending.path, &hints),
+            LspEvent::Highlights { pending, ranges } => self.store_occurrences(language, pending.id, &ranges),
+            LspEvent::Calls { pending, items } => self.calls_event(language, &pending, items),
             LspEvent::Tokens { pending, tokens } => self.store_tokens(&pending.path, &tokens),
             LspEvent::Failed { pending, unsupported, .. } if pending.request == Request::SemanticTokens => {
                 self.tokens_failed(&pending.path, language, unsupported)
             }
             LspEvent::Failed { pending, unsupported, .. } if pending.request == Request::InlayHints => self.hints_failed(&pending.path, language, unsupported),
+            LspEvent::Failed { pending, unsupported, .. } if pending.request == Request::Highlights => self.occurrences_failed(language, unsupported),
+            LspEvent::Failed { pending, message, .. } if matches!(pending.request, Request::IncomingCalls | Request::OutgoingCalls) => {
+                self.calls_failed(pending.id, message)
+            }
             LspEvent::Message(text) => self.lsp.log(format!("[{language}] {text}")),
             LspEvent::Failed { message, .. } => self.set_status(message),
             other => self.assist_event(other),

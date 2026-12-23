@@ -38,6 +38,7 @@ bindings = [
   { keys = "f3", command = "search.find_next" },
   { keys = "shift+f3", command = "search.find_previous" },
   { keys = "alt+g g", command = "nav.go_to_line" },
+  { keys = "ctrl+alt+.", command = "nav.go_to_implementation", when = "editor" },
   { keys = "alt+.", command = "nav.go_to_definition", when = "editor" },
   { keys = "ctrl+alt+i", command = "editor.complete", when = "editor" },
   { keys = "f5", command = "debug.start" },

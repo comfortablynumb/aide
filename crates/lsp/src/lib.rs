@@ -7,10 +7,12 @@ mod server;
 mod types;
 mod uri;
 
-pub use params::{code_action, execute_command, formatting, inlay_hints, references, rename, text_document, text_document_position, workspace_symbol};
+pub use params::{
+    call_item, code_action, execute_command, formatting, inlay_hints, references, rename, text_document, text_document_position, workspace_symbol,
+};
 pub use server::{LanguageServer, LspEvent, Outbox, Pending, Request};
 pub use types::{
-    CodeAction, CompletionItem, Diagnostic, DiagnosticSeverity, FileEdits, InlayHint, LspLocation, LspPosition, LspRange, SemanticToken, SignatureInfo,
-    SymbolInfo, TextEdit,
+    CallItem, CodeAction, CompletionItem, Diagnostic, DiagnosticSeverity, FileEdits, InlayHint, LspLocation, LspPosition, LspRange, SemanticToken,
+    SignatureInfo, SymbolInfo, TextEdit,
 };
 pub use uri::{path_to_uri, uri_to_path};

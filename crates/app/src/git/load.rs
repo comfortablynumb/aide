@@ -6,7 +6,7 @@ use crate::ide::Ide;
 use crate::panels::PanelLine;
 use crate::vcs::{diff_line, run_git};
 use aide_process::ProcessHost;
-use aide_vcs::{diff_rows, log_args, parse_log, Commit, LineKind};
+use aide_vcs::{changes, diff_rows, log_args, parse_log, Commit, DiffRow, FileState, LineKind, Versions};
 use aide_workspace::FileSystem;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -18,6 +18,8 @@ pub(crate) enum Loaded {
     Diff(u64, FileDiff),
     Commits(Vec<Commit>),
     Commit(u64, Vec<PanelLine>),
+    /// A command that changes the repository ended.
+    Job(Result<String, String>),
 }
 
 /// The channel the answers come back through; an answer is used only
@@ -42,6 +44,9 @@ struct DiffRequest {
     /// The name the file had in the last commit.
     old_path: String,
     context: Option<usize>,
+    /// States of the index and of the disk, when changes can be staged
+    /// one by one.
+    parts: Option<(FileState, FileState)>,
 }
 
 const TOO_LARGE: &str = "The file is too large to compare here";
@@ -77,6 +82,27 @@ fn texts_of(processes: &dyn ProcessHost, fs: &dyn FileSystem, request: &DiffRequ
     Ok((old, new))
 }
 
+/// Which changes go into the next commit. The index is only read when it
+/// is neither the last commit nor the file on disk.
+fn staged_of(processes: &dyn ProcessHost, request: &DiffRequest, (old, new): (&str, &str), count: usize) -> Vec<bool> {
+    match request.parts {
+        None => Vec::new(),
+        Some((FileState::Unchanged, _)) => vec![false; count],
+        Some((_, FileState::Unchanged)) => vec![true; count],
+        Some(_) => {
+            let args = ["show".to_string(), "--no-color".to_string(), format!(":{}", request.path)];
+            let index = run_git(processes, &request.root, &args).unwrap_or_default();
+            Versions { head: old, index: &index, disk: new }.staged()
+        }
+    }
+}
+
+/// The rows at which a group of changed lines starts.
+pub(super) fn starts_of(rows: &[DiffRow]) -> Vec<usize> {
+    let changed = |index: usize| matches!(rows[index].kind, LineKind::Added | LineKind::Removed);
+    (0..rows.len()).filter(|index| changed(*index) && (*index == 0 || !changed(index - 1))).collect()
+}
+
 /// Compares the file in the last commit with the one on disk.
 fn load_diff(processes: &dyn ProcessHost, fs: &dyn FileSystem, request: &DiffRequest) -> FileDiff {
     let path = Some(request.path.clone());
@@ -87,7 +113,9 @@ fn load_diff(processes: &dyn ProcessHost, fs: &dyn FileSystem, request: &DiffReq
             let rows = diff_rows(&old, &new, request.context);
             let count = |kind: LineKind| rows.iter().filter(|row| row.kind == kind).count();
             let note = rows.is_empty().then(|| "The text of the file is the same as in the last commit".to_string());
-            FileDiff { path, added: count(LineKind::Added), removed: count(LineKind::Removed), note, rows }
+            let (changes, starts) = (changes(&old, &new), starts_of(&rows));
+            let staged = staged_of(processes, request, (&old, &new), changes.len());
+            FileDiff { path, added: count(LineKind::Added), removed: count(LineKind::Removed), note, rows, changes, starts, staged }
         }
     }
 }
@@ -104,7 +132,7 @@ fn load_commit(processes: &dyn ProcessHost, root: &str, hash: &str) -> Vec<Panel
 impl Ide {
     /// Runs `work` in the background; its answer is taken in
     /// [`Ide::drain_git`].
-    fn spawn_git_load(&mut self, work: impl FnOnce(&dyn ProcessHost, &dyn FileSystem) -> Loaded + Send + 'static) {
+    pub(super) fn spawn_git_load(&mut self, work: impl FnOnce(&dyn ProcessHost, &dyn FileSystem) -> Loaded + Send + 'static) {
         let (processes, fs) = (self.services.processes.clone(), self.services.fs.clone());
         let (outbox, waker) = (self.vcs.ui.loads.outbox.clone(), self.waker.clone());
         self.services.background.spawn(Box::new(move || {
@@ -123,7 +151,13 @@ impl Ide {
         let path = self.vcs.ui.selected.as_deref()?.strip_prefix("file:")?.to_string();
         let entry = self.vcs.status.entries.iter().find(|entry| entry.path == path)?;
         let old_path = entry.renamed_from.clone().unwrap_or_else(|| path.clone());
-        Some(DiffRequest { root, path, old_path, context: (!self.vcs.ui.whole_file).then_some(CONTEXT) })
+        let parts = super::partial::has_parts(entry).then_some((entry.staged, entry.unstaged));
+        Some(DiffRequest { root, path, old_path, context: self.diff_context(), parts })
+    }
+
+    /// Unchanged lines around each change in the diff; `None` is all.
+    pub(super) fn diff_context(&self) -> Option<usize> {
+        (!self.vcs.ui.whole_file).then_some(CONTEXT)
     }
 
     /// Reads the diff of the selected file again; nothing is shown when
@@ -193,6 +227,7 @@ impl Ide {
                     log.commits = commits;
                     self.load_git_commit();
                 }
+                Loaded::Job(result) => self.finish_git(result),
                 Loaded::Diff(..) | Loaded::Commit(..) => {}
             }
 

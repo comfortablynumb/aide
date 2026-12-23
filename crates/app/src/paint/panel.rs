@@ -1,6 +1,7 @@
 use super::icons::Icon;
 use super::painter::Painter;
 use super::text_field::{self, FieldLook};
+use crate::calls::{Branch, INDENT};
 use crate::fields::FieldId;
 use crate::ide::{Focus, Ide};
 use crate::panels::{PanelLine, Tone};
@@ -13,6 +14,13 @@ const PADDING: f32 = 12.0;
 /// Height of one row and how many fit in the bottom panel's body.
 pub(crate) fn visible_rows(panel: Rect, line_height: f32) -> usize {
     (((panel.h - HEADER - 1.0) / line_height).floor() as usize).max(1)
+}
+
+/// The panel without the row of tabs of the terminal, which is the only
+/// list-like window with one.
+pub(crate) fn list_part(panel: Rect, window: &str) -> Rect {
+    let tabs = if window == "terminal" { crate::shell_tabs::TABS } else { 0.0 };
+    Rect::new(panel.x, panel.y + tabs, panel.w, (panel.h - tabs).max(0.0))
 }
 
 /// What is left of the bottom panel below its row of tabs.
@@ -30,7 +38,7 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
         return;
     };
     let line_height = painter.metrics.line;
-    let visible = visible_rows(panel, line_height);
+    let visible = visible_rows(list_part(panel, active), line_height);
     panel.take_top(1.0);
     paint_header(ide, painter, panel.take_top(HEADER), active);
     painter.scene.hit(panel, Target::PanelArea(active.to_string()));
@@ -44,9 +52,32 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
         return super::git::paint(ide, painter);
     }
 
+    if active == "terminal" && super::shell_tabs::paint(ide, painter, panel) {
+        return;
+    }
+
+    let panel = list_part(panel, active);
     let state = ide.panels.get(active).copied().unwrap_or_default();
     let focused = ide.focus == Focus::Panel(active.to_string());
     let lines = shown_lines(ide, active, (state.scroll, visible));
+
+    paint_rows(ide, painter, (panel, active, &lines));
+
+    if active == "terminal" {
+        paint_command(ide, painter, (panel, visible, focused));
+    }
+
+    if lines.is_empty() {
+        let row = Rect::new(panel.x, panel.y + 6.0, panel.w, painter.metrics.row);
+        painter.ui_text(row, row.x + PADDING, empty_text(active), painter.theme.text_dim);
+    }
+}
+
+/// The rows of a tool window that are in view.
+fn paint_rows(ide: &Ide, painter: &mut Painter, (panel, active, lines): (Rect, &str, &[PanelLine])) {
+    let state = ide.panels.get(active).copied().unwrap_or_default();
+    let focused = ide.focus == Focus::Panel(active.to_string());
+    let line_height = painter.metrics.line;
 
     for (slot, line) in lines.iter().enumerate() {
         let row = Rect::new(panel.x, panel.y + slot as f32 * line_height, panel.w, line_height).intersect(&panel);
@@ -60,16 +91,22 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
         let target = Target::PanelRow { window: active.to_string(), index };
         painter.highlight(row, &target);
         painter.scene.hit(row, target);
-    }
 
-    if active == "terminal" {
-        paint_command(ide, painter, (panel, visible, focused));
+        if active == "usages" {
+            paint_call_arrow(ide, painter, (row, index));
+        }
     }
+}
 
-    if lines.is_empty() {
-        let row = Rect::new(panel.x, panel.y + 6.0, panel.w, painter.metrics.row);
-        painter.ui_text(row, row.x + PADDING, empty_text(active), painter.theme.text_dim);
-    }
+/// The arrow of a function that has calls below it, in the call hierarchy.
+fn paint_call_arrow(ide: &Ide, painter: &mut Painter, (line, index): (Rect, usize)) {
+    let Some(row) = ide.lsp.calls.as_ref().and_then(|tree| tree.rows.get(index)).filter(|row| row.branch != Branch::Empty) else {
+        return;
+    };
+    let width = INDENT as f32 * painter.metrics.cell;
+    let arrow = Rect::new(line.x + PADDING + row.depth as f32 * width, line.y, width, line.h).intersect(&line);
+    painter.icon(arrow, if row.branch == Branch::Open { Icon::ChevronDown } else { Icon::ChevronRight }, painter.theme.text_dim);
+    painter.widget(arrow, Target::CallArrow(index), "arrow", &row.item.name);
 }
 
 fn shown_lines(ide: &Ide, active: &str, (scroll, visible): (usize, usize)) -> Vec<PanelLine> {
@@ -99,7 +136,7 @@ fn empty_text(window: &str) -> &'static str {
     match window {
         "run" => "Nothing has run yet. Press Shift+F10 to run, Ctrl+F9 to build.",
         "problems" => "No problems found.",
-        "usages" => "Find Usages (Alt+F7) lists every reference here.",
+        "usages" => "Find Usages and Call Hierarchy list what they find here.",
         _ => "",
     }
 }

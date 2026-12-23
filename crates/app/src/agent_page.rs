@@ -165,7 +165,7 @@ impl Ide {
     }
 
     pub(crate) fn scroll_agent(&mut self, delta: isize) {
-        if self.scroll_agent_terminal(delta) {
+        if self.scroll_term(crate::term_session::TermPlace::Agent, delta) {
             return;
         }
 

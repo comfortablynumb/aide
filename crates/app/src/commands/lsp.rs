@@ -1,6 +1,6 @@
 use super::text::{tab_for, Position};
 use crate::ide::Ide;
-use aide_lsp::{LspEvent, LspPosition, Request};
+use aide_lsp::{CallItem, LspEvent, LspLocation, LspPosition, Request};
 use aide_tools::{JsonSchema, Level, NoArgs, Outcome, Registry, ToolError, ToolSpec};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -15,6 +15,7 @@ pub fn register(registry: &mut Registry<Ide>) {
     registry.toolset("format", "Reformat code with the language server's formatter.");
     register_commands(registry);
     register_tools(registry);
+    register_navigation(registry);
 }
 
 fn command(registry: &mut Registry<Ide>, name: &str, title: &str, run: fn(&mut Ide)) {
@@ -53,6 +54,10 @@ fn register_commands(registry: &mut Registry<Ide>) {
     command(registry, "editor.quick_documentation", "Quick Documentation", Ide::request_hover);
     command(registry, "editor.reformat", "Reformat Code", Ide::reformat);
     command(registry, "nav.go_to_definition", "Go to Declaration or Usages", Ide::go_to_definition);
+    command(registry, "nav.go_to_implementation", "Go to Implementation", Ide::go_to_implementation);
+    command(registry, "nav.go_to_type_definition", "Go to Type Definition", Ide::go_to_type_definition);
+    command(registry, "nav.show_callers", "Call Hierarchy: Callers", Ide::show_callers);
+    command(registry, "nav.show_callees", "Call Hierarchy: Calls Made", Ide::show_callees);
     command(registry, "nav.find_usages", "Find Usages", Ide::find_usages);
     command(registry, "nav.file_structure", "File Structure", Ide::file_structure);
     let restart = ToolSpec::new("lsp.restart", Level::Execute, "Stops every language server and starts fresh ones for the open files.")
@@ -256,6 +261,64 @@ fn register_tools(registry: &mut Registry<Ide>) {
     let wait =
         ToolSpec::new("diagnostics.wait", Level::Read, "Waits for the language server to report on a file after an edit, then returns that file's problems.");
     registry.add_outcome(wait, |ide: &mut Ide, args: WaitArgs| wait_for_diagnostics(ide, &args));
+}
+
+fn calls_result(ide: &mut Ide, event: LspEvent) -> Result<Value, ToolError> {
+    match event {
+        LspEvent::Calls { items, .. } => {
+            let place = |item: &CallItem| ide.location_of(&LspLocation { path: item.path.clone(), range: item.range });
+            Ok(json!(items.iter().map(|item| json!({ "name": item.name, "kind": item.kind, "location": place(item) })).collect::<Vec<_>>()))
+        }
+        other => Err(failure(&other)),
+    }
+}
+
+/// The function at the position, as the server wants it back.
+fn prepared_result(_: &mut Ide, event: LspEvent) -> Result<Value, ToolError> {
+    match event {
+        LspEvent::Calls { items, .. } => items.first().map(aide_lsp::call_item).ok_or_else(|| ToolError::failed("there is no function at that position")),
+        other => Err(failure(&other)),
+    }
+}
+
+/// Asks two things in turn: which function is there, then for its calls.
+fn ask_calls(ide: &mut Ide, args: &PositionArgs, request: Request) -> Result<Outcome<Ide>, ToolError> {
+    let index = tab_for(ide, args.path.as_deref())?;
+    let (path, position) = protocol_position(ide, index, args.line, args.column)?;
+    let params = aide_lsp::text_document_position(&path, position);
+    let mut asking = ask(ide, Query { index, request: Request::PrepareCalls, params, finish: prepared_result })?;
+    let mut prepared = false;
+
+    Ok(Outcome::Wait(Box::new(move |ide: &mut Ide| loop {
+        let answer = match &mut asking {
+            Outcome::Wait(waiter) => waiter(ide)?,
+            Outcome::Done(value) => Ok(value.clone()),
+        };
+        let params = match answer {
+            Ok(params) if !prepared => params,
+            answer => return Some(answer),
+        };
+        prepared = true;
+
+        match ask(ide, Query { index, request, params, finish: calls_result }) {
+            Ok(next) => asking = next,
+            Err(error) => return Some(Err(error)),
+        }
+    })))
+}
+
+fn register_navigation(registry: &mut Registry<Ide>) {
+    let implementations = "The implementations of the interface, trait or method at a position.";
+    positional(registry, ToolSpec::new("nav.implementations", Level::Read, implementations), Request::Implementation, locations_result);
+    let types = "Where the type of the variable or expression at a position is defined.";
+    positional(registry, ToolSpec::new("nav.type_definition", Level::Read, types), Request::TypeDefinition, locations_result);
+
+    for (name, request, what) in [
+        ("nav.callers", Request::IncomingCalls, "The functions that call the one at a position; `location` is the first call in each."),
+        ("nav.callees", Request::OutgoingCalls, "The functions that the one at a position calls, and where they are defined."),
+    ] {
+        registry.add_outcome(ToolSpec::new(name, Level::Read, what), move |ide: &mut Ide, args: PositionArgs| ask_calls(ide, &args, request));
+    }
 }
 
 fn wait_for_diagnostics(ide: &mut Ide, args: &WaitArgs) -> Result<Outcome<Ide>, ToolError> {

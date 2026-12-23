@@ -4,7 +4,7 @@
 
 use super::git::{paint_text_button, TextButton};
 use super::painter::Painter;
-use crate::compare::Compared;
+use crate::compare::{Compared, Side};
 use crate::ide::Ide;
 use crate::target::Target;
 use aide_ui::{Color, Point, Rect, TextSpan};
@@ -68,6 +68,9 @@ fn paint_header(ide: &Ide, painter: &mut Painter, (header, compared): (Rect, &Co
         TextButton { label: "Swap", command: "compare.swap", enabled: true, active: false },
         TextButton { label: "Close", command: "compare.close", enabled: true, active: false },
     ];
+    let restore = TextButton { label: "Restore", command: "history.restore_compared", enabled: true, active: true };
+    let earlier = [&compared.left, &compared.right].into_iter().any(|side| matches!(side, Side::Version { .. }));
+    let buttons: Vec<TextButton> = earlier.then_some(restore).into_iter().chain(buttons).collect();
     let width: f32 = buttons.iter().map(|button| painter.ui_width(button.label) + 18.0).sum();
     let mut at = (header.right() - width - 4.0).max(x);
 

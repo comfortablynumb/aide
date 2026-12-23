@@ -371,6 +371,10 @@ fn paint_lines(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
             painter.scene.hit(rows, Target::Gutter(line));
         }
 
+        if frame.primary && marks.iter().any(|mark| mark.line == line + 1) {
+            painter.scene.hit(Rect::new(rows.right() - GUTTER_PADDING / 2.0, rows.y, GUTTER_PADDING / 2.0, rows.h), Target::ChangeMark(line));
+        }
+
         gutter::paint_fold_arrow(frame, painter, (line, row));
 
         paint_line_text(ide, frame, painter, line);

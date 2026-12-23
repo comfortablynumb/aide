@@ -184,6 +184,7 @@ fn write_file(ide: &mut Ide, args: &WriteArgs) -> Result<String, ToolError> {
         ide.services.fs.create_dir_all(parent).map_err(fail)?;
     }
 
+    ide.keep_version(&path, crate::local_history::Reason::Agent);
     ide.services.fs.write(&path, args.content.as_bytes()).map_err(fail)?;
 
     if let Some(workspace) = &mut ide.workspace {

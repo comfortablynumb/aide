@@ -44,7 +44,26 @@ pub(super) fn paint(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
         }
     }
 
+    if frame.primary && marks.is_none() && selected.is_none() {
+        paint_occurrences(ide, frame, painter);
+    }
+
     paint_brackets(frame, painter);
+}
+
+/// The other places of the symbol the caret rests on.
+fn paint_occurrences(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
+    let rope = frame.document.rope();
+    let color = painter.theme.accent.with_alpha(50);
+
+    for line in frame.lines() {
+        let start = rope.line_start(line);
+
+        for place in ide.occurrences_in(frame.document.path.as_deref(), start..rope.line_end(line)) {
+            let end = place.end.min(rope.line_end(line));
+            fill_cells(frame, painter, (line, place.start.max(start) - start..end - start), color);
+        }
+    }
 }
 
 fn paint_places(frame: &EditorFrame, painter: &mut Painter, (line, text, places): (usize, &str, &[Range<usize>]), color: Color) {

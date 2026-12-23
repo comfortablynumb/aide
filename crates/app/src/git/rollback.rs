@@ -84,6 +84,8 @@ impl Ide {
     /// Restores files from the last commit; open editors take the text.
     pub(crate) fn restore_paths(&mut self, paths: &[String]) -> Result<String, String> {
         for path in paths {
+            self.keep_version(path, crate::local_history::Reason::Git);
+
             if let Some((document, _)) = self.editors.find_path(path).and_then(|index| self.editors.pair_mut(index)) {
                 document.mark_saved();
             }

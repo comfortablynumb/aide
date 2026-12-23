@@ -19,7 +19,7 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
     paint_header(ide, painter, rects.header);
 
     if let Some(session) = &ide.agent.term.session {
-        return super::agent_term::paint(ide, painter, session);
+        return super::term::paint(ide, painter, (session, crate::term_session::TermPlace::Agent));
     }
 
     match ide.agent.transcript.is_empty() && !ide.agent.is_running() {

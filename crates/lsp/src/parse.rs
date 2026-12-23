@@ -2,8 +2,8 @@
 //! in which of several allowed shapes they answer with; all are accepted.
 
 use crate::types::{
-    CodeAction, CompletionItem, Diagnostic, DiagnosticSeverity, FileEdits, InlayHint, LspLocation, LspPosition, LspRange, SemanticToken, SignatureInfo,
-    SymbolInfo, TextEdit,
+    CallItem, CodeAction, CompletionItem, Diagnostic, DiagnosticSeverity, FileEdits, InlayHint, LspLocation, LspPosition, LspRange, SemanticToken,
+    SignatureInfo, SymbolInfo, TextEdit,
 };
 use crate::uri::uri_to_path;
 use serde_json::Value;
@@ -115,6 +115,25 @@ fn location(value: &Value) -> Option<LspLocation> {
     let uri = value.get("uri").or_else(|| value.get("targetUri"))?.as_str()?;
     let range = range(value.get("range").or_else(|| value.get("targetSelectionRange"))?)?;
     Some(LspLocation { path: uri_to_path(uri)?, range })
+}
+
+/// `DocumentHighlight[]`.
+pub fn highlights(result: &Value) -> Vec<LspRange> {
+    result.as_array().into_iter().flatten().filter_map(|item| range(item.get("range")?)).collect()
+}
+
+/// The items of a call hierarchy, or the calls to or from one. A caller
+/// is where it makes its first call.
+pub fn calls(result: &Value) -> Vec<CallItem> {
+    result.as_array().into_iter().flatten().filter_map(call).collect()
+}
+
+fn call(value: &Value) -> Option<CallItem> {
+    let raw = value.get("from").or_else(|| value.get("to")).unwrap_or(value);
+    let first_call = value.get("from").and_then(|_| value.get("fromRanges")?.get(0));
+    let range = range(first_call.or_else(|| raw.get("selectionRange"))?)?;
+    let kind = symbol_kind(raw.get("kind").and_then(Value::as_u64).unwrap_or(0));
+    Some(CallItem { name: text(raw, "name"), kind, detail: text(raw, "detail"), path: uri_to_path(raw.get("uri")?.as_str()?)?, range, raw: raw.clone() })
 }
 
 pub fn text_edits(result: &Value) -> Vec<TextEdit> {
@@ -272,6 +291,21 @@ pub fn semantic_tokens(result: &Value, legend: &[String]) -> Vec<SemanticToken> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn callers_are_where_they_call_and_callees_where_they_begin() {
+        let at = |line: usize| serde_json::json!({ "start": { "line": line, "character": 0 }, "end": { "line": line, "character": 3 } });
+        let item = serde_json::json!({ "name": "run", "kind": 12, "uri": "file:///w/a.rs", "range": at(1), "selectionRange": at(2), "data": 5 });
+        let lines = |value: serde_json::Value| {
+            calls(&value).iter().map(|call| (call.name.clone(), call.range.start.line, call.raw["data"].clone())).collect::<Vec<_>>()
+        };
+        let expected = |line: usize| vec![("run".to_string(), line, serde_json::json!(5))];
+        assert_eq!(lines(serde_json::json!([item])), expected(2));
+        assert_eq!(lines(serde_json::json!([{ "from": item, "fromRanges": [at(7), at(9)] }])), expected(7));
+        assert_eq!(lines(serde_json::json!([{ "to": item, "fromRanges": [at(7)] }])), expected(2));
+        assert!(calls(&Value::Null).is_empty());
+        assert_eq!(highlights(&serde_json::json!([{ "range": at(4), "kind": 2 }]))[0].start.line, 4);
+    }
     use serde_json::json;
 
     fn r(a: usize, b: usize, c: usize, d: usize) -> Value {

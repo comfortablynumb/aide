@@ -67,9 +67,24 @@ pub fn reveal(scroll: usize, index: usize, visible: usize) -> usize {
     scroll.min(index).max((index + 1).saturating_sub(visible))
 }
 
+/// The one edit that turns `from` into `to`.
+pub fn smallest_edit(from: &str, to: &str) -> aide_text::Edit {
+    let (from, to): (Vec<char>, Vec<char>) = (from.chars().collect(), to.chars().collect());
+    let start = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let end = from[start..].iter().rev().zip(to[start..].iter().rev()).take_while(|(a, b)| a == b).count();
+    aide_text::Edit::new(start, from.len() - end, to[start..to.len() - end].iter().collect::<String>())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_part_that_differs_is_edited() {
+        assert_eq!(smallest_edit("abcd", "abXd"), aide_text::Edit::new(2, 3, "X"));
+        assert_eq!(smallest_edit("aa", "aaa"), aide_text::Edit::new(2, 2, "a"));
+        assert_eq!(smallest_edit("same", "same"), aide_text::Edit::new(4, 4, ""));
+    }
 
     #[test]
     fn words_are_found_whole_only() {

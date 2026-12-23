@@ -5,7 +5,8 @@ use crate::ide::{Focus, Ide};
 use crate::panels::{PanelLine, Tone};
 use crate::run::Location;
 use aide_process::{CommandSpec, ProcessHost};
-use aide_vcs::{diff_args, parse_marks, parse_status, DiffTarget, FileState, LineMark, Status, StatusEntry, STATUS_ARGS};
+use aide_vcs::{diff_args, parse_marks, parse_status, DiffTarget, FileState, LineMark, Operation, Status, StatusEntry, STATUS_ARGS};
+use aide_workspace::FileSystem;
 use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -24,12 +25,15 @@ struct Snapshot {
     root: String,
     status: Status,
     marks: BTreeMap<String, Vec<LineMark>>,
+    operation: Option<Operation>,
 }
 
 pub struct VcsState {
     /// Top folder of the repository; `None` outside one.
     pub root: Option<String>,
     pub status: Status,
+    /// The merge or rebase that waits for conflicts to be resolved.
+    pub operation: Option<Operation>,
     /// Changed lines of the open files against the last commit.
     pub marks: BTreeMap<String, Vec<LineMark>>,
     pub view: GitView,
@@ -48,6 +52,7 @@ impl Default for VcsState {
         Self {
             root: None,
             status: Status::default(),
+            operation: None,
             marks: BTreeMap::new(),
             view: GitView::Changes,
             refreshes: 0,
@@ -76,12 +81,20 @@ fn strings(args: &[&str]) -> Vec<String> {
     args.iter().map(|arg| arg.to_string()).collect()
 }
 
-fn take_snapshot(processes: &dyn ProcessHost, cwd: &str, open: &[String]) -> Option<Snapshot> {
-    let root = aide_workspace::normalize_path(run_git(processes, cwd, &strings(&["rev-parse", "--show-toplevel"])).ok()?.trim());
+/// What git left unfinished, by the files in its folder.
+fn waiting(fs: &dyn FileSystem, git_dir: &str) -> Option<Operation> {
+    Operation::MARKS.iter().find(|(name, _)| fs.stat(&format!("{git_dir}/{name}")).is_ok()).map(|(_, operation)| *operation)
+}
+
+fn take_snapshot((processes, fs): (&dyn ProcessHost, &dyn FileSystem), cwd: &str, open: &[String]) -> Option<Snapshot> {
+    let folders = run_git(processes, cwd, &strings(&["rev-parse", "--show-toplevel", "--absolute-git-dir"])).ok()?;
+    let mut folders = folders.lines().map(|folder| aide_workspace::normalize_path(folder.trim()));
+    let root = folders.next()?;
+    let operation = folders.next().and_then(|git_dir| waiting(fs, &git_dir));
     let status = parse_status(&run_git(processes, cwd, &strings(STATUS_ARGS)).ok()?);
     let marks_of = |path: &String| run_git(processes, cwd, &diff_args(DiffTarget::Head, 0, Some(path))).ok().map(|diff| (path.clone(), parse_marks(&diff)));
     let marks = open.iter().filter(|path| path.starts_with(&root)).filter_map(marks_of).collect();
-    Some(Snapshot { root, status, marks })
+    Some(Snapshot { root, status, marks, operation })
 }
 
 /// Colours one line of a unified diff.
@@ -134,9 +147,10 @@ impl Ide {
 
         self.vcs.generation += 1;
         let open: Vec<String> = (0..self.editors.tabs.len()).filter_map(|index| self.editors.document(index)?.path.clone()).collect();
-        let (processes, outbox, waker, generation) = (self.services.processes.clone(), self.vcs.outbox.clone(), self.waker.clone(), self.vcs.generation);
+        let (processes, fs) = (self.services.processes.clone(), self.services.fs.clone());
+        let (outbox, waker, generation) = (self.vcs.outbox.clone(), self.waker.clone(), self.vcs.generation);
         self.services.background.spawn(Box::new(move || {
-            let _ = outbox.send((generation, take_snapshot(processes.as_ref(), &root, &open)));
+            let _ = outbox.send((generation, take_snapshot((processes.as_ref(), fs.as_ref()), &root, &open)));
             waker();
         }));
     }
@@ -147,9 +161,10 @@ impl Ide {
                 continue;
             }
 
-            let snapshot = snapshot.unwrap_or(Snapshot { root: String::new(), status: Status::default(), marks: BTreeMap::new() });
+            let snapshot = snapshot.unwrap_or(Snapshot { root: String::new(), status: Status::default(), marks: BTreeMap::new(), operation: None });
             self.vcs.root = Some(snapshot.root).filter(|root| !root.is_empty());
             self.vcs.status = snapshot.status;
+            self.vcs.operation = snapshot.operation;
             self.vcs.marks = snapshot.marks;
             self.vcs.refreshes += 1;
             self.git_status_changed();
@@ -198,6 +213,10 @@ impl Ide {
 
         if status.behind > 0 {
             label.push_str(&format!(" \u{2193}{}", status.behind));
+        }
+
+        if let Some(operation) = self.vcs.operation {
+            label.push_str(&format!(" ({})", operation.title().to_lowercase()));
         }
 
         Some(label)

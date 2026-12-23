@@ -448,6 +448,7 @@ impl Ide {
         }
 
         let language = self.editors.document(index).and_then(|document| document.language.clone());
+        self.keep_saved(index, &path);
         let note = self.write_tab(index, &path)?.unwrap_or_default();
 
         if let Some((document, _)) = self.editors.pair_mut(index) {
@@ -540,10 +541,12 @@ impl Ide {
         self.apply_auto_hide();
         self.drain_coverage();
         self.drain_terminal();
+        self.drain_shells();
         self.drain_picks();
         laps.lap("tick.panels");
         self.lsp_sync();
         self.tokens_tick();
+        self.occurrences_tick();
         self.lens_tick();
         laps.lap("tick.lsp_sync");
         self.syntax_tick();

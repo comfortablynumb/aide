@@ -49,7 +49,7 @@ impl Ide {
         match id {
             "run" => self.run.output.len(),
             "problems" => self.problem_rows().len(),
-            "usages" => self.lsp.usages.len(),
+            "usages" => self.lsp.calls.as_ref().map_or(self.lsp.usages.len(), |tree| tree.rows.len()),
             "debug" => self.debug_lines().len(),
             "git" => self.git_lines().len(),
             "terminal" => self.terminal.lines.len() + 1,
@@ -62,6 +62,9 @@ impl Ide {
         match id {
             "run" => self.run.output.iter().skip(first).take(count).map(run_line).collect(),
             "problems" => self.problem_rows().into_iter().skip(first).take(count).collect(),
+            "usages" if self.lsp.calls.is_some() => {
+                self.lsp.calls.iter().flat_map(|tree| &tree.rows).skip(first).take(count).map(|row| self.call_line(row)).collect()
+            }
             "usages" => self.lsp.usages.iter().skip(first).take(count).map(|usage| self.usage_line(usage)).collect(),
             "debug" => self.debug_lines().into_iter().skip(first).take(count).collect(),
             "git" => self.git_lines().into_iter().skip(first).take(count).collect(),
@@ -125,6 +128,10 @@ impl Ide {
     pub(crate) fn show_panel(&mut self, window: &str) {
         self.dock.show(window);
         self.focus = Focus::Panel(window.to_string());
+
+        if window == "terminal" {
+            self.ensure_shell();
+        }
     }
 
     /// A press on a row selects it and opens its place in the source;
@@ -279,6 +286,17 @@ impl Ide {
     pub(crate) fn caret_line(&self) -> usize {
         let pair = self.editors.active_document().zip(self.editors.active_view());
         pair.map_or(0, |(document, view)| document.rope().offset_to_point(view.selections.primary().head).line)
+    }
+
+    /// Puts the caret at the start of a line (0-based) and shows it.
+    pub(crate) fn caret_to_line(&mut self, line: usize) {
+        if let Some((document, view)) = self.editors.active_pair_mut() {
+            let start = document.rope().line_start(line.min(document.rope().line_count().saturating_sub(1)));
+            view.selections = aide_text::SelectionSet::single(aide_text::Selection::cursor(start));
+            view.center_cursor(document.rope());
+        }
+
+        self.request_redraw();
     }
 
     /// Recomputes the run markers when the active document or the lines

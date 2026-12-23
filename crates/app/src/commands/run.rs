@@ -67,12 +67,24 @@ fn register_commands(registry: &mut Registry<Ide>) {
     }
 
     register_panel_text(registry);
+    register_panel_levels(registry);
+
     let activate =
         ToolSpec::new("panel.activate", Level::Edit, "Jumps to the source position of the selected tool window row.").command("Tool Window: Jump to Source");
     registry.add(activate, |ide: &mut Ide, _: NoArgs| {
         ide.activate_panel_selection();
         Ok(())
     });
+}
+
+/// Opening and closing the levels of the call hierarchy.
+fn register_panel_levels(registry: &mut Registry<Ide>) {
+    for (name, open, what) in [
+        ("panel.open_row", true, "Opens the level below the selected row of the call hierarchy."),
+        ("panel.close_row", false, "Closes the level below the selected row of the call hierarchy."),
+    ] {
+        registry.add(ToolSpec::new(name, Level::Edit, what), move |ide: &mut Ide, _: NoArgs| Ok(json!({ "shown": ide.step_call_row(open) })));
+    }
 }
 
 /// Selecting and copying the text of the tool windows.

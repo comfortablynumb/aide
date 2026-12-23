@@ -57,6 +57,21 @@ fn hide_console(command: &mut Command) {
 #[cfg(not(windows))]
 fn hide_console(_: &mut Command) {}
 
+/// Runs the program to its end with the input it was given, if any.
+fn output_of(spec: &CommandSpec) -> std::io::Result<std::process::Output> {
+    let Some(input) = spec.input.clone() else {
+        return command(spec).stdin(Stdio::null()).output();
+    };
+    let mut child = command(spec).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let mut stdin = child.stdin.take();
+    // From a thread of its own, or both sides could wait on a full pipe.
+    // A program that stops reading early is no error here: it says why.
+    let writer = std::thread::spawn(move || stdin.as_mut().map(|stdin| stdin.write_all(&input)));
+    let output = child.wait_with_output();
+    let _ = writer.join();
+    output
+}
+
 fn spawn_error(spec: &CommandSpec, error: std::io::Error) -> ProcessError {
     ProcessError::Spawn { program: spec.program.clone(), reason: error.to_string() }
 }
@@ -93,7 +108,7 @@ impl ProcessHost for RealProcessHost {
     }
 
     fn capture(&self, spec: &CommandSpec) -> Result<Captured, ProcessError> {
-        let output = command(spec).stdin(Stdio::null()).output().map_err(|error| spawn_error(spec, error))?;
+        let output = output_of(spec).map_err(|error| spawn_error(spec, error))?;
         Ok(Captured {
             status: output.status.code(),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),

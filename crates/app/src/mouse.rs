@@ -73,7 +73,7 @@ impl Ide {
     /// The wheel turned sideways over an editor.
     pub(crate) fn scroll_sideways(&mut self, position: Point, delta: isize) {
         let index = match self.target_at(position) {
-            Some(Target::EditorText | Target::Gutter(_)) => self.editors.active,
+            Some(Target::EditorText | Target::Gutter(_) | Target::ChangeMark(_)) => self.editors.active,
             Some(Target::OtherPane) => self.editors.split.map(|split| split.other),
             _ => None,
         };

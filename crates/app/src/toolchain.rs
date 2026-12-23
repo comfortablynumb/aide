@@ -94,6 +94,7 @@ impl Ide {
         }
 
         self.dock.show("terminal");
+        self.terminal.tabs.current = None;
 
         for command in &commands {
             self.terminal_run(command)?;
@@ -105,6 +106,7 @@ impl Ide {
     /// Writes the tool list into the Terminal tool window.
     pub fn show_toolchain_status(&mut self) {
         self.dock.show("terminal");
+        self.terminal.tabs.current = None;
         self.terminal.push("Tools AIDE uses:".to_string());
 
         for tool in self.toolchain_status() {

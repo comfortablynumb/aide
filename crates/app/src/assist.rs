@@ -80,7 +80,7 @@ impl Ide {
     }
 
     /// Sends a caret-based request; reports when no server can answer.
-    fn request_at_caret(&mut self, request: Request, build: fn(&str, LspPosition) -> Value) -> bool {
+    pub(crate) fn request_at_caret(&mut self, request: Request, build: fn(&str, LspPosition) -> Value) -> bool {
         let sent = self.caret_params().and_then(|(index, path, position)| self.lsp_request(index, request, build(&path, position), false));
 
         if sent.is_none() {
@@ -116,6 +116,14 @@ impl Ide {
 
     pub fn go_to_definition(&mut self) {
         self.request_at_caret(Request::Definition, aide_lsp::text_document_position);
+    }
+
+    pub fn go_to_implementation(&mut self) {
+        self.request_at_caret(Request::Implementation, aide_lsp::text_document_position);
+    }
+
+    pub fn go_to_type_definition(&mut self) {
+        self.request_at_caret(Request::TypeDefinition, aide_lsp::text_document_position);
     }
 
     pub fn find_usages(&mut self) {
@@ -312,18 +320,19 @@ impl Ide {
     fn show_locations(&mut self, pending: &Pending, locations: &[LspLocation]) {
         match (pending.request, locations) {
             (_, []) => self.set_status("Nothing found"),
-            (Request::Definition, [only]) => {
+            (Request::Definition | Request::Implementation | Request::TypeDefinition, [only]) => {
                 let location = self.location_of(only);
 
                 if let Err(error) = self.open_location(&location) {
                     self.set_status(error.to_string());
                 }
             }
-            _ => self.show_usages(locations),
+            (Request::Implementation, _) => self.show_usages(locations, "implementation"),
+            _ => self.show_usages(locations, "usage"),
         }
     }
 
-    fn show_usages(&mut self, locations: &[LspLocation]) {
+    fn show_usages(&mut self, locations: &[LspLocation], what: &str) {
         let fs = self.services.fs.clone();
         let mut texts: std::collections::BTreeMap<String, Rope> = std::collections::BTreeMap::new();
         let mut usages = Vec::with_capacity(locations.len());
@@ -340,8 +349,14 @@ impl Ide {
             usages.push(Usage { location, text });
         }
 
-        self.set_status(format!("{} usages", usages.len()));
+        self.set_status(crate::util::count_of(usages.len(), what, "s"));
+        self.list_usages(usages);
+    }
+
+    /// Shows places in the Usages tool window.
+    pub(crate) fn list_usages(&mut self, usages: Vec<Usage>) {
         self.lsp.usages = usages;
+        self.lsp.calls = None;
         self.panels.remove("usages");
         self.show_panel("usages");
     }

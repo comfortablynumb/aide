@@ -37,6 +37,11 @@ pub fn commit_args(message: &str, all: bool) -> Vec<String> {
     args
 }
 
+/// Puts the index into the last commit, whose message becomes `message`.
+pub fn amend_args(message: &str) -> Vec<String> {
+    ["commit", "--amend", "-m", message].map(str::to_string).to_vec()
+}
+
 pub fn checkout_args(branch: &str, create: bool) -> Vec<String> {
     let mut args = vec!["checkout".to_string()];
 
@@ -67,6 +72,7 @@ mod tests {
         assert_eq!(diff_args(DiffTarget::Head, 0, Some("a.rs")).join(" "), "diff --no-color -U0 HEAD -- a.rs");
         assert_eq!(diff_args(DiffTarget::Staged, 3, None).join(" "), "diff --no-color -U3 --cached");
         assert_eq!(commit_args("Fix it", true), vec!["commit", "-a", "-m", "Fix it"]);
+        assert_eq!(amend_args("Better"), vec!["commit", "--amend", "-m", "Better"]);
         assert_eq!(checkout_args("topic", true).join(" "), "checkout -b topic");
         assert!(log_args(5, Some("x")).join(" ").ends_with("-n5 -- x"));
     }
