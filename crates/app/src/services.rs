@@ -78,6 +78,13 @@ pub trait System: Send + Sync {
     fn quit_asked(&self) -> bool {
         false
     }
+    /// Whether [`System::adopt_environment`] has something to wait for.
+    fn awaits_environment(&self) -> bool {
+        false
+    }
+    /// Takes the environment of the user's shell, where the system starts
+    /// the app without it (the Dock of macOS).
+    fn adopt_environment(&self) {}
     /// An environment variable of the process.
     fn env(&self, name: &str) -> Option<String>;
     /// Whether shortcuts are pressed with Command, as on a Mac, where

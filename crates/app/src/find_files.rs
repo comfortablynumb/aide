@@ -109,9 +109,9 @@ impl Batch<'_> {
     fn read(&self, path: &str) -> String {
         let bytes = self.fs.read(path).unwrap_or_default();
 
-        match bytes.len() > MAX_FILE_BYTES {
+        match bytes.len() > MAX_FILE_BYTES || aide_workspace::is_binary(&bytes) {
             true => String::new(),
-            false => String::from_utf8(bytes).unwrap_or_default(),
+            false => aide_workspace::decode(bytes).0,
         }
     }
 

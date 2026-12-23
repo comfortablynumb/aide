@@ -102,12 +102,16 @@ impl DialogWindow {
         self.window.set_outer_position(PhysicalPosition::new(x, y));
     }
 
-    /// Shows the dialog (again), with a new title and size when given.
+    /// Shows the dialog, with a new title and size when given. Runs after
+    /// every event, so it asks for a repaint only when it changed
+    /// something: a repaint is an event too. What the app changes inside
+    /// the dialog is painted together with the main window.
     fn show(&mut self, main: &WindowState, spec: Option<DialogSpec>) {
         if let Some(spec) = spec.filter(|spec| *spec != self.spec) {
             self.window.set_title(&spec.title);
             let _ = self.window.request_inner_size(LogicalSize::new(f64::from(spec.size.x), f64::from(spec.size.y)));
             self.spec = spec;
+            self.window.request_redraw();
         }
 
         if !self.visible {
@@ -115,9 +119,8 @@ impl DialogWindow {
             self.window.set_visible(true);
             self.window.focus_window();
             self.visible = true;
+            self.window.request_redraw();
         }
-
-        self.window.request_redraw();
     }
 
     fn hide(&mut self, main: &Window) {

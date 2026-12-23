@@ -2,6 +2,8 @@ use crate::brackets::matching_bracket;
 use crate::comment::{toggle_block_comment, toggle_line_comment};
 use crate::document::Document;
 use crate::editing::Ctx;
+use crate::expand::{self, Corner};
+use crate::folds::{self, Folds};
 use crate::view::View;
 use crate::{lines, multicursor, transform, typing};
 use aide_text::{movement, Rope, RopeExt, Selection, SelectionSet};
@@ -74,6 +76,21 @@ pub enum EditorAction {
     StartNewLine,
     /// From a bracket to the one that belongs to it.
     GoToBracket,
+    /// The next larger piece of text around the selection, and back.
+    ExtendSelection,
+    ShrinkSelection,
+    /// The rectangle between two corners, a selection on each line.
+    SelectRectangle {
+        from: Corner,
+        to: Corner,
+    },
+    /// Folds the block at the caret, or opens it.
+    Fold,
+    Unfold,
+    /// The same for the block at the caret, or the one that begins at a line.
+    ToggleFold(Option<usize>),
+    FoldAll,
+    UnfoldAll,
 }
 
 /// Runs `action`. Returns true when the document text changed.
@@ -114,9 +131,12 @@ pub fn apply_action(doc: &mut Document, view: &mut View, action: EditorAction) -
 }
 
 fn restore(ctx: &mut Ctx, step: fn(&mut Document) -> Option<SelectionSet>) -> bool {
+    let known = ctx.doc.pending_changes().len();
+
     match step(ctx.doc) {
         Some(selections) => {
             ctx.view.selections = selections;
+            ctx.view.folds.follow(&ctx.doc.pending_changes()[known..]);
             ctx.view.reveal_cursor(ctx.doc.rope());
             true
         }
@@ -150,12 +170,62 @@ fn navigate(ctx: &mut Ctx, action: EditorAction) {
                 set_cursor(ctx, other, false);
             }
         }
+        EditorAction::ExtendSelection => expand::extend(ctx),
+        EditorAction::ShrinkSelection => expand::shrink(ctx),
+        EditorAction::SelectRectangle { from, to } => ctx.view.selections = expand::rectangle(ctx, (from, to)),
+        EditorAction::Fold => fold(ctx, None),
+        EditorAction::Unfold => unfold(ctx, None),
+        EditorAction::ToggleFold(line) => {
+            let folded = ctx.view.folds.at(line.unwrap_or_else(|| caret_line(ctx))).is_some();
+
+            match folded {
+                true => unfold(ctx, line),
+                false => fold(ctx, line),
+            }
+        }
+        EditorAction::FoldAll => {
+            ctx.view.folds = folds::outer_blocks(ctx.doc.rope(), ctx.doc.settings.indent_width.max(1));
+            leave_folds(ctx);
+        }
+        EditorAction::UnfoldAll => ctx.view.folds.clear(),
         _ => {}
     }
 
     if !matches!(ctx.view.selections.len(), 0) {
         ctx.view.reveal_cursor(ctx.doc.rope());
     }
+}
+
+fn caret_line(ctx: &Ctx) -> usize {
+    ctx.doc.rope().offset_to_point(ctx.view.selections.primary().head).line
+}
+
+fn fold(ctx: &mut Ctx, line: Option<usize>) {
+    let line = line.unwrap_or_else(|| caret_line(ctx));
+
+    if let Some(block) = folds::block_around(ctx.doc.rope(), line, ctx.doc.settings.indent_width.max(1)) {
+        ctx.view.folds.add(block);
+        leave_folds(ctx);
+    }
+}
+
+fn unfold(ctx: &mut Ctx, line: Option<usize>) {
+    let line = line.unwrap_or_else(|| caret_line(ctx));
+    ctx.view.folds.remove(line);
+}
+
+/// Moves the carets that were folded away to the line that stands for
+/// their block.
+fn leave_folds(ctx: &mut Ctx) {
+    let (rope, folds) = (ctx.doc.rope(), &ctx.view.folds);
+    ctx.view.selections = ctx.view.selections.map(|selection| {
+        let line = rope.offset_to_point(selection.head).line;
+
+        match folds.is_hidden(line) {
+            true => Selection::cursor(rope.line_end(folds.shown(line))),
+            false => *selection,
+        }
+    });
 }
 
 fn set_cursor(ctx: &mut Ctx, offset: usize, extend: bool) {
@@ -180,13 +250,26 @@ fn collapse(ctx: &mut Ctx) {
 fn move_all(ctx: &mut Ctx, motion: Motion, extend: bool) {
     let rope = ctx.doc.rope();
     let page = ctx.view.visible_lines.max(2) as isize - 1;
-    ctx.view.selections = ctx.view.selections.map(|selection| move_one(rope, selection, MoveSpec { motion, extend, page }));
+    let folds = &ctx.view.folds;
+    ctx.view.selections = ctx.view.selections.map(|selection| move_one(rope, selection, MoveSpec { motion, extend, page, folds }));
 }
 
-struct MoveSpec {
+struct MoveSpec<'a> {
     motion: Motion,
     extend: bool,
     page: isize,
+    folds: &'a Folds,
+}
+
+/// How many lines of the text `rows` rows up or down are, given what is
+/// folded between them.
+fn lines_of(folds: &Folds, line: usize, rows: isize) -> isize {
+    let row = folds.row_of(line) as isize + rows;
+
+    match row < 0 {
+        true => -1 - line as isize,
+        false => folds.line_of_row(row as usize) as isize - line as isize,
+    }
 }
 
 fn move_one(rope: &Rope, selection: &Selection, spec: MoveSpec) -> Selection {
@@ -208,7 +291,8 @@ fn move_one(rope: &Rope, selection: &Selection, spec: MoveSpec) -> Selection {
         _ => None,
     };
 
-    if let Some(delta) = lines {
+    if let Some(rows) = lines {
+        let delta = lines_of(spec.folds, rope.offset_to_point(head).line, rows);
         let moved = movement::vertical(rope, head, delta, selection.goal_column);
         let mut result = selection.moved_to(moved.offset, spec.extend);
         result.goal_column = Some(moved.goal_column);

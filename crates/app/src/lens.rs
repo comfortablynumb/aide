@@ -145,7 +145,7 @@ impl Ide {
         let Some(path) = document.path.clone().filter(|path| self.lens.pending.contains_key(path)) else {
             return;
         };
-        let lines = view.scroll_line.saturating_sub(MARGIN_LINES)..view.scroll_line + view.visible_lines + MARGIN_LINES;
+        let lines = view.scroll_line.saturating_sub(MARGIN_LINES)..view.end_line(document.rope()) + MARGIN_LINES;
         let shown = self.lens.pending.get_mut(&path).map(|pending| take_shown(pending, &lines)).unwrap_or_default();
 
         if self.lens.pending.get(&path).is_some_and(Vec::is_empty) {

@@ -67,8 +67,8 @@ More screens: [the Open dialog](#several-projects), [Preferences](#preferences),
 
 | Area | What you get |
 |---|---|
-| Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line and block comments, move/duplicate/join/sort lines, find and replace with every match marked, matching brackets, zoom, a context menu, a question before unsaved changes are lost, incremental tree-sitter highlighting for Rust, Go and C, built-in highlighting for some 35 more languages (JSON, YAML, XML, SQL with a choice of dialect, Makefile, Python, shell ...) without a language server, a rendered view of Markdown, split panes |
-| Navigation | Search Everywhere (Shift Shift), Go to File, Find Action, Go to Symbol (project-wide, through the language server), File Structure, Go to Line, Go Back / Forward, Recent Files, Find and Replace in file, Find in file / in files (text or regex) |
+| Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line and block comments, move/duplicate/join/sort lines, folding, column selection, extend selection, indent guides, files kept in their encoding, find and replace with every match marked, matching brackets, zoom, a context menu, a question before unsaved changes are lost, incremental tree-sitter highlighting for Rust, Go and C, built-in highlighting for some 35 more languages (JSON, YAML, XML, SQL with a choice of dialect, Makefile, Python, shell ...) without a language server, a rendered view of Markdown, split panes |
+| Navigation | Search Everywhere (Shift Shift), Go to File, Find Action, Go to Symbol (project-wide, through the language server), File Structure, Go to Line, Go Back / Forward, Recent Files, Find and Replace in file, Find and Replace in files (text or regex), bookmarks, TODO comments |
 | Code insight | Completion, quick documentation, parameter info, inlay hints (parameter names and inferred types), semantic highlighting (parameters, macros, type names, enum members), usage counts after function declarations, quick fixes (Alt+Enter), go to definition, find usages, rename, reformat — through the language server (clangd, rust-analyzer, gopls) |
 | Validation | Three layers in one Problems window: tree-sitter syntax errors as you type, language server diagnostics, compiler output of the last build |
 | Build and run | Zero configuration: run configurations are detected from `Cargo.toml`, `go.mod`, `CMakeLists.txt`, or a single `.c`/`.rs`/`.go` file. Gutter ▶ next to `main` and tests. Your own configurations go in `.aide/run.toml` |
@@ -178,7 +178,9 @@ On a Mac press **Cmd** where a shortcut says Ctrl (Cmd+C, Cmd+V, Cmd+A, Cmd+S, C
 | Task | Shortcut |
 |---|---|
 | Search Everywhere / Go to File / Find Action | Shift Shift / Ctrl+Shift+N / Ctrl+Shift+A |
-| Find / Find Next / Replace / Find in Files / Go to Line | Ctrl+F / F3 / Ctrl+R / Ctrl+Shift+F / Ctrl+G |
+| Find / Find Next / Replace / Go to Line | Ctrl+F / F3 / Ctrl+R / Ctrl+G |
+| Find in Files / Replace in Files | Ctrl+Shift+F / Ctrl+Shift+R |
+| Toggle Bookmark / Show Bookmarks | F11 / Shift+F11 |
 | Go Back / Go Forward / Recent Files / Reopen Closed Tab | Ctrl+Alt+Left / Ctrl+Alt+Right / Ctrl+E / Ctrl+Shift+T |
 | New File / Save / Save As | Ctrl+N / Ctrl+S / Ctrl+Shift+S |
 | Cut / Copy / Paste / Select All / Undo / Redo | Ctrl+X / Ctrl+C / Ctrl+V / Ctrl+A / Ctrl+Z / Ctrl+Shift+Z |
@@ -191,6 +193,8 @@ On a Mac press **Cmd** where a shortcut says Ctrl (Cmd+C, Cmd+V, Cmd+A, Cmd+S, C
 | Debug / Resume / Step Over / Into / Out / Toggle Breakpoint | Shift+F9 / F9 / F8 / F7 / Shift+F8 / Ctrl+F8 or click the line number |
 | Duplicate line / Delete line / Comment / Move line | Ctrl+D / Ctrl+Y / Ctrl+/ / Alt+Shift+Up, Down |
 | Block comment / Join lines / New line below / Matching bracket | Ctrl+Shift+/ / Ctrl+Shift+J / Shift+Enter / Ctrl+Shift+M |
+| Extend / Shrink Selection / Column selection | Ctrl+W / Ctrl+Shift+W / drag with Alt |
+| Fold or unfold a block / Fold All / Unfold All | Ctrl+. or the arrow in the gutter / Ctrl+Shift+, / Ctrl+Shift+. |
 | Code larger / smaller / as in the settings | Ctrl+= or Ctrl+wheel / Ctrl+- / Ctrl+0 |
 | Next occurrence / All occurrences / Caret above, below | Alt+J / Ctrl+Alt+Shift+J / Ctrl+Alt+Up, Down |
 | Split Right / Unsplit / Go to Other Split | Ctrl+\\ / Ctrl+Shift+\\ / F6 |
@@ -255,9 +259,16 @@ The icons of the buttons are drawn by AIDE itself, so they look the same on ever
 - **Tool windows.** Click a row and Shift+click another, drag, or press Shift+Up/Down to select rows; Ctrl+A selects all, Ctrl+C copies. Without a selection Ctrl+C copies everything. In the Git window it copies the diff shown, with `+` and `-`.
 - **Agent's terminal.** Drag to select, double-click for a word, triple-click for a line. Ctrl+C copies while something is selected and goes to the program otherwise.
 - **Lines and case.** Join Lines, Sort Lines, To Upper Case and To Lower Case are in Find Action.
+- **Extend Selection** (Ctrl+W) selects more with every press: the word, the text in the brackets, the brackets, the expression, the line, the block, the file. **Shrink Selection** (Ctrl+Shift+W) goes back.
+- **Columns.** Drag with Alt held to select a rectangle: every line gets a caret, so typing changes all of them. Alt+Shift+click adds a single caret.
+- **Folding.** A line followed by deeper indented ones has an arrow in the gutter; a click (or Ctrl+.) hides them behind `...`. It goes by indentation, so it works in every language. Going to a hidden place (a search, an error, a definition) opens its block.
+- **Indent guides** are on, and dots and arrows for spaces and tabs off, until changed in Preferences ▸ Editor ▸ General.
+- **Encodings.** A file is saved the way it was stored: UTF-8 with or without a byte order mark, UTF-16 (LE, BE), and anything that is not valid UTF-8 as Windows-1252. The status bar shows which; click it to choose another. A character that Windows-1252 lacks turns the file into UTF-8 when saving, and the status bar says so. Agents: `file.set_encoding {"encoding": "UTF-8"}`.
+- **Bookmarks.** F11 marks the line of the caret (its number is highlighted) and Shift+F11 lists the marks; Next and Previous Bookmark are in Find Action. They move with the text and are kept with the project.
 - **Marks.** The bracket that belongs to the one at the caret is marked, and so are the other places of the selected text and every match of the last search (Escape clears those).
 - **Mouse.** Right-click the text for a menu with the common commands. The scroll bar can be dragged, Shift+wheel scrolls sideways, Ctrl+wheel zooms, and the view scrolls while you select past its edge. Drop a file on the window to open it, or a folder to open it as a project.
 - **Accents and input methods.** Dead keys and input methods show what is being composed at the caret.
+- **Saving by itself.** With Preferences ▸ Editor ▸ Saving ▸ *Save when leaving the window*, changed files are saved when you switch to another program; not those that were also changed on disk, nor those without a name.
 - **Unsaved changes.** Closing a tab or the window asks first: Enter saves, Delete closes without saving, Escape goes back. **New File** (Ctrl+N) opens an empty tab without a name; saving it asks where to put it.
 
 ### Searching
@@ -289,7 +300,11 @@ Find in Files adds a **file mask** (press Tab, or click the field) and a scope. 
 
 The scope is the whole project, or one folder when the search was opened from the Project tree (**Find in Folder...** in its context menu, or Ctrl+Shift+F while the tree has the keyboard); the prompt shows it on the right. Matches are listed in the Usages tool window.
 
-Agents use the same search: `search.find_in_files {"text": "fn \\w+_of", "regex": true, "whole_word": false, "glob": "rs !target/*", "folder": "rust-demo"}`.
+**Replace in Files** (Ctrl+Shift+R; Ctrl+Shift+H in the VS Code preset) adds a field for the new text. Enter lists the matches in the Usages tool window, then a dialog says how many there are in how many files and asks. Files open in a tab are edited there and left unsaved, so Ctrl+Z takes the change back; the others are written to disk, in the encoding and with the line endings they had, and **that cannot be undone** from AIDE. With more than 100,000 matches nothing is replaced.
+
+**Show TODO Comments** (Find Action) lists every `TODO`, `FIXME`, `HACK` and `XXX` of the project.
+
+Agents replace with `search.replace_in_files {"text": "old_name", "replacement": "new_name", "whole_word": true, "glob": "rs"}`, which does not ask, and use the same search: `search.find_in_files {"text": "fn \\w+_of", "regex": true, "whole_word": false, "glob": "rs !target/*", "folder": "rust-demo"}`.
 
 ### Project tree
 
@@ -359,9 +374,9 @@ The gear button in the top bar (or Ctrl+Alt+S, or **Preferences...** in Find Act
 | Category | Settings | Values |
 |---|---|---|
 | Keymap | Keymap | default, vscode, emacs |
-| Editor ▸ General | Font size; Line numbers | 8 to 40; On / Off |
+| Editor ▸ General | Font size; Line numbers, Indent guides, Show white space | 8 to 40; On / Off |
 | Editor ▸ Code Insight | Inlay hints, Semantic highlighting, Usage counts | On / Off |
-| Editor ▸ Saving | Format on save, Trim trailing spaces; End files with a newline | Language default / On / Off; On / Off |
+| Editor ▸ Saving | Format on save, Trim trailing spaces; End files with a newline, Save when leaving the window | Language default / On / Off; On / Off |
 | Tools ▸ Agent | Review agent edits | On / Off |
 
 **Shortcuts.** The Keymap category lists every command with its shortcut. Type to filter by name or shortcut, choose a row with Up/Down and press Enter (or click the row), then press the new shortcut:
@@ -524,6 +539,10 @@ A search of every file for a word that is nowhere takes 0.2 s (PostgreSQL) to 1.
 - The list of files a search covers is drawn up by the search's own thread; starting one in the Linux kernel held the window for 135 ms before and takes under 3 ms now.
 - Usage counts are asked for the functions in view (and 30 lines around), not for the whole file: a file of thousands of lines costs its server what is looked at, and the rest is counted as it is scrolled to.
 - The paths of the project take exactly the memory they need (13 MB for the Linux kernel; twice that before).
+
+### Starting
+
+A small window with the name of AIDE and what is being loaded shows at once, while the program opens the graphics driver and reads the project; the IDE's own window takes its place when its first picture is ready. This holds for a project opened from the taskbar or in a new window too. On a desktop PC with Windows 11 the small window shows after about 0.06 s and the IDE after 0.3 to 0.5 s (longer the first time after the computer starts).
 
 ### Large projects and large files
 
@@ -953,6 +972,9 @@ line_numbers = true
 inlay_hints = true          # parameter names and types from the language server
 semantic_highlighting = true # colour names by what the language server says they are
 code_vision = true           # "N usages" after function declarations; click to list them (not shown on main and tests)
+indent_guides = true         # thin lines at every level of indentation
+show_whitespace = false      # dots for spaces, arrows for tabs
+auto_save = false            # save when you switch to another program
 
 [language.go]
 indent_style = "tabs"
@@ -1034,7 +1056,7 @@ AIDE keeps per-project state in `.aide/` inside the opened folder:
 | File | Contents |
 | --- | --- |
 | `settings.toml` | Project settings (see Settings) |
-| `session.json` | Tool window layout (sides, sizes, which are open) and the open tabs; restored when the folder is opened again |
+| `session.json` | Tool window layout (sides, sizes, which are open) the open tabs and the bookmarks; restored when the folder is opened again |
 | `breakpoints.json` | Breakpoints with their conditions |
 | `run.toml` | Your own run configurations (see Run configurations of your own) |
 
@@ -1055,9 +1077,9 @@ git push origin v0.2.0
 ## What is not included
 
 - A terminal emulator in the Terminal tool window: it is line based (no cursor addressing, no full-screen programs). The Agent tab has one, for coding agents; it does not report the mouse to the program.
-- Word wrap, code folding, a minimap and automatic saving.
-- Replacing in several files at once: Replace works on the file in view.
-- Choosing the encoding of a file: text is read and written as UTF-8.
+- Word wrap, a minimap, snippets, breadcrumbs, and moving or pinning tabs.
+- Comparing two files, and a local history besides Git.
+- Encodings other than UTF-8, UTF-16 and Windows-1252.
 - A recycle bin for files deleted from the Project tree: they are deleted from disk after the question.
 - Merge conflict resolution, interactive rebase and a side-by-side diff viewer; diffs are shown as unified text.
 - More than two editor panes, and horizontal splits.
@@ -1067,7 +1089,7 @@ git push origin v0.2.0
 - Coverage runs for Rust and C: make an lcov file with your own tool (for example `cargo llvm-cov --lcov --output-path lcov.info`) and load it.
 - A built-in downloader: missing tools are installed by their own installers (`rustup`, `go install`); LLVM, Go, Rust, CMake and Git themselves come from your package manager.
 - Clickable links, images and embedded HTML in the rendered view of Markdown, and a side-by-side text and rendered view.
-- Grammars for the languages highlighted line by line: no syntax errors, structure or folding for them.
+- Grammars for the languages highlighted line by line: no syntax errors or structure for them.
 - Server-sent event streams in the MCP server: responses are plain JSON.
 
 Troubleshooting: if debugging fails at once on Windows with `lldb-dap`, LLVM's build needs `python310.dll`; AIDE offers to install Python 3.10 for it (see "When debugging needs a tool").

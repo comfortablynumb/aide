@@ -173,6 +173,8 @@ pub enum FormKind {
     Open,
     /// Asks what to do with unsaved changes.
     Unsaved,
+    /// Asks before replacing text in many files.
+    ReplaceFiles,
 }
 
 /// What the person did with the form, for the dialog that owns it.
@@ -559,6 +561,7 @@ impl Ide {
             (event, Some(FormKind::RunConfigs)) => self.run_form_event(event),
             (event, Some(FormKind::Open)) => self.open_form_event(event),
             (event, Some(FormKind::Unsaved)) => self.unsaved_form_event(event),
+            (event, Some(FormKind::ReplaceFiles)) => self.replace_form_event(event),
         }
 
         self.request_redraw();

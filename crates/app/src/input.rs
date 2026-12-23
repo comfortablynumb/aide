@@ -6,7 +6,7 @@ use crate::ide::{Focus, Ide};
 use crate::popup::{PopupAction, PopupMode};
 use crate::target::Target;
 use crate::text_field::FieldKey;
-use aide_editor::EditorAction;
+use aide_editor::{Corner, EditorAction};
 use aide_text::RopeExt;
 use aide_ui::{DockSide, InputEvent, Key, KeyPress, Modifiers, MouseButton, Point, Resolution, Stroke};
 use serde_json::Value;
@@ -42,9 +42,10 @@ impl Ide {
             InputEvent::Focus(focused) => {
                 self.input.pending_strokes.clear();
 
-                // Back from another program, which may have written files.
-                if focused {
-                    self.check_disk();
+                match focused {
+                    // Back from another program, which may have written files.
+                    true => self.check_disk(),
+                    false => self.auto_save(),
                 }
             }
         }
@@ -159,6 +160,10 @@ impl Ide {
             }
             PopupMode::Find | PopupMode::Replace => self.find_in_file(&query, true).map(|_| ()),
             PopupMode::FindInFiles => self.search_project(&self.search.file_search(text)),
+            PopupMode::ReplaceInFiles => {
+                let (search, replacement) = (self.search.file_search(text), self.search.replacement.to_string());
+                self.search_to_replace(&search, (&replacement, true))
+            }
             PopupMode::GoToLine => self.go_to_line(text),
             PopupMode::AddRunConfig => self.add_run_config_from_prompt(text),
             PopupMode::Commit => self.vcs_commit(text, None).map(|_| ()),
@@ -358,6 +363,10 @@ impl Ide {
             }
             Some(Target::Gutter(line)) => self.click_gutter(line),
             Some(Target::GutterRun(index)) => self.run_entry(index),
+            Some(Target::Fold(line)) => {
+                self.focus = Focus::Editor;
+                self.edit(EditorAction::ToggleFold(Some(line)));
+            }
             Some(Target::Lens(offset)) => self.activate_lens(offset),
             Some(Target::PanelTab(window)) => self.show_panel(&window),
             Some(Target::Tab(index)) => self.activate_tab(index),
@@ -460,6 +469,8 @@ impl Ide {
         self.focus = Focus::Editor;
         self.input.dragging = Some(Target::EditorText);
         let add_caret = down.modifiers.alt && down.modifiers.shift;
+        // Dragging with Alt selects a rectangle.
+        self.input.corner = self.editor_corner_at(down.position).filter(|_| down.modifiers.alt && !down.modifiers.shift);
         let go_to = down.modifiers.ctrl && !down.modifiers.shift && down.clicks == 1;
         let action = match (down.clicks, add_caret) {
             (_, true) => EditorAction::AddCursor { offset },
@@ -604,15 +615,36 @@ impl Ide {
         }
     }
 
+    /// Line and cell under a window position in the active editor.
+    fn editor_cell_at(&self, position: Point) -> Option<Corner> {
+        let (document, view) = self.editors.active_document().zip(self.editors.active_view())?;
+        let text = self.geometry.editor_text;
+        let row = ((position.y - text.y) / self.metrics.line).floor().max(0.0) as isize;
+        let line = view.folds.shown(view.folds.step(view.scroll_line, row).min(document.rope().line_count() - 1));
+        let cell = ((position.x - text.x) / self.metrics.cell).round().max(0.0) as usize + view.scroll_column;
+        Some(Corner { line, cell })
+    }
+
+    /// The corner of a rectangle of text at a window position: its cell
+    /// counts the text alone, without the hints shown in the line.
+    pub(crate) fn editor_corner_at(&self, position: Point) -> Option<Corner> {
+        let document = self.editors.active_document()?;
+        let Corner { line, cell } = self.editor_cell_at(position)?;
+        let (start, text) = (document.rope().line_start(line), document.rope().line_text(line));
+        let tab_width = document.settings.indent_width.max(1);
+        let hinted = HintedLine { text: &text, start, hints: self.line_hints(document, line), tab_width };
+        let (chars, width) = (text.chars().count(), aide_editor::visual_column(&text, usize::MAX, tab_width));
+        let hints = hinted.cell(chars) - width;
+        let inside = cell < width + hints;
+        let cell = if inside { aide_editor::visual_column(&text, hinted.column(cell), tab_width) } else { cell - hints };
+        Some(Corner { line, cell })
+    }
+
     /// Buffer offset under a window position in the active editor.
     pub(crate) fn editor_offset_at(&self, position: Point) -> Option<usize> {
         let document = self.editors.active_document()?;
-        let view = self.editors.active_view()?;
-        let text = self.geometry.editor_text;
         let rope = document.rope();
-        let row = ((position.y - text.y) / self.metrics.line).floor().max(0.0) as usize;
-        let line = (view.scroll_line + row).min(rope.line_count() - 1);
-        let cell = ((position.x - text.x) / self.metrics.cell).round().max(0.0) as usize + view.scroll_column;
+        let Corner { line, cell } = self.editor_cell_at(position)?;
         let (start, text) = (rope.line_start(line), rope.line_text(line));
         let hinted = HintedLine { text: &text, start, hints: self.line_hints(document, line), tab_width: document.settings.indent_width.max(1) };
         Some(start + hinted.column(cell))

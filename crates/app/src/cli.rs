@@ -6,7 +6,7 @@ use crate::mcp::{read_endpoint, McpLink, McpOptions, McpStart};
 use crate::platform::{bind_loopback, random_token};
 use crate::services::Services;
 use aide_agent::{run_bridge, serve, HttpPoster};
-use aide_gfx::Waker;
+use aide_gfx::{Say, Waker};
 use aide_tools::Level;
 use aide_ui::Point;
 use std::cell::RefCell;
@@ -144,24 +144,42 @@ pub fn run(options: Options, services: Services) -> i32 {
     }
 
     let started = services.clock.now_us();
+
+    if windowed {
+        return exit_code(run_window(services, options, started));
+    }
+
+    let ide = load_ide(services, (&options, started), Rc::new(|_| {}));
+    exit_code(match &options.screenshot {
+        Some(path) => save_screenshot(ide, &options, path),
+        None => run_headless(ide, &options),
+    })
+}
+
+/// Makes the IDE and opens what the command line names; `say` tells the
+/// user what is being loaded. `started` is when the program started.
+fn load_ide(services: Services, (options, started): (&Options, u64), say: Say) -> Ide {
     let mut ide = Ide::new(services);
+    ide.os.loading = Some(say);
 
     if options.dev {
         ide.enable_dev(started);
         ide.dev_mark("ide_created");
     }
 
-    if let Err(message) = open_initial(&mut ide, &options) {
+    if ide.services.system.awaits_environment() {
+        ide.say_loading("Asking your shell for its PATH\u{2026}");
+        ide.services.system.adopt_environment();
+    }
+
+    if let Err(message) = open_initial(&mut ide, options) {
         eprintln!("aide: {message}");
+        ide.set_status(message);
     }
 
     ide.dev_mark("project_opened");
-
-    exit_code(match (&options.screenshot, options.headless) {
-        (Some(path), _) => save_screenshot(ide, &options, path),
-        (None, true) => run_headless(ide, &options),
-        (None, false) => run_window(ide, &options),
-    })
+    ide.os.loading = None;
+    ide
 }
 
 fn exit_code(result: Result<(), String>) -> i32 {
@@ -191,11 +209,17 @@ fn start_mcp(ide: &mut Ide, options: &McpOptions, wake: Waker) -> Result<McpLink
     Ok(link)
 }
 
-fn run_window(ide: Ide, options: &Options) -> Result<(), String> {
+fn run_window(services: Services, options: Options, started: u64) -> Result<(), String> {
     crate::platform::group_instances();
+    let size = options.size;
+    let load = move |say: Say| window_host(load_ide(services, (&options, started), say), &options);
+    run_windowed(load, size).map_err(|error| error.to_string())
+}
+
+fn window_host(ide: Ide, options: &Options) -> WindowHost {
     let link: Rc<RefCell<Option<McpLink>>> = Rc::default();
     let (starter, drainer, mcp) = (link.clone(), link.clone(), options.mcp.clone());
-    let host = WindowHost::new(ide)
+    WindowHost::new(ide)
         .on_start(move |ide, waker| {
             if mcp.enabled {
                 match start_mcp(ide, &mcp, waker) {
@@ -219,8 +243,7 @@ fn run_window(ide: Ide, options: &Options) -> Result<(), String> {
             if let Some(link) = link.borrow().as_ref() {
                 link.stop(ide);
             }
-        });
-    run_windowed(host, options.size).map_err(|error| error.to_string())
+        })
 }
 
 fn run_headless(ide: Ide, options: &Options) -> Result<(), String> {

@@ -18,7 +18,7 @@ pub struct FindMarks {
 
 /// What goes in place of a match; in a regular expression `$1` stands
 /// for its first group.
-fn replacement_of(found: &Captures, (query, replacement): (&Query, &str)) -> String {
+pub(crate) fn replacement_of(found: &Captures, (query, replacement): (&Query, &str)) -> String {
     if !query.regex {
         return replacement.to_string();
     }

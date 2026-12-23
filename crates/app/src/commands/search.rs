@@ -118,6 +118,7 @@ fn popup_items(ide: &Ide, mode: PopupMode, query: &str) -> Vec<PopupItem> {
         PopupMode::Threads => return ide.thread_items(query),
         PopupMode::Agents => return ide.agent_items(query),
         PopupMode::Breakpoints => return ide.breakpoint_items(query),
+        PopupMode::Bookmarks => return ide.bookmark_items(query),
         PopupMode::Symbols => return ide.symbol_items(query),
         PopupMode::QuickFix => return ide.quick_fix_items(query),
         PopupMode::WorkspaceSymbols => return ide.workspace_symbol_items(query),

@@ -1,20 +1,20 @@
 use crate::dialog::{DialogSpec, DialogWindow};
 use crate::error::GfxError;
-use crate::fonts::{FontMeasurer, Fonts, SharedFonts};
+use crate::fonts::{FontMeasurer, SharedFonts};
 use crate::gpu::Gpu;
 use crate::keys;
 use crate::pacer::FramePacer;
 use crate::readback::encode_png;
 use crate::renderer::{FrameContent, FrameInfo, SceneRenderer, TARGET_FORMAT};
+use crate::starter::OpenedGpu;
 use aide_ui::{Color, DrawRect, DrawText, InputEvent, Key, KeyPress, Modifiers, MouseButton, Point, Rect, TextMeasurer};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, Ime, MouseScrollDelta, StartCause, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
@@ -33,6 +33,15 @@ pub struct WindowConfig {
     /// A large picture of the application as a PNG file, for the Dock of
     /// macOS; the other systems use `icon_png`.
     pub dock_png: Option<&'static [u8]>,
+    /// What the splash window says while the application loads.
+    pub splash: crate::splash::SplashText,
+}
+
+impl WindowConfig {
+    /// The largest picture of the application there is.
+    pub(crate) fn dock_or_icon(&self) -> Option<&'static [u8]> {
+        self.dock_png.or(self.icon_png)
+    }
 }
 
 /// The display list of one frame.
@@ -111,28 +120,6 @@ pub trait WindowApp {
     fn dialog_closed(&mut self);
 }
 
-/// Opens the window and runs until the app asks to exit.
-pub fn run_window<A: WindowApp>(config: WindowConfig, app: A) -> Result<(), GfxError> {
-    let event_loop = EventLoop::<()>::with_user_event().build().map_err(|error| GfxError::Window(error.to_string()))?;
-    let proxy = event_loop.create_proxy();
-    let wake_queued = Arc::new(AtomicBool::new(false));
-    let queued = wake_queued.clone();
-    // Background work wakes the loop very often (every line a language
-    // server prints); one queued wake-up stands for all of them.
-    let waker: Waker = Arc::new(move || {
-        if !queued.swap(true, Ordering::AcqRel) {
-            let _ = proxy.send_event(());
-        }
-    });
-    let mut runner = Runner { config, app, waker, wake_queued, state: None, dialog: None, focus: Default::default(), error: None };
-    event_loop.run_app(&mut runner).map_err(|error| GfxError::Window(error.to_string()))?;
-
-    match runner.error {
-        Some(error) => Err(error),
-        None => Ok(()),
-    }
-}
-
 impl WindowState {
     /// Gives the mouse pointer the shape the app asks for.
     fn show_pointer(&mut self, pointer: Pointer) {
@@ -151,7 +138,6 @@ impl WindowState {
 }
 
 pub(crate) struct Runner<A: WindowApp> {
-    config: WindowConfig,
     pub(crate) app: A,
     waker: Waker,
     /// Set while a wake-up waits in the event queue.
@@ -159,7 +145,7 @@ pub(crate) struct Runner<A: WindowApp> {
     pub(crate) state: Option<WindowState>,
     pub(crate) dialog: Option<DialogWindow>,
     pub(crate) focus: crate::dialog::AppFocus,
-    error: Option<GfxError>,
+    pub(crate) error: Option<GfxError>,
 }
 
 pub(crate) struct WindowState {
@@ -199,31 +185,16 @@ impl ClickTracker {
 }
 
 impl WindowState {
-    fn new(event_loop: &ActiveEventLoop, config: &WindowConfig) -> Result<Self, GfxError> {
-        let icon = config.icon_png.and_then(crate::icon::from_png);
-        let attributes = Window::default_attributes().with_inner_size(LogicalSize::new(config.width, config.height)).with_title(&config.title);
-        let attributes = crate::icon::in_taskbar(attributes.with_window_icon(icon.clone()), icon);
-        let window = Arc::new(event_loop.create_window(attributes).map_err(|error| GfxError::Window(error.to_string()))?);
-
-        // Accents typed with a dead key arrive this way on a Mac.
-        window.set_ime_allowed(true);
-        crate::keys::repeat_held_keys();
-
-        if let Some(png) = config.dock_png {
-            crate::icon::show_in_dock(png);
-        }
-
-        let (gpu, surface) = crate::gpu::open_first(|backends| {
-            let mut descriptor = wgpu::InstanceDescriptor::new_with_display_handle(Box::new(event_loop.owned_display_handle()));
-            descriptor.backends = backends;
-            let instance = wgpu::Instance::new(descriptor);
-            let surface = instance.create_surface(window.clone()).map_err(|error| GfxError::Window(error.to_string()))?;
-            Gpu::new(instance, Some(&surface)).map(|gpu| (gpu, surface))
-        })?;
+    /// The window with the graphics card `open` gives for it.
+    pub(crate) fn new(
+        config: &WindowConfig,
+        (window, fonts): (Arc<Window>, SharedFonts),
+        open: impl FnOnce(&Arc<Window>) -> Result<OpenedGpu, GfxError>,
+    ) -> Result<Self, GfxError> {
+        let (gpu, surface) = open(&window)?;
         let size = window.inner_size();
         let surface_config = surface_configuration(&surface, &gpu, (size.width.max(1), size.height.max(1)))?;
         surface.configure(&gpu.device, &surface_config);
-        let fonts = Fonts::load();
         let renderer = SceneRenderer::new(&gpu, fonts.clone());
 
         Ok(Self {
@@ -282,7 +253,45 @@ pub(crate) fn surface_configuration(surface: &wgpu::Surface<'_>, gpu: &Gpu, size
     })
 }
 
+/// The main window, not shown yet: it appears with its first frame.
+pub(crate) fn hidden_window(event_loop: &ActiveEventLoop, config: &WindowConfig) -> Result<Arc<Window>, GfxError> {
+    let icon = config.icon_png.and_then(crate::icon::from_png);
+    let attributes = Window::default_attributes().with_inner_size(LogicalSize::new(config.width, config.height)).with_title(&config.title);
+    let attributes = crate::icon::in_taskbar(attributes.with_window_icon(icon.clone()), icon).with_visible(false);
+    let window = Arc::new(event_loop.create_window(attributes).map_err(|error| GfxError::Window(error.to_string()))?);
+
+    // Accents typed with a dead key arrive this way on a Mac.
+    window.set_ime_allowed(true);
+    crate::keys::repeat_held_keys();
+
+    if let Some(png) = config.dock_png {
+        crate::icon::show_in_dock(png);
+    }
+
+    Ok(window)
+}
+
 impl<A: WindowApp> Runner<A> {
+    pub(crate) fn new(app: A, state: WindowState, (waker, wake_queued): (Waker, Arc<AtomicBool>)) -> Self {
+        Self { app, waker, wake_queued, state: Some(state), dialog: None, focus: Default::default(), error: None }
+    }
+
+    /// Starts the application in its window and shows it.
+    pub(crate) fn begin(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(state) = &self.state else {
+            return;
+        };
+        let (size, window) = (state.logical_size(), state.window.clone());
+        let measurer: Rc<dyn TextMeasurer> = Rc::new(FontMeasurer(state.fonts.clone()));
+        self.app.start(self.waker.clone(), measurer);
+        self.send(InputEvent::Resize { width: size.x, height: size.y });
+        self.after_event(event_loop);
+        window.set_visible(true);
+        window.focus_window();
+        // What was painted while the window was hidden may be lost.
+        window.request_redraw();
+    }
+
     pub(crate) fn fail(&mut self, event_loop: &ActiveEventLoop, error: GfxError) {
         self.error = Some(error);
         event_loop.exit();
@@ -483,32 +492,15 @@ pub(crate) fn acquire(
 /// Where the pointer is reported once it has left the window.
 pub(crate) const OUTSIDE: Point = Point { x: -1.0, y: -1.0 };
 
-impl<A: WindowApp> ApplicationHandler<()> for Runner<A> {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.state.is_some() {
-            return;
-        }
-
-        match WindowState::new(event_loop, &self.config) {
-            Ok(state) => {
-                let size = state.logical_size();
-                let measurer: Rc<dyn TextMeasurer> = Rc::new(FontMeasurer(state.fonts.clone()));
-                self.state = Some(state);
-                self.app.start(self.waker.clone(), measurer);
-                self.send(InputEvent::Resize { width: size.x, height: size.y });
-                self.after_event(event_loop);
-            }
-            Err(error) => self.fail(event_loop, error),
-        }
-    }
-
-    fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+/// The events of the loop, once the application is loaded.
+impl<A: WindowApp> Runner<A> {
+    pub(crate) fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
         if matches!(cause, StartCause::ResumeTimeReached { .. }) {
             self.user_event(event_loop, ());
         }
     }
 
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, _event: ()) {
+    pub(crate) fn user_event(&mut self, event_loop: &ActiveEventLoop, _event: ()) {
         self.wake_queued.store(false, Ordering::Release);
 
         if self.state.is_some() {
@@ -518,7 +510,7 @@ impl<A: WindowApp> ApplicationHandler<()> for Runner<A> {
         self.after_event(event_loop);
     }
 
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+    pub(crate) fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let timer = self.app.next_timer().map(|delay| Instant::now() + delay);
         let frame = self.state.as_ref().and_then(|state| state.pacer.deadline());
 
@@ -528,7 +520,7 @@ impl<A: WindowApp> ApplicationHandler<()> for Runner<A> {
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+    pub(crate) fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if let WindowEvent::Focused(focused) = &event {
             self.window_focused(id, *focused);
         }

@@ -126,9 +126,9 @@ impl Ide {
         let Some(document) = self.editors.document(index) else {
             return false;
         };
-        let disk = document.path.as_ref().and_then(|path| self.services.fs.read_to_string(path).ok());
+        let disk = document.path.as_ref().and_then(|path| self.read_file(path).ok());
         let (current, end) = (document.buffer().text(), document.rope().len_chars());
-        let Some(disk) = disk else {
+        let Some((disk, encoding)) = disk else {
             return false;
         };
 
@@ -137,6 +137,7 @@ impl Ide {
         }
 
         if let Some((document, _)) = self.editors.pair_mut(index) {
+            document.encoding = encoding;
             document.mark_saved();
         }
 

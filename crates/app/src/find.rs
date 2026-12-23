@@ -11,6 +11,9 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 pub const DEFAULT_LIMIT: usize = 500;
+/// The words that mark something left to do, and how many are listed.
+const TODO_WORDS: &str = "TODO|FIXME|HACK|XXX";
+const TODO_LIMIT: usize = 5000;
 
 /// What to look for.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, schemars::JsonSchema)]
@@ -97,6 +100,8 @@ pub struct FindState {
     /// Counts finished project searches; tools wait for it to change.
     pub finished: u64,
     pub results: Found,
+    /// What to put in place of what the search finds.
+    pub(crate) replacing: Option<crate::replace_files::Replacing>,
     /// When the search under way began (developer mode only).
     started: Option<u64>,
     generation: u64,
@@ -115,6 +120,7 @@ impl Default for FindState {
             searching: false,
             finished: 0,
             results: Found::default(),
+            replacing: None,
             started: None,
             generation: 0,
             stop: Arc::default(),
@@ -185,6 +191,7 @@ impl Ide {
         find.stop = Arc::default();
         let stop = find.stop.clone();
         find.searching = true;
+        find.replacing = None;
         find.last = Some(query.clone());
         let (outbox, waker, generation, fs, query) = (find.outbox.clone(), self.waker.clone(), find.generation, self.services.fs.clone(), query.clone());
         self.services.background.spawn(Box::new(move || {
@@ -199,6 +206,16 @@ impl Ide {
             waker();
         }));
         Ok(())
+    }
+
+    /// Lists the comments that leave something to do, as a search.
+    pub fn find_todos(&mut self) -> Result<(), String> {
+        let last = self.find.last.clone();
+        let query = Query { text: TODO_WORDS.to_string(), regex: true, case_sensitive: Some(true), whole_word: true };
+        let started = self.search_project(&FileSearch { query, limit: TODO_LIMIT, ..FileSearch::default() });
+        // Find goes on offering what was typed last.
+        self.find.last = last;
+        started
     }
 
     /// Gives up the project search under way: its threads stop and its
@@ -217,7 +234,9 @@ impl Ide {
             }
 
             let more = if found.truncated { "+" } else { "" };
-            self.set_status(format!("{}{more} matches for `{}` in {} files", found.matches.len(), found.query, found.files));
+            let noun = if found.matches.len() == 1 { "match" } else { "matches" };
+            let files = crate::util::count_of(found.files, "file", "s");
+            self.set_status(format!("{}{more} {noun} for `{}` in {files}", found.matches.len(), found.query));
             self.lsp.usages = found.matches.clone();
             self.find.results = found;
             let started = self.find.started.take();
@@ -226,6 +245,7 @@ impl Ide {
             self.find.finished += 1;
             self.panels.remove("usages");
             self.show_panel("usages");
+            self.ask_to_replace();
         }
     }
 
@@ -331,5 +351,16 @@ mod tests {
         ide.go_to_line("2:5").unwrap();
         assert_eq!(selection(&ide), (19, 19));
         assert!(ide.go_to_line("zero").is_err());
+    }
+
+    #[test]
+    fn todo_comments_are_listed_and_find_keeps_its_text() {
+        let mut ide = ide();
+        ide.find.last = Some(Query::plain("total"));
+        ide.services.fs.write("/w/b.txt", b"// TODO: later\ntodo TODOS\n# FIXME now\n").unwrap();
+        ide.find_todos().unwrap();
+        ide.tick();
+        assert_eq!(ide.lsp.usages.iter().map(|usage| usage.location.line).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(ide.find.last, Some(Query::plain("total")));
     }
 }

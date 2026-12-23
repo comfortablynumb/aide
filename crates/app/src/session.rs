@@ -34,6 +34,9 @@ struct Stored {
     files: Vec<String>,
     #[serde(default)]
     active: Option<String>,
+    /// Marked lines, by file relative to the project folder.
+    #[serde(default)]
+    bookmarks: crate::bookmarks::Bookmarks,
 }
 
 impl Ide {
@@ -41,7 +44,8 @@ impl Ide {
         let inside =
             |index: usize| self.editors.document(index)?.path.as_ref().filter(|path| path.starts_with(root)).map(|path| relative_to(path, root).to_string());
         let files = self.editors.document_tabs().into_iter().filter_map(inside).collect();
-        let stored = Stored { dock: self.dock.clone(), files, active: self.editors.active.and_then(inside) };
+        let bookmarks = self.history.bookmarks.renamed(|path| path.starts_with(root).then(|| relative_to(path, root).to_string()));
+        let stored = Stored { dock: self.dock.clone(), files, active: self.editors.active.and_then(inside), bookmarks };
         serde_json::to_string_pretty(&stored).unwrap_or_default()
     }
 
@@ -70,6 +74,7 @@ impl Ide {
             return;
         };
         self.dock = stored.dock;
+        self.history.bookmarks = stored.bookmarks.renamed(|path| Some(format!("{root}/{path}")));
         // The debugger's console is a view of the Debug tool window now.
         self.dock.unregister("console");
         // The agent has the first tab of the editor area.

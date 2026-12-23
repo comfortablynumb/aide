@@ -103,6 +103,8 @@ pub enum Target {
     AgentArea,
     /// The bar that asks what to do with a file changed outside AIDE.
     DiskBar,
+    /// The arrow or the mark that folds and unfolds the block of a line.
+    Fold(usize),
     AgentRow(usize),
     AgentInput,
     AgentChoice(usize),

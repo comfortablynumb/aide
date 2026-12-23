@@ -19,6 +19,7 @@ pub struct FileStat {
 
 /// File access used by every crate, so tests never touch the real disk.
 pub trait FileSystem: Send + Sync {
+    /// The text of a file, however it is stored.
     fn read_to_string(&self, path: &str) -> Result<String, WorkspaceError>;
     fn read(&self, path: &str) -> Result<Vec<u8>, WorkspaceError>;
     fn write(&self, path: &str, content: &[u8]) -> Result<(), WorkspaceError>;
@@ -54,7 +55,7 @@ impl FileSystem for RealFs {
     }
 
     fn read_to_string(&self, path: &str) -> Result<String, WorkspaceError> {
-        Ok(text_of(self.read(path)?))
+        Ok(crate::encoding::decode(self.read(path)?).0)
     }
 
     fn read(&self, path: &str) -> Result<Vec<u8>, WorkspaceError> {
@@ -126,7 +127,7 @@ impl MemoryFs {
 
 impl FileSystem for MemoryFs {
     fn read_to_string(&self, path: &str) -> Result<String, WorkspaceError> {
-        Ok(text_of(self.read(path)?))
+        Ok(crate::encoding::decode(self.read(path)?).0)
     }
 
     fn read(&self, path: &str) -> Result<Vec<u8>, WorkspaceError> {
@@ -206,12 +207,6 @@ impl FileSystem for MemoryFs {
     }
 }
 
-/// The bytes as text. Valid UTF-8, the usual case, is taken over without
-/// a copy; anything else has its invalid parts replaced.
-fn text_of(bytes: Vec<u8>) -> String {
-    String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,7 +218,8 @@ mod tests {
         assert_eq!(fs.stat("/w/src").unwrap().kind, FileKind::Directory);
         assert!(fs.is_file("/w/src/a.rs"));
         assert!(!fs.exists("/w/nope"));
-        assert_eq!((text_of(b"ok".to_vec()), text_of(vec![b'a', 0xff])), ("ok".to_string(), "a\u{fffd}".to_string()));
+        fs.write("/w/old.txt", &[b'a', 0xff]).unwrap();
+        assert_eq!(fs.read_to_string("/w/old.txt").unwrap(), "a\u{ff}", "not UTF-8: no byte is lost");
     }
 
     #[test]

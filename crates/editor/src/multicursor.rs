@@ -12,14 +12,14 @@ pub(crate) fn add_cursor_vertical(ctx: &mut Ctx, delta: isize) {
     let items = ctx.view.selections.items();
     let source = if delta < 0 { items[0] } else { items[items.len() - 1] };
     let point = rope.offset_to_point(source.head);
-    let target = point.line as isize + delta;
+    let target = ctx.view.folds.step(point.line, delta);
 
-    if target < 0 || target as usize >= rope.line_count() {
+    if target == point.line || target >= rope.line_count() {
         return;
     }
 
     let column = visual_column(&rope.line_text(point.line), point.column, width);
-    let line = target as usize;
+    let line = target;
     let offset = rope.line_start(line) + offset_for_visual_column(&rope.line_text(line), column, width);
     ctx.view.selections.push(Selection::cursor(offset));
     ctx.view.reveal_cursor(ctx.doc.rope());

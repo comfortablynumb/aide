@@ -34,7 +34,8 @@ fn cell_origin(ide: &Ide, painter: &Painter, offset: usize) -> Option<Point> {
     let (document, view) = ide.editors.active_document().zip(ide.editors.active_view())?;
     let rope = document.rope();
     let point = rope.offset_to_point(offset.min(rope.len_chars()));
-    let row = point.line.checked_sub(view.scroll_line).filter(|row| *row < view.visible_lines)?;
+    let shown = point.line >= view.scroll_line && !view.folds.is_hidden(point.line);
+    let row = shown.then(|| view.folds.rows_between(view.scroll_line, point.line)).filter(|row| *row < view.visible_lines)?;
     let (start, line) = (rope.line_start(point.line), rope.line_text(point.line));
     let hints = ide.line_hints(document, point.line);
     let column = HintedLine { text: &line, start, hints, tab_width: document.settings.indent_width.max(1) }.cell(point.column);

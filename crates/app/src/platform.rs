@@ -31,8 +31,16 @@ impl Clipboard for SystemClipboard {
 }
 
 /// The running process as the operating system sees it.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct RealSystem;
+pub struct RealSystem {
+    /// The shell asked for its `PATH`, until its answer is taken.
+    shell: std::sync::Mutex<Option<std::process::Child>>,
+}
+
+impl RealSystem {
+    fn new() -> Self {
+        Self { shell: std::sync::Mutex::new(crate::shell_path::ask()) }
+    }
+}
 
 impl System for RealSystem {
     fn memory_bytes(&self) -> Option<u64> {
@@ -41,6 +49,16 @@ impl System for RealSystem {
 
     fn env(&self, name: &str) -> Option<String> {
         std::env::var(name).ok()
+    }
+
+    fn awaits_environment(&self) -> bool {
+        self.shell.lock().is_ok_and(|shell| shell.is_some())
+    }
+
+    fn adopt_environment(&self) {
+        if let Some(shell) = self.shell.lock().ok().and_then(|mut shell| shell.take()) {
+            crate::shell_path::adopt(shell);
+        }
     }
 
     fn command_key(&self) -> bool {
@@ -187,48 +205,8 @@ pub fn group_instances() {
 #[cfg(not(windows))]
 pub fn group_instances() {}
 
-/// Around the `PATH` in what the shell is asked to print, so that the
-/// greetings of its start-up files can be told apart from it.
-#[cfg(any(target_os = "macos", test))]
-const PATH_MARK: &str = "__AIDE_PATH__";
-
-/// The `PATH` in what the shell printed: the text between the marks.
-#[cfg(any(target_os = "macos", test))]
-fn printed_path(output: &str) -> Option<String> {
-    let path = output.split(PATH_MARK).nth(1)?.trim();
-    (!path.is_empty()).then(|| path.to_string())
-}
-
-/// An application started from the Dock or Finder gets the bare `PATH`
-/// of the system, without the folders of the toolchains (cargo, go,
-/// language servers). It takes the one the user's shell sets up.
-/// Started from a shell (which sets `SHLVL`), the `PATH` is right.
-#[cfg(target_os = "macos")]
-fn adopt_shell_path() {
-    use std::process::{Command, Stdio};
-
-    if std::env::var_os("SHLVL").is_some() {
-        return;
-    }
-
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
-    let print = format!("printf '{PATH_MARK}%s{PATH_MARK}' \"$PATH\"");
-    let run = Command::new(shell).args(["-ilc", &print]).stdin(Stdio::null()).stderr(Stdio::null()).output();
-    let path = run.ok().and_then(|output| printed_path(&String::from_utf8_lossy(&output.stdout)));
-
-    if let Some(path) = path {
-        // Before any thread is started: nothing else reads the
-        // environment yet.
-        std::env::set_var("PATH", path);
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn adopt_shell_path() {}
-
 /// Services backed by the real file system, clock and clipboard.
 pub fn real_services(clipboard: Box<dyn Clipboard>) -> Services {
-    adopt_shell_path();
     Services {
         fs: Arc::new(RealFs),
         scanner: Arc::new(IgnoreScanner),
@@ -236,7 +214,7 @@ pub fn real_services(clipboard: Box<dyn Clipboard>) -> Services {
         clock: Arc::new(SystemClock),
         processes: Arc::new(aide_process::RealProcessHost),
         background: Arc::new(crate::services::ThreadBackground),
-        system: Arc::new(RealSystem),
+        system: Arc::new(RealSystem::new()),
         user_dir: user_dir(),
     }
 }
@@ -267,14 +245,6 @@ pub fn random_token() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_path_is_taken_from_between_the_marks_of_what_the_shell_printed() {
-        let printed = format!("Welcome back!\n{PATH_MARK}/opt/homebrew/bin:/usr/bin{PATH_MARK}bye");
-        assert_eq!(printed_path(&printed).as_deref(), Some("/opt/homebrew/bin:/usr/bin"));
-        assert_eq!(printed_path("zsh: no such option"), None);
-        assert_eq!(printed_path(&format!("{PATH_MARK}{PATH_MARK}")), None);
-    }
 
     #[test]
     fn the_resident_size_is_read_from_a_complete_answer_only() {

@@ -187,6 +187,9 @@ fn paint_memory(ide: &Ide, painter: &mut Painter, bar: Rect) -> f32 {
     meter.x - 12.0
 }
 
+/// Between the parts of the status bar.
+const GAP: &str = "    ";
+
 fn paint_status(ide: &Ide, painter: &mut Painter, bar: Rect) {
     painter.ui_text(bar, bar.x + 12.0, &ide.status, painter.theme.text_dim);
     painter.scene.node("status", &ide.status, bar);
@@ -204,7 +207,9 @@ fn paint_status(ide: &Ide, painter: &mut Painter, bar: Rect) {
 
     parts.extend(ide.vcs_branch_label().map(|branch| format!("\u{2442} {branch}")));
     parts.push(document.buffer().line_ending().as_str().replace("\r\n", "CRLF").replace('\n', "LF"));
-    parts.push("UTF-8".to_string());
+    let encoding = document.encoding.name();
+    let before_encoding = parts.join(GAP);
+    parts.push(encoding.to_string());
     parts.push(ide.language_label());
 
     match &ide.focus {
@@ -213,10 +218,15 @@ fn paint_status(ide: &Ide, painter: &mut Painter, bar: Rect) {
         Focus::Editor | Focus::Popup => {}
     }
 
-    let text = parts.join("    ");
+    let text = parts.join(GAP);
     let x = right - painter.ui_width(&text);
     painter.ui_text(bar, x, &text, painter.theme.text_dim);
     painter.scene.node("status-position", &text, bar);
+
+    // The encoding is a button: it chooses another one.
+    let at = x + painter.ui_width(&format!("{before_encoding}{GAP}"));
+    let cell = Rect::new(at - 6.0, bar.y, painter.ui_width(encoding) + 12.0, bar.h);
+    painter.widget(cell, Target::Command("file.select_encoding".into()), "button", &format!("Encoding: {encoding}"));
 
     // The language of an SQL file is a button: it chooses the dialect.
     if document.lexical().is_some_and(|lexical| lexical.sql_dialect().is_some()) {

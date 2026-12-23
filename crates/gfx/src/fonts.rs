@@ -87,6 +87,29 @@ impl Fonts {
     }
 }
 
+impl crate::splash::Lettering for Fonts {
+    fn draw(&mut self, canvas: &mut crate::canvas::Canvas, line: &crate::splash::Line<'_>, scale: f32) {
+        let size = line.size * scale;
+        let mut buffer = Buffer::new(&mut self.system, Metrics::new(size, size * 1.3));
+        buffer.set_size(None, None);
+        let family = self.family_owned(line.font);
+        let attrs = styled(line.font, Attrs::new().family(family.as_family()));
+        buffer.set_text(line.text, &attrs, Shaping::Advanced, None);
+        buffer.shape_until_scroll(&mut self.system, false);
+        let width = buffer.layout_runs().map(|run| run.line_w).fold(0.0, f32::max);
+        let left = (line.x * scale - if line.to_the_left { width } else { 0.0 }) as i32;
+        let top = (line.y * scale) as i32;
+        let mut glyphs = glyphon::SwashCache::new();
+        buffer.draw(&mut self.system, &mut glyphs, glyphon::Color::rgb(255, 255, 255), |x, y, w, h, color| {
+            for row in 0..h as i32 {
+                for column in 0..w as i32 {
+                    canvas.blend(left + x + column, top + y + row, (line.color, f32::from(color.a()) / 255.0));
+                }
+            }
+        });
+    }
+}
+
 /// `attrs` with the weight and slant of `font`.
 pub(crate) fn styled(font: Font, attrs: Attrs<'_>) -> Attrs<'_> {
     match font {

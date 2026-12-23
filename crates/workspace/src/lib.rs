@@ -2,6 +2,7 @@
 //! index, language definitions and layered settings resolution.
 
 mod editorconfig;
+mod encoding;
 mod error;
 mod fileops;
 mod fs;
@@ -13,6 +14,7 @@ mod scan;
 mod settings;
 
 pub use editorconfig::{parse_editorconfig, EditorConfig};
+pub use encoding::{decode, is_binary, Encoding};
 pub use error::WorkspaceError;
 pub use fileops::{copy_tree, free_path, FileMask};
 pub use fs::{FileKind, FileStat, FileSystem, MemoryFs, RealFs};

@@ -293,14 +293,14 @@ impl Ide {
             return;
         };
         let first = tab.view.scroll_line;
-        let key = Some((tab.doc, document.syntax_version(), first));
+        let rope = document.rope();
+        let last = (tab.view.end_line(rope) + 1).min(rope.len_lines());
+        let key = Some((tab.doc, document.syntax_version(), first..last));
 
         if self.entries.key == key {
             return;
         }
 
-        let rope = document.rope();
-        let last = (first + tab.view.visible_lines + 2).min(rope.len_lines());
         let bytes = rope.line_to_byte(first.min(last))..rope.line_to_byte(last);
         let items = self.entry_points_in(document, Some(bytes));
         self.entries = crate::ide::EntryCache { key, items };

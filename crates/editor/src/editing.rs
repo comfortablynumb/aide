@@ -61,12 +61,14 @@ pub(crate) fn apply_mapped(ctx: &mut Ctx, transaction: &Transaction) -> bool {
 pub(crate) fn commit(ctx: &mut Ctx, transaction: &Transaction, after: SelectionSet) -> bool {
     let selections = EditSelections { before: ctx.view.selections.clone(), after: after.clone() };
     let changed = !transaction.is_empty();
+    let known = ctx.doc.pending_changes().len();
 
     if ctx.doc.edit(transaction, selections).is_err() {
         return false;
     }
 
     ctx.view.selections = after.clamped(ctx.doc.rope().len_chars());
+    ctx.view.folds.follow(&ctx.doc.pending_changes()[known..]);
     ctx.view.reveal_cursor(ctx.doc.rope());
     changed
 }

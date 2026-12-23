@@ -21,6 +21,7 @@ pub use inline::InlineValue;
 pub use offer::{Offer, OfferInfo};
 pub use remedy::Remedy;
 pub use rows::{frame_place, row_text, short_frame_name, RowText};
+pub(crate) use shift::shift_line;
 pub use tree::TreeKind;
 pub use ui::{DebugPane, DebugRects, DebugUi, DebugView, TreeLine};
 

@@ -147,6 +147,7 @@ impl Editors {
         let twins = self.tabs.iter_mut().enumerate().filter(|(other, tab)| *other != index && tab.doc == doc);
 
         for (_, tab) in twins {
+            tab.view.folds.follow(changes);
             tab.view.selections = tab.view.selections.map(|selection| Selection::new(follow(selection.anchor, changes), follow(selection.head, changes)));
         }
 

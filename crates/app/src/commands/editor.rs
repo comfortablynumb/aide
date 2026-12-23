@@ -47,6 +47,13 @@ fn simple_actions() -> Vec<(&'static str, &'static str, EditorAction)> {
         ("sort_lines", "Sort Lines", EditorAction::SortLines),
         ("upper_case", "To Upper Case", EditorAction::ChangeCase { upper: true }),
         ("lower_case", "To Lower Case", EditorAction::ChangeCase { upper: false }),
+        ("extend_selection", "Extend Selection", EditorAction::ExtendSelection),
+        ("shrink_selection", "Shrink Selection", EditorAction::ShrinkSelection),
+        ("fold", "Fold", EditorAction::Fold),
+        ("unfold", "Unfold", EditorAction::Unfold),
+        ("toggle_fold", "Fold or Unfold", EditorAction::ToggleFold(None)),
+        ("fold_all", "Fold All", EditorAction::FoldAll),
+        ("unfold_all", "Unfold All", EditorAction::UnfoldAll),
         ("go_to_bracket", "Go to Matching Bracket", EditorAction::GoToBracket),
     ]
 }

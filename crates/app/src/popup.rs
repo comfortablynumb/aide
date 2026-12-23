@@ -49,6 +49,10 @@ pub enum PopupMode {
     /// Find with a second field: what goes in place of the text found.
     Replace,
     FindInFiles,
+    /// Find in Files with a second field, like Replace.
+    ReplaceInFiles,
+    /// The marked lines of the project.
+    Bookmarks,
     GoToLine,
     Commit,
     Checkout,
@@ -102,6 +106,7 @@ impl PopupMode {
                     | PopupMode::Find
                     | PopupMode::Replace
                     | PopupMode::FindInFiles
+                    | PopupMode::ReplaceInFiles
                     | PopupMode::GoToLine
                     | PopupMode::Commit
                     | PopupMode::Rollback
@@ -120,6 +125,8 @@ impl PopupMode {
             PopupMode::FindInFiles => {
                 ("Text to find", "Enter lists every match in the Usages tool window. Tab edits the file mask; Alt+C case, Alt+W words, Alt+X regex")
             }
+            PopupMode::ReplaceInFiles => ("Text to find", "Enter lists every match, then asks before replacing. Tab goes to the replacement and the file mask"),
+            PopupMode::Bookmarks => ("Type to filter the bookmarks", "No line is marked: Toggle Bookmark marks the one of the caret"),
             PopupMode::NewFile => ("File name, e.g. util/text.rs", "Enter creates the file in the selected folder and opens it"),
             PopupMode::NewFolder => ("Folder name", "Enter creates the folder in the selected folder"),
             PopupMode::RenamePath => ("New name", "Enter renames the file or folder on disk"),
@@ -166,6 +173,8 @@ impl Popup {
             PopupMode::Find => "Find",
             PopupMode::Replace => "Replace",
             PopupMode::FindInFiles => "Find in Files",
+            PopupMode::ReplaceInFiles => "Replace in Files",
+            PopupMode::Bookmarks => "Bookmarks",
             PopupMode::GoToLine => "Go to Line",
             PopupMode::Commit => "Commit",
             PopupMode::Checkout => "Checkout Branch",

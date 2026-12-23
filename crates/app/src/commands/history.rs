@@ -21,6 +21,8 @@ pub fn register(registry: &mut Registry<Ide>) {
     let reopen = ToolSpec::new("file.reopen_closed", Level::Edit, "Opens the tab closed last again and returns its path.").command("Reopen Closed Tab");
     registry.add(reopen, |ide: &mut Ide, _: NoArgs| ide.reopen_closed_tab().map_err(ToolError::failed));
 
+    register_bookmarks(registry);
+
     for (name, title, steps) in [("view.zoom_in", "Zoom In", Some(1.0)), ("view.zoom_out", "Zoom Out", Some(-1.0)), ("view.zoom_reset", "Reset Zoom", None)] {
         let spec = ToolSpec::new(name, Level::Edit, format!("{title}: the size of the code in this window; the settings stay as they are.")).command(title);
         registry.add(spec, move |ide: &mut Ide, _: NoArgs| {
@@ -35,5 +37,27 @@ pub fn register(registry: &mut Registry<Ide>) {
     registry.add(paste, |ide: &mut Ide, _: NoArgs| {
         let text = ide.services.clipboard.get().unwrap_or_default();
         ide.agent_terminal_paste(&text).map_err(ToolError::failed)
+    });
+}
+
+fn register_bookmarks(registry: &mut Registry<Ide>) {
+    let toggle = "Marks the line of the caret to come back to it, or takes the mark away. Returns whether the line is marked now.";
+    registry.add(ToolSpec::new("nav.toggle_bookmark", Level::Edit, toggle).command("Toggle Bookmark"), |ide: &mut Ide, _: NoArgs| {
+        ide.toggle_bookmark().map_err(ToolError::failed)
+    });
+
+    for (name, title, forward) in [("nav.next_bookmark", "Next Bookmark", true), ("nav.previous_bookmark", "Previous Bookmark", false)] {
+        let spec = ToolSpec::new(name, Level::Edit, format!("{title}: goes to it, through all files of the project.")).command(title);
+        registry.add(spec, move |ide: &mut Ide, _: NoArgs| ide.go_to_bookmark(forward).map_err(ToolError::failed));
+    }
+
+    let show = ToolSpec::new("nav.show_bookmarks", Level::Edit, "Lists the bookmarks to choose one (interactive).").command("Show Bookmarks...");
+    registry.add(show, |ide: &mut Ide, _: NoArgs| {
+        open_popup(ide, PopupMode::Bookmarks);
+        Ok(())
+    });
+    let list = "The bookmarks of the project: file and line.";
+    registry.add(ToolSpec::new("nav.bookmarks", Level::Read, list), |ide: &mut Ide, _: NoArgs| {
+        Ok(ide.history.bookmarks.all().into_iter().map(|(path, line)| serde_json::json!({ "path": path, "line": line })).collect::<Vec<_>>())
     });
 }

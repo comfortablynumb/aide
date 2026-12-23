@@ -9,6 +9,8 @@ const MB: u64 = 1024 * 1024;
 /// State of what the IDE asks the operating system for.
 #[derive(Default)]
 pub struct OsState {
+    /// Tells what is being loaded, while the splash window is shown.
+    pub(crate) loading: Option<aide_gfx::Say>,
     /// The memory reading of the status bar.
     pub memory: MemoryMeter,
     /// The system file dialog, when one is open.

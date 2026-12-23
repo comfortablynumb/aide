@@ -9,6 +9,7 @@ mod editor;
 mod form;
 mod git;
 mod git_diff;
+mod gutter;
 mod highlights;
 mod icons;
 mod markdown;

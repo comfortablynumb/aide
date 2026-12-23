@@ -22,7 +22,7 @@ fn options_height(popup: &Popup) -> f32 {
 }
 
 fn replace_height(popup: &Popup) -> f32 {
-    if popup.mode == PopupMode::Replace {
+    if popup.mode.replaces() {
         FIELD
     } else {
         0.0
@@ -53,7 +53,7 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
     paint_modes(popup, painter, frame.take_top(TABS));
     paint_field(popup, painter, frame.take_top(FIELD), !ide.search.editing_mask && !ide.search.editing_replacement);
 
-    if popup.mode == PopupMode::Replace {
+    if popup.mode.replaces() {
         paint_replacement(ide, painter, frame.take_top(FIELD));
     }
 

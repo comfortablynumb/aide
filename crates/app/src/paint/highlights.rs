@@ -33,7 +33,7 @@ pub(super) fn paint(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
     if marks.is_some() || selected.is_some() {
         let (found, same) = (painter.theme.warning.with_alpha(70), painter.theme.accent.with_alpha(50));
 
-        for line in frame.view.scroll_line..frame.last_line() {
+        for line in frame.lines() {
             let text = frame.document.rope().line_prefix(line, frame.shown_chars());
             let (places, color) = match (marks, &selected) {
                 (Some(marks), _) => (marks.pattern.find_iter(&text).map(|hit| hit.range()).filter(|hit| !hit.is_empty()).collect(), found),

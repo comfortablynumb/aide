@@ -4,6 +4,7 @@
 use crate::ide::Ide;
 use aide_syntax::SqlDialect;
 use aide_tools::{JsonSchema, Level, NoArgs, Registry, ToolError, ToolSpec};
+use aide_workspace::Encoding;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -13,7 +14,27 @@ struct DialectArgs {
     dialect: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+struct EncodingArgs {
+    /// `UTF-8`, `UTF-8 BOM`, `UTF-16 LE`, `UTF-16 BE` or `Windows-1252`.
+    encoding: String,
+}
+
+fn register_encoding(registry: &mut Registry<Ide>) {
+    let menu = "Opens the list of ways to store the active file (UTF-8, UTF-16, Windows-1252).";
+    registry.add(ToolSpec::new("file.select_encoding", Level::Edit, menu).command("Select File Encoding..."), |ide: &mut Ide, _: NoArgs| {
+        ide.open_encoding_menu();
+        Ok(())
+    });
+    let set = "Stores the active file as `encoding` from the next saving on. Files keep the encoding they were read in otherwise.";
+    registry.add(ToolSpec::new("file.set_encoding", Level::Edit, set), |ide: &mut Ide, args: EncodingArgs| {
+        let encoding = Encoding::ALL.into_iter().find(|encoding| encoding.name().eq_ignore_ascii_case(args.encoding.trim()));
+        ide.set_encoding(encoding.ok_or_else(|| ToolError::failed(format!("unknown encoding `{}`", args.encoding)))?).map_err(ToolError::failed)
+    });
+}
+
 pub fn register(registry: &mut Registry<Ide>) {
+    register_encoding(registry);
     registry.toolset("sql", "SQL files: the dialect they are coloured as.");
     registry.toolset("markdown", "Markdown files: their rendered view.");
     let menu = "Opens the list of SQL dialects (Standard SQL, PostgreSQL, MySQL / MariaDB, SQLite, SQL Server); choosing one colours SQL files as it.";

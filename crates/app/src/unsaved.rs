@@ -178,19 +178,20 @@ impl Ide {
             return self.save_tab(index).map_err(|error| error.to_string());
         }
 
-        let (text, kept) = (document.buffer().text_for_save(), view.clone());
+        let ((bytes, _), kept) = (document.bytes_for_save(), view.clone());
 
         if self.editors.find_path(&path).is_some() {
             return Err(format!("{path} is open in another tab; close that tab first"));
         }
 
-        self.services.fs.write(&path, text.as_bytes()).map_err(|error| error.to_string())?;
+        self.services.fs.write(&path, &bytes).map_err(|error| error.to_string())?;
         let opened = self.open_file(&path).map_err(|error| error.to_string())?;
 
         if let Some((document, view)) = self.editors.pair_mut(opened) {
             let len = document.rope().len_chars();
             let selections: SelectionSet = kept.selections.clamped(len);
-            *view = aide_editor::View { selections, ..kept };
+            *view = kept;
+            view.selections = selections;
         }
 
         self.move_tab(opened, index);

@@ -1,6 +1,7 @@
 //! GPU backend: draws `aide-ui` display lists with wgpu and glyphon, renders
 //! screenshots off screen, and runs the winit window loop.
 
+mod canvas;
 mod dialog;
 mod error;
 mod fonts;
@@ -12,6 +13,9 @@ mod pacer;
 mod quads;
 mod readback;
 mod renderer;
+mod splash;
+mod splash_window;
+mod starter;
 mod text;
 mod window;
 
@@ -22,4 +26,6 @@ pub use gpu::Gpu;
 pub use offscreen::Offscreen;
 pub use readback::encode_png;
 pub use renderer::{FrameContent, FrameInfo, RenderStages, SceneRenderer, TARGET_FORMAT};
-pub use window::{run_window, Frame, FrameTimes, Pointer, Waker, WindowApp, WindowConfig};
+pub use splash::SplashText;
+pub use starter::{run_window, Say};
+pub use window::{Frame, FrameTimes, Pointer, Waker, WindowApp, WindowConfig};

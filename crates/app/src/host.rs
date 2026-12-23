@@ -1,5 +1,5 @@
 use crate::ide::Ide;
-use aide_gfx::{run_window, DialogSpec, Frame, FrameTimes, GfxError, Offscreen, Waker, WindowApp, WindowConfig};
+use aide_gfx::{run_window, DialogSpec, Frame, FrameTimes, GfxError, Offscreen, Say, SplashText, Waker, WindowApp, WindowConfig};
 use aide_ui::{InputEvent, Point, TextMeasurer};
 use std::rc::Rc;
 use std::time::Duration;
@@ -165,10 +165,14 @@ fn dock_png() -> Option<&'static [u8]> {
     None
 }
 
-/// Opens the IDE window and blocks until it closes.
-pub fn run_windowed(host: WindowHost, size: Point) -> Result<(), GfxError> {
+const SPLASH: SplashText = SplashText { name: "AIDE", about: "Native IDE for Rust, Go and C", version: env!("CARGO_PKG_VERSION") };
+
+/// Shows the splash window while `load` makes the IDE, then opens its
+/// window and blocks until it closes.
+pub fn run_windowed(load: impl FnOnce(Say) -> WindowHost + 'static, size: Point) -> Result<(), GfxError> {
     let icon_png = Some(include_bytes!("../../../assets/aide-64.png").as_slice());
-    run_window(WindowConfig { title: "AIDE".to_string(), width: f64::from(size.x), height: f64::from(size.y), icon_png, dock_png: dock_png() }, host)
+    let (title, width, height) = ("AIDE".to_string(), f64::from(size.x), f64::from(size.y));
+    run_window(WindowConfig { title, width, height, icon_png, dock_png: dock_png(), splash: SPLASH }, load)
 }
 
 /// Runs the IDE without a window; frames are rendered only for screenshots.

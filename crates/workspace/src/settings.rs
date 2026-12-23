@@ -23,6 +23,12 @@ pub struct EditorSettings {
     pub semantic_highlighting: bool,
     /// Usage counts after function declarations.
     pub code_vision: bool,
+    /// Lines at every level of indentation.
+    pub indent_guides: bool,
+    /// Dots for spaces and arrows for tabs.
+    pub show_whitespace: bool,
+    /// Save when the window loses the keyboard.
+    pub auto_save: bool,
 }
 
 impl Default for EditorSettings {
@@ -41,6 +47,9 @@ impl Default for EditorSettings {
             inlay_hints: true,
             semantic_highlighting: true,
             code_vision: true,
+            indent_guides: true,
+            show_whitespace: false,
+            auto_save: false,
         }
     }
 }
@@ -71,6 +80,9 @@ pub struct SettingsPatch {
     pub inlay_hints: Option<bool>,
     pub semantic_highlighting: Option<bool>,
     pub code_vision: Option<bool>,
+    pub indent_guides: Option<bool>,
+    pub show_whitespace: Option<bool>,
+    pub auto_save: Option<bool>,
 }
 
 macro_rules! overlay {
@@ -104,7 +116,10 @@ impl SettingsPatch {
                 line_numbers,
                 inlay_hints,
                 semantic_highlighting,
-                code_vision
+                code_vision,
+                indent_guides,
+                show_whitespace,
+                auto_save
             ]
         );
     }
@@ -125,7 +140,10 @@ impl SettingsPatch {
                 line_numbers,
                 inlay_hints,
                 semantic_highlighting,
-                code_vision
+                code_vision,
+                indent_guides,
+                show_whitespace,
+                auto_save
             ]
         );
 

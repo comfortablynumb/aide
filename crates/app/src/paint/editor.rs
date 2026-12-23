@@ -1,3 +1,4 @@
+use super::gutter;
 use super::painter::Painter;
 use super::TAB_BAR_HEIGHT;
 use crate::hints::{hints_between, Hint, HintedLine};
@@ -10,7 +11,7 @@ use aide_text::RopeExt;
 use aide_ui::{Color, Point, Rect, TextSpan};
 
 pub(crate) const SCROLLBAR_WIDTH: f32 = 12.0;
-const GUTTER_PADDING: f32 = 28.0;
+pub(super) const GUTTER_PADDING: f32 = 28.0;
 
 /// Width of the gutter for a buffer with `lines` lines.
 /// Lines with more characters than this are drawn from their visible
@@ -19,7 +20,7 @@ const LONG_LINE: usize = 10_000;
 
 pub(crate) fn gutter_width(lines: usize, metrics: &Metrics) -> f32 {
     let digits = lines.max(1).to_string().len().max(3);
-    (digits as f32 + 1.0) * metrics.cell + GUTTER_PADDING
+    (digits as f32 + 1.0) * metrics.cell + GUTTER_PADDING + gutter::FOLD_WIDTH
 }
 
 /// Everything the editor paint steps share.
@@ -31,21 +32,31 @@ pub(super) struct EditorFrame<'a> {
     pub focused: bool,
     /// The pane with keyboard focus; only it takes clicks on text and gutter.
     pub primary: bool,
+    /// One past the last line on screen.
+    last: usize,
     /// Inlay hints of the document, sorted by offset.
     hints: &'a [Hint],
 }
 
 impl EditorFrame<'_> {
-    fn tab_width(&self) -> usize {
+    pub fn tab_width(&self) -> usize {
         self.document.settings.indent_width.max(1)
     }
 
-    pub fn last_line(&self) -> usize {
-        (self.view.scroll_line + self.view.visible_lines + 1).min(self.document.rope().line_count())
+    /// The lines on screen, without the folded ones.
+    pub fn lines(&self) -> impl Iterator<Item = usize> + '_ {
+        (self.view.scroll_line..self.last).filter(|line| !self.view.folds.is_hidden(*line))
+    }
+
+    /// Where notes after the text of a line begin.
+    fn after_text(&self, line: usize, metrics: &Metrics) -> f32 {
+        let end = self.document.rope().line_text(line).trim_end().chars().count();
+        let folded = if self.view.folds.at(line).is_some() { gutter::FOLDED_CELLS } else { 0 };
+        self.column_x(line, end, metrics) + (3 + folded) as f32 * metrics.cell
     }
 
     pub fn line_y(&self, line: usize, metrics: &Metrics) -> f32 {
-        self.text.y + (line - self.view.scroll_line) as f32 * metrics.line
+        self.text.y + self.view.folds.rows_between(self.view.scroll_line, line) as f32 * metrics.line
     }
 
     /// X position of char `column` on `line`, accounting for tabs and scroll.
@@ -80,7 +91,7 @@ impl EditorFrame<'_> {
     }
 
     pub fn is_visible(&self, line: usize) -> bool {
-        line >= self.view.scroll_line && line < self.last_line()
+        line >= self.view.scroll_line && line < self.last && !self.view.folds.is_hidden(line)
     }
 }
 
@@ -93,8 +104,16 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
         return;
     };
     let focused = ide.focus == Focus::Editor;
-    let frame =
-        EditorFrame { document, view, area: ide.geometry.editor_area, text: ide.geometry.editor_text, focused, primary: true, hints: ide.hints_of(document) };
+    let frame = EditorFrame {
+        document,
+        view,
+        area: ide.geometry.editor_area,
+        text: ide.geometry.editor_text,
+        focused,
+        primary: true,
+        last: view.end_line(document.rope()),
+        hints: ide.hints_of(document),
+    };
 
     match ide.markdown_previewed() {
         Some(doc) => super::markdown::paint(ide, painter, frame.area, (doc, &document.rope().to_string())),
@@ -110,6 +129,7 @@ fn paint_frame(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
     paint_rulers(frame, painter);
     paint_current_line(frame, painter);
     paint_execution_point(ide, frame, painter);
+    gutter::paint_guides(frame, painter);
     super::highlights::paint(ide, frame, painter);
     paint_selections(frame, painter);
     paint_lines(ide, frame, painter);
@@ -121,6 +141,7 @@ fn paint_frame(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
     if frame.primary {
         paint_run_markers(ide, frame, painter);
         painter.scene.hit(frame.text, Target::EditorText);
+        gutter::paint_folded(frame, painter);
         paint_lenses(ide, frame, painter);
         paint_inline_values(ide, frame, painter);
         let track = Rect::new(frame.area.right() - SCROLLBAR_WIDTH, frame.area.y, SCROLLBAR_WIDTH, frame.area.h);
@@ -141,7 +162,16 @@ fn paint_other_pane(ide: &Ide, painter: &mut Painter) {
     };
     paint_frame(
         ide,
-        &EditorFrame { document, view: &tab.view, area: pane.area, text: pane.text, focused: false, primary: false, hints: ide.hints_of(document) },
+        &EditorFrame {
+            document,
+            view: &tab.view,
+            area: pane.area,
+            text: pane.text,
+            focused: false,
+            primary: false,
+            last: tab.view.end_line(document.rope()),
+            hints: ide.hints_of(document),
+        },
         painter,
     );
     let divider = if split.active_on_right { pane.area.right() } else { pane.area.x - 1.0 };
@@ -177,7 +207,7 @@ fn paint_selections(frame: &EditorFrame, painter: &mut Painter) {
         let start = rope.offset_to_point(selection.start());
         let end = rope.offset_to_point(selection.end());
 
-        for line in start.line.max(frame.view.scroll_line)..=end.line.min(frame.last_line().saturating_sub(1)) {
+        for line in frame.lines().filter(|line| (start.line..=end.line).contains(line)) {
             let from = if line == start.line { start.column } else { 0 };
             let to = if line == end.line { end.column } else { rope.line_len(line) };
             let x0 = frame.column_x(line, from, &metrics);
@@ -197,12 +227,15 @@ fn paint_lines(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
     let coverage = ide.line_coverage(frame.document.path.as_ref());
     let marks = frame.document.path.as_ref().and_then(|path| ide.vcs.marks.get(path)).map(Vec::as_slice).unwrap_or_default();
 
-    for line in frame.view.scroll_line..frame.last_line() {
+    for line in frame.lines() {
         let y = frame.line_y(line, &metrics);
         let row = Rect::new(gutter.x, y, gutter.w, metrics.line).intersect(&gutter);
         let number = (line + 1).to_string();
-        let color = if line == caret_line { painter.theme.text } else { painter.theme.gutter_text };
-        let x = gutter.right() - GUTTER_PADDING / 2.0 - number.len() as f32 * metrics.cell;
+        let bright = line == caret_line || gutter::is_bookmarked(ide, frame, line);
+        let color = if bright { painter.theme.text } else { painter.theme.gutter_text };
+        let x = gutter.right() - GUTTER_PADDING / 2.0 - gutter::FOLD_WIDTH - number.len() as f32 * metrics.cell;
+
+        gutter::paint_bookmark(ide, frame, painter, (line, row));
 
         if !paint_breakpoint(ide, frame, painter, line) && frame.document.settings.line_numbers {
             painter.code_line(Point::new(x, y), row, vec![TextSpan { text: number, color }]);
@@ -214,6 +247,8 @@ fn paint_lines(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
         if frame.primary {
             painter.scene.hit(row, Target::Gutter(line));
         }
+
+        gutter::paint_fold_arrow(frame, painter, (line, row));
 
         paint_line_text(ide, frame, painter, line);
     }
@@ -235,7 +270,9 @@ fn paint_line_text(ide: &Ide, frame: &EditorFrame, painter: &mut Painter, line: 
     let cells = ide.line_token_cells(frame.document, line);
     let shown = display_line_prefix(frame.document, line, frame.shown_chars());
     let colored = recolor(line_pieces(&shown.runs, painter), &cells, painter);
-    let pieces = with_hints(colored, &frame.hinted(line, &text).inserts(), painter.theme.gutter_text);
+    let hinted = frame.hinted(line, &text);
+    let pieces = with_hints(colored, &hinted.inserts(), painter.theme.gutter_text);
+    gutter::paint_whitespace(frame, painter, (line, &text), &hinted.inserts());
     painter.code_line(at, frame.text, clip_pieces(pieces, frame));
 }
 
@@ -251,8 +288,7 @@ fn paint_lenses(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
             continue;
         }
 
-        let end = rope.line_text(line).trim_end().chars().count();
-        let x = frame.column_x(line, end, &metrics) + 3.0 * metrics.cell;
+        let x = frame.after_text(line, &metrics);
         let area = Rect::new(x, frame.line_y(line, &metrics), lens.label.chars().count() as f32 * metrics.cell, metrics.line).intersect(&frame.text);
         painter.code_line(Point::new(x, area.y), frame.text, vec![TextSpan { text: lens.label.clone(), color: painter.theme.gutter_text }]);
         painter.widget(area, Target::Lens(lens.offset), "code-lens", &lens.label);
@@ -265,16 +301,14 @@ fn paint_inline_values(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
     let rope = frame.document.rope();
     let metrics = painter.metrics;
     let path = frame.document.path.as_deref();
-    let last = (frame.last_line()).min(rope.line_count());
 
-    for line in frame.view.scroll_line..last {
+    for line in frame.lines() {
         let Some(text) = ide.inline_value(path, line) else {
             continue;
         };
         let lens = ide.lenses_of(frame.document).iter().find(|lens| rope.offset_to_point(lens.offset.min(rope.len_chars())).line == line);
         let after_lens = lens.map_or(0, |lens| lens.label.chars().count() + 3);
-        let end = rope.line_text(line).trim_end().chars().count();
-        let x = frame.column_x(line, end, &metrics) + (3 + after_lens) as f32 * metrics.cell;
+        let x = frame.after_text(line, &metrics) + after_lens as f32 * metrics.cell;
         let y = frame.line_y(line, &metrics);
         painter.code_line(Point::new(x, y), frame.text, vec![TextSpan { text: text.to_string(), color: painter.theme.syntax_color("comment") }]);
         let area = Rect::new(x, y, text.chars().count() as f32 * metrics.cell, metrics.line).intersect(&frame.text);
@@ -335,7 +369,7 @@ fn paint_breakpoint(ide: &Ide, frame: &EditorFrame, painter: &mut Painter, line:
     };
     // As large as the green run marker of the gutter.
     let radius = RUN_MARKER / 2.0;
-    let center = Point::new(frame.text.x - GUTTER_PADDING / 2.0 - radius - 1.0, y + height / 2.0);
+    let center = Point::new(frame.text.x - GUTTER_PADDING / 2.0 - gutter::FOLD_WIDTH - radius - 1.0, y + height / 2.0);
     // The line itself is tinted, so the breakpoint shows at a glance.
     painter.fill(Rect::new(frame.text.x, y, frame.area.right() - frame.text.x, height), Color::rgba(color.r, color.g, color.b, 24));
     painter.disc(center, radius, color);
@@ -439,7 +473,7 @@ fn recolor(pieces: Vec<TextSpan>, ranges: &[CellRange], painter: &Painter) -> Ve
 
 /// Puts hint labels into a line at the given cells (counted before any
 /// hint is inserted), splitting the piece they fall into.
-fn with_hints(pieces: Vec<TextSpan>, inserts: &[(usize, &str)], color: aide_ui::Color) -> Vec<TextSpan> {
+pub(super) fn with_hints(pieces: Vec<TextSpan>, inserts: &[(usize, &str)], color: aide_ui::Color) -> Vec<TextSpan> {
     if inserts.is_empty() {
         return pieces;
     }
@@ -470,7 +504,7 @@ fn with_hints(pieces: Vec<TextSpan>, inserts: &[(usize, &str)], color: aide_ui::
 }
 
 /// Keeps the part of a line that is inside the horizontal scroll window.
-fn clip_pieces(pieces: Vec<TextSpan>, frame: &EditorFrame) -> Vec<TextSpan> {
+pub(super) fn clip_pieces(pieces: Vec<TextSpan>, frame: &EditorFrame) -> Vec<TextSpan> {
     let mut skip = frame.view.scroll_column;
     let mut room = frame.view.visible_columns + 2;
     let mut spans = Vec::with_capacity(pieces.len());
@@ -519,10 +553,11 @@ fn paint_carets(frame: &EditorFrame, painter: &mut Painter) {
 }
 
 fn paint_scrollbar(frame: &EditorFrame, painter: &mut Painter) {
-    let total = frame.document.rope().line_count() + frame.view.visible_lines.saturating_sub(1);
+    let folds = &frame.view.folds;
+    let total = frame.document.rope().line_count() - folds.hidden() + frame.view.visible_lines.saturating_sub(1);
     let track = Rect::new(frame.area.right() - SCROLLBAR_WIDTH, frame.area.y, SCROLLBAR_WIDTH, frame.area.h);
 
-    if let Some(thumb) = crate::mouse::thumb(track, (frame.view.scroll_line, frame.view.visible_lines, total)) {
+    if let Some(thumb) = crate::mouse::thumb(track, (folds.row_of(frame.view.scroll_line), frame.view.visible_lines, total)) {
         painter.fill(Rect::new(thumb.x + 3.0, thumb.y, thumb.w - 6.0, thumb.h), painter.theme.hover);
     }
 }

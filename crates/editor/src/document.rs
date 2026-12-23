@@ -1,7 +1,7 @@
 use crate::reparse::Reparse;
 use aide_syntax::{highlight_range, syntax_errors, Grammar, HighlightSpan, Lexical, SyntaxIssue, Tree};
 use aide_text::{Buffer, Change, EditSelections, Rope, SelectionSet, TextError, Transaction};
-use aide_workspace::EditorSettings;
+use aide_workspace::{EditorSettings, Encoding};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -26,6 +26,8 @@ pub struct Document {
     pub path: Option<String>,
     pub language: Option<String>,
     pub settings: EditorSettings,
+    /// How the file is stored; it is saved the same way.
+    pub encoding: Encoding,
     pub(crate) buffer: Buffer,
     pub(crate) grammar: Option<Arc<Grammar>>,
     /// The format of a data file coloured line by line, when there is no
@@ -44,8 +46,8 @@ impl Document {
         let lexical = config.path.as_deref().filter(|_| grammar.is_none()).and_then(Lexical::for_path);
         let language = config.language.or(lexical.map(|lexical| lexical.name().to_string()));
         let (path, settings) = (config.path, config.settings);
-        let mut document =
-            Self { path, language, settings, buffer, grammar, lexical, tree: None, reparse: Reparse::default(), syntax_version: 0, outbox: Vec::new() };
+        let (encoding, reparse) = (Encoding::default(), Reparse::default());
+        let mut document = Self { path, language, settings, encoding, buffer, grammar, lexical, tree: None, reparse, syntax_version: 0, outbox: Vec::new() };
         document.first_parse();
         document
     }
@@ -103,6 +105,12 @@ impl Document {
 
     pub fn break_undo_group(&mut self) {
         self.buffer.break_undo_group();
+    }
+
+    /// What is written to the file and how it is stored: as it was, or as
+    /// UTF-8 when that has no place for one of the characters.
+    pub fn bytes_for_save(&self) -> (Vec<u8>, Encoding) {
+        self.encoding.encode_or_utf8(&self.buffer.text_for_save())
     }
 
     pub fn mark_saved(&mut self) {

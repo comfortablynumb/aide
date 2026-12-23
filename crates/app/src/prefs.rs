@@ -33,26 +33,32 @@ pub enum Pref {
     Keymap,
     FontSize,
     LineNumbers,
+    IndentGuides,
+    ShowWhitespace,
     InlayHints,
     SemanticHighlighting,
     CodeVision,
     FormatOnSave,
     TrimTrailingWhitespace,
     InsertFinalNewline,
+    AutoSave,
     ReviewAgentEdits,
 }
 
 impl Pref {
-    pub const ALL: [Pref; 10] = [
+    pub const ALL: [Pref; 13] = [
         Pref::Keymap,
         Pref::FontSize,
         Pref::LineNumbers,
+        Pref::IndentGuides,
+        Pref::ShowWhitespace,
         Pref::InlayHints,
         Pref::SemanticHighlighting,
         Pref::CodeVision,
         Pref::FormatOnSave,
         Pref::TrimTrailingWhitespace,
         Pref::InsertFinalNewline,
+        Pref::AutoSave,
         Pref::ReviewAgentEdits,
     ];
 
@@ -62,12 +68,15 @@ impl Pref {
             Pref::Keymap => ("Keymap", "Keymap", "The shortcut preset: default, vscode or emacs"),
             Pref::FontSize => ("General", "Font size", "Size of the code font, 8 to 40"),
             Pref::LineNumbers => ("General", "Line numbers", "Show line numbers beside the code"),
+            Pref::IndentGuides => ("General", "Indent guides", "Thin lines at every level of indentation"),
+            Pref::ShowWhitespace => ("General", "Show white space", "Dots for spaces and arrows for tabs"),
             Pref::InlayHints => ("Code Insight", "Inlay hints", "Parameter names and inferred types from the language server"),
             Pref::SemanticHighlighting => ("Code Insight", "Semantic highlighting", "Colour names by what the language server says they are"),
             Pref::CodeVision => ("Code Insight", "Usage counts", "Show how often a function is used after its declaration"),
             Pref::FormatOnSave => ("Saving", "Format on save", "Reformat the file when saving; by default each language decides"),
             Pref::TrimTrailingWhitespace => ("Saving", "Trim trailing spaces", "Remove spaces at line ends when saving; by default each language decides"),
             Pref::InsertFinalNewline => ("Saving", "End files with a newline", "Add a final line break when saving"),
+            Pref::AutoSave => ("Saving", "Save when leaving the window", "Save changed files when you switch to another program"),
             Pref::ReviewAgentEdits => ("Agent", "Review agent edits", "Show an agent's file changes as diffs to accept or reject"),
         }
     }
@@ -75,6 +84,11 @@ impl Pref {
     /// Settings with a third state that leaves the choice to the language.
     fn follows_language(self) -> bool {
         matches!(self, Pref::FormatOnSave | Pref::TrimTrailingWhitespace)
+    }
+
+    /// What a setting that was never touched is.
+    fn starts_on(self) -> bool {
+        !matches!(self, Pref::ShowWhitespace | Pref::AutoSave)
     }
 
     /// Drawn as a value between two arrows instead of an on/off switch.
@@ -132,6 +146,9 @@ impl Preferences {
 fn flag_of(file: &mut SettingsFile, pref: Pref) -> Option<&mut Option<bool>> {
     Some(match pref {
         Pref::LineNumbers => &mut file.editor.line_numbers,
+        Pref::IndentGuides => &mut file.editor.indent_guides,
+        Pref::ShowWhitespace => &mut file.editor.show_whitespace,
+        Pref::AutoSave => &mut file.editor.auto_save,
         Pref::InlayHints => &mut file.editor.inlay_hints,
         Pref::SemanticHighlighting => &mut file.editor.semantic_highlighting,
         Pref::CodeVision => &mut file.editor.code_vision,
@@ -177,8 +194,8 @@ impl Ide {
             (Pref::Keymap, _) => self.keymap_name(),
             (Pref::FontSize, _) => format!("{}", self.font_size()),
             (_, None) if pref.follows_language() => "Language default".to_string(),
-            (_, Some(false)) => "Off".to_string(),
-            _ => "On".to_string(),
+            _ if flag.unwrap_or(pref.starts_on()) => "On".to_string(),
+            _ => "Off".to_string(),
         }
     }
 
@@ -198,7 +215,7 @@ impl Ide {
                 let follows = pref.follows_language();
 
                 if let Some(flag) = flag_of(&mut self.settings.user, pref) {
-                    *flag = if follows { cycle(&FLAGS, *flag, forward) } else { Some(!flag.unwrap_or(true)) };
+                    *flag = if follows { cycle(&FLAGS, *flag, forward) } else { Some(!flag.unwrap_or(pref.starts_on())) };
                 }
             }
         }
@@ -348,12 +365,12 @@ mod tests {
         let mut prefs = Preferences::default();
         assert_eq!(prefs.shown(), [Pref::Keymap]);
         prefs.step(1);
-        assert_eq!((prefs.category, prefs.shown().len()), (1, 8), "Editor shows its three sections");
+        assert_eq!((prefs.category, prefs.shown().len()), (1, 11), "Editor shows its three sections");
         prefs.choose(4);
-        assert_eq!(prefs.shown(), [Pref::FormatOnSave, Pref::TrimTrailingWhitespace, Pref::InsertFinalNewline]);
+        assert_eq!(prefs.shown(), [Pref::FormatOnSave, Pref::TrimTrailingWhitespace, Pref::InsertFinalNewline, Pref::AutoSave]);
         prefs.in_tree = false;
         prefs.step(5);
-        assert_eq!(prefs.current(), Some(Pref::InsertFinalNewline));
+        assert_eq!(prefs.current(), Some(Pref::AutoSave));
         assert!(CATEGORIES.iter().all(|category| Pref::ALL.iter().any(|pref| category.sections.contains(&pref.describe().0))));
     }
 

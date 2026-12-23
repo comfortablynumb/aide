@@ -64,6 +64,14 @@ impl SearchForm {
         *flag = !*flag;
     }
 
+    /// Tab: from the text to find to its replacement, the file mask and
+    /// back, as far as the prompt has them.
+    fn next_field(&mut self, mode: PopupMode) {
+        let (replacement, mask) = (self.editing_replacement, self.editing_mask);
+        self.editing_replacement = mode.replaces() && !replacement && !mask;
+        self.editing_mask = mode.is_in_files() && !mask && (replacement || !mode.replaces());
+    }
+
     /// The query for `text` with the options applied. Without match case
     /// the search ignores case unless the text has an upper-case letter.
     pub fn query(&self, text: &str) -> Query {
@@ -79,7 +87,17 @@ impl SearchForm {
 impl PopupMode {
     /// Prompts that show the search options.
     pub fn has_search_options(self) -> bool {
-        matches!(self, PopupMode::Find | PopupMode::Replace | PopupMode::FindInFiles)
+        matches!(self, PopupMode::Find | PopupMode::Replace) || self.is_in_files()
+    }
+
+    /// Prompts with a file mask, which search the project.
+    pub fn is_in_files(self) -> bool {
+        matches!(self, PopupMode::FindInFiles | PopupMode::ReplaceInFiles)
+    }
+
+    /// Prompts with a field for what goes in place of the text found.
+    pub fn replaces(self) -> bool {
+        matches!(self, PopupMode::Replace | PopupMode::ReplaceInFiles)
     }
 }
 
@@ -100,12 +118,11 @@ impl Ide {
         }
 
         match (press.key, self.search.editing_mask) {
-            (Key::Tab, _) if mode == PopupMode::FindInFiles => self.search.editing_mask = !self.search.editing_mask,
-            (Key::Tab, _) if mode == PopupMode::Replace => self.search.editing_replacement = !self.search.editing_replacement,
+            (Key::Tab, _) => self.search.next_field(mode),
             (Key::Enter, _) if mode == PopupMode::Replace => self.replace_from_prompt(press.modifiers.ctrl),
             (Key::Enter | Key::Escape, _) => return false,
             (_, true) => return self.type_in(FieldId::Mask, press) != FieldKey::Ignored,
-            _ if mode == PopupMode::Replace && self.search.editing_replacement => return self.type_in(FieldId::Replacement, press) != FieldKey::Ignored,
+            _ if mode.replaces() && self.search.editing_replacement => return self.type_in(FieldId::Replacement, press) != FieldKey::Ignored,
             _ => return false,
         }
 

@@ -65,13 +65,16 @@ fn register_commands(registry: &mut Registry<Ide>) {
         });
     }
 
-    let in_path =
-        ToolSpec::new("search.find_in_path", Level::Edit, "Opens the Find in Files prompt for the whole project (interactive).").command("Find in Files...");
-    registry.add(in_path, |ide: &mut Ide, _: NoArgs| {
-        prompt(ide, PopupMode::FindInFiles);
-        ide.search.scope = None;
-        Ok(())
-    });
+    for (name, title, mode) in
+        [("search.find_in_path", "Find in Files...", PopupMode::FindInFiles), ("search.replace_in_path", "Replace in Files...", PopupMode::ReplaceInFiles)]
+    {
+        let spec = ToolSpec::new(name, Level::Edit, format!("Opens the {title} prompt for the whole project (interactive).")).command(title);
+        registry.add(spec, move |ide: &mut Ide, _: NoArgs| {
+            prompt(ide, mode);
+            ide.search.scope = None;
+            Ok(())
+        });
+    }
 
     for (name, title, forward) in [("search.find_next", "Find Next", true), ("search.find_previous", "Find Previous", false)] {
         let spec = ToolSpec::new(name, Level::Edit, format!("{title}: repeats the last find in the active editor.")).command(title);
@@ -83,6 +86,48 @@ fn register_commands(registry: &mut Registry<Ide>) {
             .command(format!("Keymap: {name}"));
         registry.add(spec, move |ide: &mut Ide, _: NoArgs| ide.set_keymap(name).map_err(ToolError::failed));
     }
+}
+
+/// Waits until a search after number `finished` ends, then answers.
+fn wait_for_search(ide: &Ide, finished: u64, answer: impl Fn(&mut Ide) -> Result<serde_json::Value, ToolError> + 'static) -> Outcome<Ide> {
+    let deadline = ide.services.clock.now_ms() + SEARCH_TIMEOUT_MS;
+    Outcome::Wait(Box::new(move |ide: &mut Ide| {
+        if ide.find.finished != finished {
+            return Some(answer(ide));
+        }
+
+        (ide.services.clock.now_ms() > deadline).then(|| {
+            ide.cancel_project_search();
+            Ok(json!({ "matches": [], "files": 0, "truncated": false, "timed_out": true }))
+        })
+    }))
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ReplaceFilesArgs {
+    #[serde(flatten)]
+    query: Query,
+    /// What goes in place of each match; `$1` is the first group of a regular expression.
+    replacement: String,
+    /// Only files whose project-relative path matches a list such as `*.rs, toml, !docs/*`.
+    glob: Option<String>,
+    /// Only files below this folder (absolute, or relative to the project).
+    folder: Option<String>,
+}
+
+fn register_replace_in_files(registry: &mut Registry<Ide>) {
+    let replace = "Replaces every match in the project's files, without asking, and returns how many. Files open in a tab are edited there and left unsaved; the others are written to disk, which cannot be undone.";
+    registry.add_outcome(ToolSpec::new("search.replace_in_files", Level::Edit, replace), |ide: &mut Ide, args: ReplaceFilesArgs| {
+        let finished = ide.find.finished;
+        let scope = args.folder.as_deref().map(|folder| super::workspace::resolve_path(ide, folder));
+        let search = crate::find::FileSearch { query: args.query, mask: args.glob, scope, limit: DEFAULT_LIMIT };
+        ide.search_to_replace(&search, (&args.replacement, false)).map_err(ToolError::failed)?;
+        Ok(wait_for_search(ide, finished, |ide| ide.replace_found().map(|done| json!(done)).map_err(ToolError::failed)))
+    });
+    let todos = "Lists the TODO, FIXME, HACK and XXX comments of the project in the Usages tool window.";
+    registry.add(ToolSpec::new("search.todos", Level::Edit, todos).command("Show TODO Comments"), |ide: &mut Ide, _: NoArgs| {
+        ide.find_todos().map_err(ToolError::failed)
+    });
 }
 
 pub fn register(registry: &mut Registry<Ide>) {
@@ -104,27 +149,17 @@ pub fn register(registry: &mut Registry<Ide>) {
         let scope = args.folder.as_deref().map(|folder| super::workspace::resolve_path(ide, folder));
         let search = crate::find::FileSearch { query: args.query, mask: args.glob, scope, limit: args.limit.unwrap_or(DEFAULT_LIMIT) };
         ide.search_project(&search).map_err(ToolError::failed)?;
-        let deadline = ide.services.clock.now_ms() + SEARCH_TIMEOUT_MS;
-        Ok(Outcome::Wait(Box::new(move |ide: &mut Ide| {
-            let expired = ide.services.clock.now_ms() > deadline;
-            let done = ide.find.finished != finished;
-
-            if expired && !done {
-                ide.cancel_project_search();
-                return Some(Ok(json!({ "matches": [], "files": 0, "truncated": false, "timed_out": true })));
-            }
-
-            done.then(|| {
-                let found = &ide.find.results;
-                let matches: Vec<_> = found
-                    .matches
-                    .iter()
-                    .map(|usage| json!({ "path": usage.location.path, "line": usage.location.line, "column": usage.location.column, "text": usage.text }))
-                    .collect();
-                Ok(json!({ "matches": matches, "files": found.files, "truncated": found.truncated, "timed_out": false }))
-            })
-        })))
+        Ok(wait_for_search(ide, finished, |ide| {
+            let found = &ide.find.results;
+            let matches: Vec<_> = found
+                .matches
+                .iter()
+                .map(|usage| json!({ "path": usage.location.path, "line": usage.location.line, "column": usage.location.column, "text": usage.text }))
+                .collect();
+            Ok(json!({ "matches": matches, "files": found.files, "truncated": found.truncated, "timed_out": false }))
+        }))
     });
+    register_replace_in_files(registry);
     let keymap = ToolSpec::new("settings.set_keymap", Level::Edit, "Switches the keymap preset and saves the choice in the user settings.");
     registry.add(keymap, |ide: &mut Ide, args: KeymapArgs| ide.set_keymap(&args.name).map_err(ToolError::failed));
     register_shortcuts(registry);

@@ -59,6 +59,8 @@ pub struct InputState {
     pub(crate) over_text: bool,
     /// Focus at the previous tick, to notice the keyboard leaving a tool window.
     pub(crate) last_focus: Focus,
+    /// Where a rectangle of text begins that the mouse is selecting.
+    pub(crate) corner: Option<aide_editor::Corner>,
     /// Text being composed with a dead key or an input method.
     pub(crate) composing: String,
     /// Where the mouse is, and the widget under it (shown highlighted).
@@ -106,8 +108,8 @@ pub struct PanelState {
 /// Entry points in the lines shown of one document version.
 #[derive(Debug, Clone, Default)]
 pub struct EntryCache {
-    /// Document, version of its syntax tree, first line shown.
-    pub key: Option<(crate::tabs::DocId, u64, usize)>,
+    /// Document, version of its syntax tree, lines shown.
+    pub key: Option<(crate::tabs::DocId, u64, std::ops::Range<usize>)>,
     pub items: Vec<aide_lang::EntryPoint>,
 }
 
@@ -269,10 +271,20 @@ impl Ide {
         self.dirty = true;
     }
 
+    /// Tells the user on the splash window, while there is one, what is
+    /// being loaded.
+    pub(crate) fn say_loading(&self, note: &str) {
+        if let Some(say) = &self.os.loading {
+            say(note);
+        }
+    }
+
     /// Opens a folder as the workspace: scans it and loads its settings.
     pub fn open_folder(&mut self, root: &str) -> Result<(), IdeError> {
         let root = self.services.fs.absolute(root);
         self.services.fs.stat(&root)?;
+        let name = aide_workspace::file_name_of(&root).to_string();
+        self.say_loading(&format!("Reading the files of {name}\u{2026}"));
         let entries = self.services.scanner.scan(&root);
         let index = FileIndex::new(&root, &entries);
         self.settings.editorconfig = self.services.fs.read_to_string(&format!("{root}/.editorconfig")).ok().map(|text| parse_editorconfig(&text));
@@ -282,9 +294,11 @@ impl Ide {
         self.remember_project(&root);
         self.workspace = Some(Workspace { root, index });
         self.tree = ProjectTree::default();
+        self.say_loading(&format!("Preparing {name}\u{2026}"));
         self.load_plugins();
         self.discover_run_configs();
         self.load_breakpoints();
+        self.say_loading("Opening your files\u{2026}");
         self.load_session();
         self.vcs_refresh();
         self.join_taskbar();
@@ -344,7 +358,7 @@ impl Ide {
             return Ok(index);
         }
 
-        let text = self.services.fs.read_to_string(&path)?;
+        let (text, encoding) = self.read_file(&path)?;
         let language = self.languages.config_for_path(&path);
         let settings = self.settings.resolve(&path, language);
         let name = language.map(|config| config.name().to_string());
@@ -353,6 +367,7 @@ impl Ide {
         let dialect = self.sql_dialect_of(config.path.as_deref().unwrap_or_default());
         let mut document = Document::new(&text, config);
         document.set_sql_dialect(dialect);
+        document.encoding = encoding;
         let index = self.editors.open(document);
         self.stamp_tab(index);
         self.lsp_open(index);
@@ -421,7 +436,6 @@ impl Ide {
 
     /// Saves a tab after applying whitespace clean-up from its settings.
     pub fn save_tab(&mut self, index: usize) -> Result<(), IdeError> {
-        let fs = self.services.fs.clone();
         let document = self.editors.document(index).ok_or(IdeError::NoActiveEditor)?;
         let path = document.path.clone().ok_or_else(|| IdeError::other("the buffer has no file name"))?;
         let edits = cleanup_edits(document.rope(), &document.settings);
@@ -430,9 +444,8 @@ impl Ide {
             self.apply_edits_to_tab(index, edits)?;
         }
 
-        let document = self.editors.document(index).ok_or(IdeError::NoActiveEditor)?;
-        let language = document.language.clone();
-        fs.write(&path, document.buffer().text_for_save().as_bytes())?;
+        let language = self.editors.document(index).and_then(|document| document.language.clone());
+        let note = self.write_tab(index, &path)?.unwrap_or_default();
 
         if let Some((document, _)) = self.editors.pair_mut(index) {
             document.mark_saved();
@@ -440,7 +453,7 @@ impl Ide {
 
         self.lsp_sync();
         self.lsp_saved(&path, language.as_deref());
-        self.set_status(format!("Saved {path}"));
+        self.set_status(format!("Saved {path}{note}"));
         self.save_breakpoints();
         self.custom_configs_saved(&path);
         self.vcs_refresh();

@@ -25,6 +25,8 @@ pub enum MenuAction {
     SelectConfig(String),
     /// Colours SQL files as a dialect.
     SqlDialect(aide_syntax::SqlDialect),
+    /// Stores the active file in another way.
+    Encoding(aide_workspace::Encoding),
     /// Nothing: the row is the title of the rows under it.
     Heading,
     /// Lists every run configuration of a language in the menu.
@@ -36,7 +38,7 @@ impl MenuItem {
     pub fn command(&self) -> Option<&'static str> {
         match &self.action {
             MenuAction::Command(command) => Some(command),
-            MenuAction::SelectConfig(_) | MenuAction::SqlDialect(_) | MenuAction::Heading | MenuAction::MoreConfigs(_) => None,
+            MenuAction::SelectConfig(_) | MenuAction::SqlDialect(_) | MenuAction::Encoding(_) | MenuAction::Heading | MenuAction::MoreConfigs(_) => None,
         }
     }
 }
@@ -296,6 +298,7 @@ impl Ide {
             Some(MenuAction::Command(command)) => self.run_command(command, Value::Null).map(|_| ()).map_err(|error| error.to_string()),
             Some(MenuAction::SelectConfig(name)) => self.select_run_config(&name),
             Some(MenuAction::SqlDialect(dialect)) => self.set_sql_dialect(dialect),
+            Some(MenuAction::Encoding(encoding)) => self.set_encoding(encoding),
             Some(MenuAction::MoreConfigs(language)) => {
                 self.open_config_menu_showing(Some(language));
                 Ok(())

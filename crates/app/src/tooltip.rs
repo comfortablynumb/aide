@@ -55,6 +55,7 @@ impl Ide {
             Target::TabClose(_) => self.command_tip("file.close"),
             Target::TreeRow(path) => Some(format!("{path}\nRight-click for more actions")),
             Target::GutterRun(_) => Some("Run this function\nUses the Run tool window; Debug starts it under the debugger".to_string()),
+            Target::Fold(_) => self.command_tip("editor.toggle_fold"),
             Target::Lens(_) => Some("List the usages of this function in the Usages tool window".to_string()),
             Target::MenuRow(index) => self.menu.as_ref().and_then(|menu| menu.items.get(*index)).and_then(|item| self.command_tip(item.command()?)),
             Target::SearchOption(option) => {

@@ -24,6 +24,11 @@ pub fn base64_encode(bytes: &[u8]) -> String {
     output
 }
 
+/// `1 file`, `2 files`: a count with its noun, `plural` being the ending.
+pub fn count_of(count: usize, what: &str, plural: &str) -> String {
+    format!("{count} {what}{}", if count == 1 { "" } else { plural })
+}
+
 /// Shortens `text` to at most `max` chars, ending with `…` when cut.
 pub fn truncate(text: &str, max: usize) -> String {
     if text.chars().count() <= max {

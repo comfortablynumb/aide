@@ -35,7 +35,8 @@ impl Ide {
     /// The lines of the active editor as its scroll bar shows them.
     pub(crate) fn scroll_extent(&self) -> Option<(usize, usize, usize)> {
         let (document, view) = self.editors.active_document().zip(self.editors.active_view())?;
-        Some((view.scroll_line, view.visible_lines, document.rope().line_count() + view.visible_lines.saturating_sub(1)))
+        let rows = document.rope().line_count() - view.folds.hidden();
+        Some((view.folds.row_of(view.scroll_line), view.visible_lines, rows + view.visible_lines.saturating_sub(1)))
     }
 
     fn scroll_track(&self) -> Rect {
@@ -65,7 +66,7 @@ impl Ide {
         let line = line_at(track, (thumb, position.y - self.input.grab), extent.2 - extent.1);
 
         if let Some((document, view)) = self.editors.active_pair_mut() {
-            view.scroll_line = line;
+            view.scroll_line = view.folds.line_of_row(line);
             view.clamp_scroll(document.rope());
         }
     }
@@ -131,7 +132,9 @@ impl Ide {
 
     /// Selects up to the character under the mouse.
     pub(crate) fn drag_selection(&mut self, position: Point) {
-        if let Some(offset) = self.editor_offset_at(position) {
+        if let Some((from, to)) = self.input.corner.zip(self.editor_corner_at(position)) {
+            self.edit(aide_editor::EditorAction::SelectRectangle { from, to });
+        } else if let Some(offset) = self.editor_offset_at(position) {
             self.edit(aide_editor::EditorAction::SetCursor { offset, extend: true });
         }
     }
@@ -218,5 +221,38 @@ mod tests {
         assert!(first_line(&ide) > before);
         ide.handle_input(InputEvent::MouseUp { position: start, button: MouseButton::Left });
         assert_eq!(ide.drag_scroll(), None);
+    }
+
+    #[test]
+    fn the_middle_button_closes_a_tab() {
+        let mut ide = ide();
+        ide.open_file("/w/b.txt").unwrap();
+        ide.paint();
+
+        for wanted in [Target::Tab(1), Target::TabClose(0)] {
+            let rect = ide.scene.hits.iter().rev().find(|hit| hit.target == wanted).map(|hit| hit.rect).unwrap();
+            let position = Point::new(rect.x + 2.0, rect.y + rect.h / 2.0);
+            assert_eq!(ide.target_at(position), Some(wanted));
+            ide.handle_input(InputEvent::MouseDown { position, button: MouseButton::Middle, clicks: 1, modifiers: Modifiers::NONE });
+            ide.paint();
+        }
+
+        assert!(ide.editors.tabs.is_empty());
+    }
+
+    #[test]
+    fn dragging_with_alt_selects_a_rectangle() {
+        let mut ide = ide();
+        let text = ide.geometry.editor_text;
+        let at = |ide: &Ide, line: f32, cell: f32| Point::new(text.x + cell * ide.metrics.cell, text.y + (line + 0.5) * ide.metrics.line);
+        let (from, to) = (at(&ide, 1.0, 2.0), at(&ide, 3.0, 4.0));
+        ide.handle_input(InputEvent::MouseDown { position: from, button: MouseButton::Left, clicks: 1, modifiers: Modifiers::ALT });
+        ide.handle_input(InputEvent::MouseMove { position: to });
+        ide.handle_input(InputEvent::MouseUp { position: to, button: MouseButton::Left });
+        let items = ide.editors.active_view().unwrap().selections.items().to_vec();
+        assert_eq!(items.iter().map(|item| (item.start(), item.end())).collect::<Vec<_>>(), [(12, 14), (22, 24), (32, 34)]);
+        ide.handle_input(InputEvent::MouseDown { position: from, button: MouseButton::Left, clicks: 1, modifiers: Modifiers::NONE });
+        ide.handle_input(InputEvent::MouseMove { position: to });
+        assert_eq!(ide.editors.active_view().unwrap().selections.len(), 1);
     }
 }

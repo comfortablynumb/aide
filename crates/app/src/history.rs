@@ -14,6 +14,8 @@ const NEAR_LINES: usize = 3;
 
 #[derive(Default)]
 pub struct History {
+    /// The marked lines of the project.
+    pub bookmarks: crate::bookmarks::Bookmarks,
     back: Vec<Location>,
     forward: Vec<Location>,
     /// Files, the one used last first.

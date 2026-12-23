@@ -28,12 +28,12 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter, bar: Rect) {
         paint_replace_buttons(painter, bar);
     }
 
-    if let Some(matches) = ide.find_count().filter(|_| ide.popup.as_ref().is_some_and(|popup| popup.mode != PopupMode::FindInFiles)) {
+    if let Some(matches) = ide.find_count().filter(|_| ide.popup.as_ref().is_some_and(|popup| !popup.mode.is_in_files())) {
         painter.ui_text(bar, x + 10.0, &matches, painter.theme.text_dim);
         painter.scene.node("match-count", &matches, bar);
     }
 
-    if ide.popup.as_ref().is_some_and(|popup| popup.mode == PopupMode::FindInFiles) {
+    if ide.popup.as_ref().is_some_and(|popup| popup.mode.is_in_files()) {
         paint_mask(ide, painter, bar, x + 10.0);
         let scope = ide.search_scope_label();
         painter.ui_text(bar, bar.right() - painter.ui_width(&scope) - 14.0, &scope, painter.theme.text_dim);
