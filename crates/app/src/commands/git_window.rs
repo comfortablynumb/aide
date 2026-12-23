@@ -49,7 +49,9 @@ fn window_state(ide: &Ide) -> Value {
         "waiting": ide.vcs.operation,
         "diff": { "path": ui.diff.path, "added": ui.diff.added, "removed": ui.diff.removed, "note": ui.diff.note, "whole_file": ui.whole_file,
             "changes": changes, "lines": diff_text(ide) },
-        "log": { "commits": ui.log.commits.len(), "selected": ui.log.commits.get(ui.log.selected), "lines": ui.log.lines.len() },
+        "side_by_side": ide.git_side_by_side(),
+        "plan": ui.planning.as_ref().map(|planning| &planning.plan.commits),
+        "log": { "of": ui.log.of.title(), "commits": ui.log.commits.len(), "selected": ui.log.commits.get(ui.log.selected), "lines": ui.log.lines.len() },
     })
 }
 
@@ -73,7 +75,7 @@ fn select_change(ide: &mut Ide, path: &str) -> Result<Value, ToolError> {
 fn register_reads(registry: &mut Registry<Ide>) {
     let state = "The Git tool window: its tab, the rows of the tree of changes (key, depth, staged off/mixed/on, state, selected), the commit \
                  message being typed, the diff of the selected file against the last commit (first 400 lines, each starting with space, +, - or @; `changes` \
-                 has the line each change starts at, from 0, and whether it is staged) \
+                 has the row each change starts at, from 0, and whether it is staged) \
                  and the log. The diff is read in the background while the window shows: call again if `diff.path` is not the selected file yet.";
     registry.add(ToolSpec::new("vcs.window_state", Level::Read, state), |ide: &mut Ide, _: NoArgs| Ok(window_state(ide)));
     let refresh = ToolSpec::new("vcs.refresh", Level::Read, "Reads the repository again: changed files, branch, the diff shown.").command("Git: Refresh");

@@ -27,6 +27,7 @@ pub(crate) fn paint_bar(ide: &Ide, painter: &mut Painter) {
         ConflictState::Open(_) => &[
             ("Previous", "merge.previous", theme.text),
             ("Next", "merge.next", theme.text),
+            ("Three Columns", "merge.open", theme.accent),
             ("Accept Current", "merge.accept_current", theme.success),
             ("Accept Incoming", "merge.accept_incoming", theme.accent),
             ("Accept Both", "merge.accept_both", theme.text),

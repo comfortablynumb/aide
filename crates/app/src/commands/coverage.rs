@@ -17,9 +17,16 @@ fn summary(ide: &Ide, line: &str) -> serde_json::Value {
 }
 
 pub fn register(registry: &mut Registry<Ide>) {
-    registry.toolset("coverage", "Line coverage of tests: run Go tests with coverage or load an lcov report; lines are marked in the editor gutter.");
-    let run = ToolSpec::new("coverage.run", Level::Execute, "Runs the Go tests of the module with coverage, waits, and returns covered/total lines per file.")
-        .command("Run Tests with Coverage");
+    registry.toolset(
+        "coverage",
+        "Line coverage of tests: run Go, Rust or CMake tests with coverage or load an lcov report; lines are marked in the editor gutter.",
+    );
+    let run = ToolSpec::new(
+        "coverage.run",
+        Level::Execute,
+        "Runs the tests of the Go module, Cargo workspace or CMake project with coverage, waits, and returns covered/total lines per file.",
+    )
+    .command("Run Tests with Coverage");
     registry.add_outcome(run, |ide: &mut Ide, _: NoArgs| {
         let runs = ide.coverage.runs;
         ide.run_coverage().map_err(ToolError::failed)?;

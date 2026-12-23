@@ -2,7 +2,7 @@
 
 use super::painter::Painter;
 use super::text_field::{self, FieldLook};
-use crate::debug::{DebugPane, DebugView, TreeKind, TreeLine};
+use crate::debug::{DebugPane, DebugView, Exceptions, TreeKind, TreeLine};
 use crate::fields::FieldId;
 use crate::ide::{Focus, Ide};
 use crate::target::Target;
@@ -30,6 +30,7 @@ fn buttons(ide: &Ide, painter: &Painter) -> Vec<Button> {
     let button = |glyph, command, label, color, enabled, separated| Button { glyph, command, label, color, enabled, separated };
     vec![
         button("\u{21BB}", "debug.rerun", "Rerun", theme.success, debug.last.is_some(), true),
+        button("\u{2295}", "debug.attach", "Attach to a Running Process", theme.text, !active, false),
         button("\u{25A0}", "debug.stop", "Stop", theme.error, active, false),
         button("\u{25B6}", "debug.continue", "Resume Program", theme.success, stopped, true),
         button("\u{2016}", "debug.pause", "Pause Program", theme.text, active && !stopped, false),
@@ -39,8 +40,17 @@ fn buttons(ide: &Ide, painter: &Painter) -> Vec<Button> {
         button("\u{21E5}", "debug.run_to_cursor", "Run to Cursor", theme.accent, stopped, false),
         button("\u{2630}", "debug.view_breakpoints", "View Breakpoints", theme.text, true, true),
         button("\u{2298}", "debug.mute_breakpoints", "Mute Breakpoints", theme.error, true, false),
+        button("!", "debug.exceptions", exceptions_label(ide.exceptions()), theme.warning, ide.exceptions() != Exceptions::Off, false),
         button("\u{2715}", "debug.clear_breakpoints", "Remove All Breakpoints", theme.text_dim, !debug.breakpoints.is_empty(), false),
     ]
+}
+
+fn exceptions_label(choice: Exceptions) -> &'static str {
+    match choice {
+        Exceptions::Uncaught => "Stops at panics and exceptions nothing catches; click to change",
+        Exceptions::All => "Stops at every panic and exception; click to change",
+        Exceptions::Off => "Does not stop at panics and exceptions; click to change",
+    }
 }
 
 pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
@@ -90,7 +100,13 @@ fn paint_buttons(ide: &Ide, painter: &mut Painter, toolbar: Rect, mut x: f32) {
 
         let area = Rect::new(x, toolbar.y + 2.0, BUTTON, toolbar.h - 5.0);
 
-        if button.command == "debug.mute_breakpoints" && ide.debug.muted {
+        let chosen = match button.command {
+            "debug.mute_breakpoints" => ide.debug.muted,
+            "debug.exceptions" => ide.exceptions() == Exceptions::All,
+            _ => false,
+        };
+
+        if chosen {
             painter.fill(area, painter.theme.selection);
         }
 

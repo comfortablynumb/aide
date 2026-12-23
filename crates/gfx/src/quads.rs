@@ -153,30 +153,40 @@ fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
 
 fn create_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat, layout: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("aide quads"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
-    let pipeline_layout =
-        device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("aide quads"), bind_group_layouts: &[Some(layout)], ..Default::default() });
     let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
+    let instance = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<QuadInstance>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &attributes,
+    };
+    pipeline_of(device, ("aide quads", &shader), Shape { layout, instance, primitive: wgpu::PrimitiveState::default(), format })
+}
+
+/// What a pipeline draws and where to.
+pub(crate) struct Shape<'a> {
+    pub layout: &'a wgpu::BindGroupLayout,
+    pub instance: wgpu::VertexBufferLayout<'a>,
+    pub primitive: wgpu::PrimitiveState,
+    pub format: wgpu::TextureFormat,
+}
+
+/// A pipeline that lays instances over what is there.
+pub(crate) fn pipeline_of(device: &wgpu::Device, (name, shader): (&str, &wgpu::ShaderModule), shape: Shape<'_>) -> wgpu::RenderPipeline {
+    let layout =
+        device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(name), bind_group_layouts: &[Some(shape.layout)], ..Default::default() });
+    let blend = Some(wgpu::BlendState::ALPHA_BLENDING);
 
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("aide quads"),
-        layout: Some(&pipeline_layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_main"),
-            compilation_options: Default::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<QuadInstance>() as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &attributes,
-            })],
-        },
+        label: Some(name),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState { module: shader, entry_point: Some("vs_main"), compilation_options: Default::default(), buffers: &[Some(shape.instance)] },
         fragment: Some(wgpu::FragmentState {
-            module: &shader,
+            module: shader,
             entry_point: Some("fs_main"),
             compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
+            targets: &[Some(wgpu::ColorTargetState { format: shape.format, blend, write_mask: wgpu::ColorWrites::ALL })],
         }),
-        primitive: wgpu::PrimitiveState::default(),
+        primitive: shape.primitive,
         depth_stencil: None,
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,

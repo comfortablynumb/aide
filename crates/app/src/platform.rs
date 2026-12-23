@@ -61,6 +61,10 @@ impl System for RealSystem {
         }
     }
 
+    fn decode_image(&self, bytes: &[u8]) -> Result<aide_gfx::DecodedImage, String> {
+        aide_gfx::decode_image(bytes)
+    }
+
     fn command_key(&self) -> bool {
         cfg!(target_os = "macos")
     }
@@ -74,6 +78,10 @@ impl System for RealSystem {
 
     fn code_fonts(&self) -> Vec<aide_ui::FontFile> {
         aide_gfx::installed_code_fonts()
+    }
+
+    fn processes(&self) -> Vec<crate::processes::ProcessInfo> {
+        crate::processes::running()
     }
 
     fn open_url(&self, url: &str) -> Result<(), String> {

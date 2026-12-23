@@ -39,7 +39,7 @@ impl Offscreen {
     /// Draws `frame` at `size` logical pixels (scale 1) and encodes a PNG.
     pub fn capture_png(&mut self, frame: &Frame<'_>, size: Point) -> Result<Vec<u8>, GfxError> {
         let info = FrameInfo { width: size.x.max(1.0) as u32, height: size.y.max(1.0) as u32, scale: 1.0 };
-        let content = FrameContent { rects: frame.rects, texts: frame.texts, clear: frame.clear };
+        let content = FrameContent { rects: frame.rects, texts: frame.texts, pictures: frame.pictures, clear: frame.clear };
         let (gpu, renderer) = self.drawing()?;
         let rgba = renderer.render_to_rgba(gpu, &content, info)?;
         encode_png(&rgba, info.width, info.height)

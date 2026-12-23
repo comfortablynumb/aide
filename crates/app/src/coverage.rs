@@ -1,18 +1,15 @@
-//! Test coverage: runs Go tests with a cover profile, or loads an lcov
-//! report made by another tool, and marks covered and missed lines in the
+//! Test coverage: runs the tests of a Go, Rust or CMake project with
+//! coverage, or loads a report made by another tool, and marks covered and missed lines in the
 //! editor gutter.
 
 use crate::ide::Ide;
-use aide_process::CommandSpec;
-use aide_runner::{go_module_name, is_go_profile, parse_go_profile, parse_lcov, percent, Coverage, FileCoverage};
+use aide_runner::{coverage_subject, go_module_name, is_go_profile, parse_go_profile, parse_lcov, percent, Coverage, CoverageJob, FileCoverage, Toolchain};
 use aide_workspace::{parent_of, relative_to};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
-/// Where `coverage.run` writes the Go cover profile, inside the module.
-const GO_PROFILE: &str = ".aide/coverage.out";
 /// Report files looked for by "Load Coverage Report", in the open folder.
-const KNOWN_REPORTS: [&str; 5] = ["lcov.info", "coverage/lcov.info", "target/lcov.info", "coverage.out", GO_PROFILE];
+const KNOWN_REPORTS: [&str; 6] = ["lcov.info", "coverage/lcov.info", "target/lcov.info", "coverage.out", ".aide/coverage.out", ".aide/lcov.info"];
 
 pub struct CoverageState {
     /// The loaded report with absolute paths.
@@ -52,30 +49,23 @@ impl Ide {
         None
     }
 
-    /// The Go module of the active file, else the first one in the project.
-    fn go_module_for_run(&self) -> Option<String> {
-        let active = self.editors.active_document().and_then(|document| document.path.as_deref()).and_then(|path| self.go_module_dir(path));
-        let workspace = self.workspace.as_ref()?;
-        let first = || workspace.index.files().find(|file| aide_workspace::file_name_of(file) == "go.mod").and_then(parent_of).map(str::to_string);
-        active.or_else(first)
+    /// The project of the active file, else the first one in the folder.
+    fn project_for_coverage(&self) -> Option<(Toolchain, String)> {
+        let active = self.editors.active_document().and_then(|document| document.path.as_deref()).and_then(|path| self.owning_project(path));
+        let markers = || self.workspace.as_ref()?.index.project_markers().into_iter().find_map(|marker| self.owning_project(marker));
+        active.or_else(markers)
     }
 
-    /// Runs the Go tests with a cover profile in the background; the
-    /// report is loaded when they finish.
+    /// Runs the tests with coverage in the background; the report is
+    /// loaded when they finish.
     pub fn run_coverage(&mut self) -> Result<(), String> {
-        let folder = self.go_module_for_run().ok_or("coverage runs are built in for Go modules only; for other languages load an lcov report")?;
-        self.services.processes.find_program("go").ok_or("go is not installed")?;
-        self.services.fs.create_dir_all(&format!("{folder}/.aide")).map_err(|error| error.to_string())?;
-        let profile = format!("{folder}/{GO_PROFILE}");
-        let spec = CommandSpec::new("go").args(["test".to_string(), format!("-coverprofile={profile}"), "./...".to_string()]).cwd(&folder);
-        let (processes, outbox, waker) = (self.services.processes.clone(), self.coverage.outbox.clone(), self.waker.clone());
-        self.set_status("Running tests with coverage\u{2026}");
+        let missing = "no Cargo.toml, go.mod or CMakeLists.txt was found; for other projects load an lcov report";
+        let (toolchain, dir) = self.project_for_coverage().ok_or(missing)?;
+        let (host, fs) = (self.services.processes.clone(), self.services.fs.clone());
+        let (outbox, waker) = (self.coverage.outbox.clone(), self.waker.clone());
+        self.set_status(format!("Running the {} with coverage\u{2026}", coverage_subject(toolchain, &dir)));
         self.services.background.spawn(Box::new(move || {
-            let result = match processes.capture(&spec) {
-                Ok(_) => Ok(profile),
-                Err(error) => Err(error.to_string()),
-            };
-            let _ = outbox.send(result);
+            let _ = outbox.send(CoverageJob { toolchain, dir: &dir, host: host.as_ref(), fs: fs.as_ref() }.run());
             waker();
         }));
         Ok(())
@@ -181,6 +171,20 @@ mod tests {
     }
 
     #[test]
+    fn a_rust_project_is_measured_too() {
+        let fs = MemoryFs::new()
+            .with_file("/w/Cargo.toml", "")
+            .with_file("/w/src/lib.rs", "fn a() {}\n")
+            .with_file("/w/.aide/lcov.info", "SF:/w/src/lib.rs\nDA:1,3\n");
+        let processes = MockProcessHost::default().installed("cargo-llvm-cov").on("cargo llvm-cov", MockRun::ok(""));
+        let mut ide = Ide::new(test_services_with(fs, processes));
+        ide.open_folder("/w").unwrap();
+        ide.run_coverage().unwrap();
+        ide.drain_coverage();
+        assert_eq!(ide.coverage.last, Some(Ok("Coverage 100% (1 of 1 lines)".to_string())));
+    }
+
+    #[test]
     fn lcov_reports_resolve_against_the_open_folder() {
         let fs = MemoryFs::new()
             .with_file("/w/src/a.c", "int a;\n")
@@ -189,7 +193,7 @@ mod tests {
         ide.open_folder("/w").unwrap();
         assert_eq!(ide.load_known_coverage().unwrap(), "Coverage 50% (1 of 2 lines)");
         assert_eq!(ide.coverage_summary().iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), ["b.c", "src/a.c"]);
-        assert!(ide.run_coverage().unwrap_err().contains("Go modules only"));
+        assert!(ide.run_coverage().unwrap_err().contains("for other projects"));
         assert!(ide.load_coverage("/w/missing.info").is_err());
     }
 }

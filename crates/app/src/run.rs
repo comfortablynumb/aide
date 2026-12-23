@@ -4,8 +4,8 @@
 use crate::ide::Ide;
 use aide_lang::{EntryKind, EntryPoint};
 use aide_runner::{
-    discover, single_file_config, start, test_config, Action, Discovery, Problem, ProblemParser, RunConfig, RunEvent, Session, Stream, TestParser, TestResult,
-    Toolchain,
+    discover, failed_config, single_file_config, start, test_config, Action, Discovery, Problem, ProblemParser, RunConfig, RunEvent, Session, Stream,
+    TestOutcome, TestParser, TestResult, Toolchain,
 };
 use aide_text::{Selection, SelectionSet};
 use aide_workspace::{normalize_path, parent_of};
@@ -52,6 +52,9 @@ pub struct RunState {
     pub output: Vec<OutputLine>,
     pub problems: Vec<Problem>,
     pub tests: Vec<TestResult>,
+    /// The test run the results belong to; running its failed tests
+    /// again keeps it.
+    tested: Option<RunConfig>,
     pub last_exit: Option<ExitInfo>,
     /// Counts started runs; lets waiting tools tell runs apart.
     pub generation: u64,
@@ -73,6 +76,7 @@ impl Default for RunState {
             output: Vec::new(),
             problems: Vec::new(),
             tests: Vec::new(),
+            tested: None,
             last_exit: None,
             generation: 0,
             session: None,
@@ -97,6 +101,11 @@ impl RunState {
 
     pub fn first(&self, action: Action) -> Option<&RunConfig> {
         self.configs.iter().find(|config| config.action == action)
+    }
+
+    /// How many tests of the last run failed.
+    pub fn failed_tests(&self) -> usize {
+        self.tests.iter().filter(|test| test.outcome == TestOutcome::Failed).count()
     }
 
     pub fn send_input(&self, text: &str) -> bool {
@@ -186,6 +195,11 @@ impl Ide {
         run.problems.clear();
         run.tests.clear();
         run.last_exit = None;
+
+        if config.action == Action::Test && config.name != aide_runner::FAILED_TESTS {
+            run.tested = Some(config.clone());
+        }
+
         run.parser = ProblemParser::default();
         run.cwd = config.steps.first().and_then(|step| step.cwd.clone()).unwrap_or_default();
         let (outbox, waker, generation) = (run.outbox.clone(), self.waker.clone(), run.generation);
@@ -202,6 +216,12 @@ impl Ide {
         self.panels.entry("run".into()).or_default().detached = false;
         self.dock.show("run");
         self.request_redraw();
+    }
+
+    /// The configuration that runs only the failed tests again.
+    pub fn failed_tests_config(&self) -> Result<RunConfig, String> {
+        let tested = self.run.tested.as_ref().ok_or("no tests have run yet")?;
+        failed_config(tested, &self.run.tests, self.run.output.iter().map(|line| line.text.as_str()))
     }
 
     pub fn stop_run(&mut self) {
@@ -294,7 +314,7 @@ impl Ide {
     }
 
     /// Toolchain and directory of the nearest project marker above `path`.
-    fn owning_project(&self, path: &str) -> Option<(Toolchain, String)> {
+    pub(crate) fn owning_project(&self, path: &str) -> Option<(Toolchain, String)> {
         let workspace = self.workspace.as_ref()?;
         let markers = workspace.index.project_markers();
         let mut dir = parent_of(path);
@@ -392,6 +412,26 @@ mod tests {
         assert_eq!(ide.config_for_entry("/w/src/main.rs", &test).unwrap().steps[0].display(), "cargo test adds -- --nocapture");
         assert_eq!(ide.config_for_entry("/x/solo.c", &main).unwrap().toolchain, Toolchain::File);
         assert!(ide.config_for_entry("/x/solo.c", &test).is_none());
+    }
+
+    #[test]
+    fn failed_tests_run_again_alone() {
+        let all = MockRun { stdout: "test a ... ok\ntest m::b ... FAILED\ntest m::c ... FAILED\n".into(), stderr: String::new(), status: 101 };
+        let some = MockRun { stdout: "test m::b ... ok\ntest m::c ... FAILED\n".into(), stderr: String::new(), status: 101 };
+        let host = MockProcessHost::new()
+            .on("cargo test -- --exact m::b m::c", some)
+            .on("cargo test -- --exact m::c", MockRun::ok("test m::c ... ok\n"))
+            .on("cargo test", all);
+        let mut ide = ide(host);
+        assert!(ide.failed_tests_config().is_err());
+
+        for (command, failed) in [("run.test", 2), ("run.failed_tests", 1), ("run.failed_tests", 0)] {
+            ide.run_command(command, serde_json::Value::Null).unwrap();
+            run_to_end(&mut ide);
+            assert_eq!(ide.run.failed_tests(), failed);
+        }
+
+        assert!(ide.run_command("run.failed_tests", serde_json::Value::Null).is_err(), "nothing failed any more");
     }
 
     #[test]

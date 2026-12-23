@@ -19,6 +19,8 @@ pub enum PopupAction {
     DebugOffer(bool),
     /// Shows the frames of this thread of the paused program.
     Thread(i64),
+    /// Debug the running program with this id.
+    Attach(u32),
     /// Use this branch or stash for what the list was opened for.
     Git(GitPick, String),
     /// Show this stored version beside the file.
@@ -27,6 +29,8 @@ pub enum PopupAction {
     Compare(String),
     /// Put this snippet at the carets.
     Snippet(String),
+    /// Puts a piece of code around the selected lines.
+    Surround(String),
     /// Talk to this agent (its id among the choices).
     Agent(String),
 }
@@ -85,6 +89,10 @@ pub enum PopupMode {
     DropStash,
     /// A name for the changes put aside.
     Stash,
+    /// The name of a branch that starts at a commit.
+    NewBranch,
+    /// The first line of the message of a commit in a rebase.
+    Reword,
     /// Branches or stashes to choose from.
     Git(GitPick),
     /// Earlier versions of a file.
@@ -97,6 +105,8 @@ pub enum PopupMode {
     DebugOffer,
     /// The threads of the paused program.
     Threads,
+    /// The running programs, to debug one of them.
+    Attach,
     /// The coding agents found on this computer.
     Agents,
     /// A new value for the variable selected in the Debug tool window.
@@ -107,6 +117,8 @@ pub enum PopupMode {
     Breakpoints,
     /// The snippets for the language of the file.
     Snippets,
+    /// What can be put around the selected lines.
+    Surround,
     /// Files to compare one with.
     Compare,
 }
@@ -138,6 +150,8 @@ impl PopupMode {
                     | PopupMode::AbortGit
                     | PopupMode::DropStash
                     | PopupMode::Stash
+                    | PopupMode::NewBranch
+                    | PopupMode::Reword
                     | PopupMode::Checkout
                     | PopupMode::SetValue
                     | PopupMode::BreakpointCondition
@@ -158,10 +172,7 @@ impl PopupMode {
             PopupMode::NewFile => ("File name, e.g. util/text.rs", "Enter creates the file in the selected folder and opens it"),
             PopupMode::NewFolder => ("Folder name", "Enter creates the folder in the selected folder"),
             PopupMode::RenamePath => ("New name", "Enter renames the file or folder on disk"),
-            PopupMode::DeletePath => match cfg!(windows) {
-                true => ("Press Enter to delete, Escape to keep", "Enter moves it to the Recycle Bin, where it can be restored from"),
-                false => ("Press Enter to delete, Escape to keep", "Enter moves it to the Trash, where it can be put back from"),
-            },
+            PopupMode::DeletePath => ("Press Enter to delete, Escape to keep", TRASH_HINT),
             PopupMode::DeleteForever => ("Press Enter to delete for good, Escape to keep", "Enter deletes it from disk; this cannot be undone"),
             PopupMode::Rollback => {
                 ("Press Enter to roll back, Escape to keep the changes", "Enter restores the files from the last commit; their changes are lost")
@@ -171,6 +182,8 @@ impl PopupMode {
             }
             PopupMode::DropStash => ("Press Enter to delete the stash, Escape to keep it", "Enter deletes the changes put aside; this cannot be undone"),
             PopupMode::Stash => ("What the changes are (may stay empty)", "Enter puts the changes of tracked files aside; Unstash brings them back"),
+            PopupMode::NewBranch => ("Branch name", "Enter creates the branch at the selected commit and switches to it"),
+            PopupMode::Reword => ("Commit message", "Enter keeps it for the rebase; only the first line changes"),
             PopupMode::LocalHistory => ("Type to filter the versions", "No such version"),
             PopupMode::Git(_) => ("Type to filter the list", "Nothing of that name"),
             PopupMode::GoToLine => ("line or line:column", "Enter moves the caret"),
@@ -185,15 +198,22 @@ impl PopupMode {
             PopupMode::BreakpointCondition => ("Condition, e.g. i > 10 (empty: always stop)", "Enter keeps it; the program stops here only when it is true"),
             PopupMode::Breakpoints => ("Type to filter the breakpoints", "No breakpoint is set: click a line number to set one"),
             PopupMode::Compare => ("Type to find the file to compare with", "No such file"),
+            PopupMode::Surround => ("Type to filter what goes around the lines", "Nothing for this kind of file"),
             PopupMode::Snippets => ("Type to filter the snippets", "There is no snippet for this kind of file"),
             PopupMode::SetValue => ("New value", "Enter changes the variable in the paused program"),
             PopupMode::Threads => ("Type to filter the threads", "No thread has that name"),
+            PopupMode::Attach => ("Type a name or an id", "No such program is running"),
             PopupMode::Agents => ("Type to filter the agents", "No coding agent was found on this computer"),
             PopupMode::DebugOffer => ("Enter installs it in the Run tool window, then debugging starts", "Nothing to install"),
             _ => ("Type to search", "Nothing found"),
         }
     }
 }
+
+#[cfg(windows)]
+const TRASH_HINT: &str = "Enter moves it to the Recycle Bin, where it can be restored from";
+#[cfg(not(windows))]
+const TRASH_HINT: &str = "Enter moves it to the Trash, where it can be put back from";
 
 pub const POPUP_ROWS: usize = 14;
 
@@ -221,11 +241,13 @@ impl Popup {
             PopupMode::Checkout => "Checkout Branch",
             PopupMode::QuickFix => "Context Actions",
             PopupMode::Threads => "Threads",
+            PopupMode::Attach => "Attach to Process",
             PopupMode::Agents => "Choose Agent",
             PopupMode::SetValue => "Set Value",
             PopupMode::BreakpointCondition => "Breakpoint Condition",
             PopupMode::Breakpoints => "Breakpoints",
             PopupMode::Snippets => "Insert Snippet",
+            PopupMode::Surround => "Surround With",
             PopupMode::Compare => "Compare With",
             PopupMode::WorkspaceSymbols => "Go to Symbol",
             PopupMode::NewFile => "New File",
@@ -237,6 +259,8 @@ impl Popup {
             PopupMode::AbortGit => "Abort Merge or Rebase",
             PopupMode::DropStash => "Drop Stash",
             PopupMode::Stash => "Stash Changes",
+            PopupMode::NewBranch => "New Branch",
+            PopupMode::Reword => "Reword Commit",
             PopupMode::LocalHistory => "Local History",
             PopupMode::Git(pick) => pick.title(),
             PopupMode::OpenProject => "Open Project",

@@ -85,6 +85,8 @@ pub struct Geometry {
     pub other: Option<OtherPane>,
     /// The bar that asks what to do with a file changed outside AIDE.
     pub disk_bar: Option<Rect>,
+    /// The minimap of the active editor, when it is shown.
+    pub minimap: Option<Rect>,
     /// The bar over a file with merge conflicts.
     pub conflict_bar: Option<Rect>,
 }
@@ -362,14 +364,15 @@ impl Ide {
             return Ok(index);
         }
 
-        let (text, encoding) = self.read_file(&path)?;
+        let picture = crate::pictures::is_picture(&path);
+        let (text, encoding) = if picture { self.services.fs.stat(&path).map(|_| Default::default())? } else { self.read_file(&path)? };
         let language = self.languages.config_for_path(&path);
         let settings = self.settings.resolve(&path, language);
         let name = language.map(|config| config.name().to_string());
         let grammar = name.as_deref().and_then(|name| self.languages.entry(name)).map(|entry| entry.grammar.clone());
         let config = DocumentConfig { path: Some(path), language: name, settings, grammar };
         let dialect = self.sql_dialect_of(config.path.as_deref().unwrap_or_default());
-        let mut document = Document::new(&text, config);
+        let mut document = if picture { Document::of_picture(config) } else { Document::new(&text, config) };
         document.set_sql_dialect(dialect);
         document.encoding = encoding;
         let index = self.editors.open(document);
@@ -538,6 +541,8 @@ impl Ide {
         laps.lap("tick.debug_agent_find");
         self.drain_vcs();
         self.drain_compare();
+        self.drain_pictures();
+        self.minimap_tick();
         laps.lap("tick.vcs");
         self.apply_auto_hide();
         self.drain_coverage();

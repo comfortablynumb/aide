@@ -28,6 +28,8 @@ pub struct Document {
     pub settings: EditorSettings,
     /// How the file is stored; it is saved the same way.
     pub encoding: Encoding,
+    /// The file is an image: the text is empty and stays that way.
+    picture: bool,
     pub(crate) buffer: Buffer,
     pub(crate) grammar: Option<Arc<Grammar>>,
     /// The format of a data file coloured line by line, when there is no
@@ -47,9 +49,19 @@ impl Document {
         let language = config.language.or(lexical.map(|lexical| lexical.name().to_string()));
         let (path, settings) = (config.path, config.settings);
         let (encoding, reparse) = (Encoding::default(), Reparse::default());
-        let mut document = Self { path, language, settings, encoding, buffer, grammar, lexical, tree: None, reparse, syntax_version: 0, outbox: Vec::new() };
+        let mut document =
+            Self { path, language, settings, encoding, picture: false, buffer, grammar, lexical, tree: None, reparse, syntax_version: 0, outbox: Vec::new() };
         document.first_parse();
         document
+    }
+
+    /// Stands for an image file, which has no text to change or save.
+    pub fn of_picture(config: DocumentConfig) -> Self {
+        Self { picture: true, ..Self::new("", config) }
+    }
+
+    pub fn is_picture(&self) -> bool {
+        self.picture
     }
 
     /// See [`LARGE_FILE_BYTES`].
@@ -86,6 +98,10 @@ impl Document {
 
     /// Applies an edit, reparses incrementally and queues the changes.
     pub fn edit(&mut self, transaction: &Transaction, selections: EditSelections) -> Result<(), TextError> {
+        if self.picture {
+            return Err(TextError::NotText);
+        }
+
         let changes = self.buffer.apply(transaction, selections)?;
         self.after_changes(changes);
         Ok(())

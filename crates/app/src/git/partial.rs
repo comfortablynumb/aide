@@ -61,7 +61,7 @@ fn args(parts: &[&str]) -> Vec<String> {
 
 impl Ide {
     /// Runs git in the top folder of the repository, with text to read.
-    fn git_at_root(&self, arguments: &[String], input: Option<&str>) -> Result<String, String> {
+    pub(crate) fn git_at_root(&self, arguments: &[String], input: Option<&str>) -> Result<String, String> {
         let root = self.vcs.root.as_ref().ok_or("this folder is not in a git repository")?;
         let mut spec = CommandSpec::new("git").args(arguments.iter().cloned()).cwd(root);
         spec.input = input.map(|text| text.as_bytes().to_vec());
@@ -74,7 +74,7 @@ impl Ide {
     }
 
     /// A path of the disk from the top folder of the repository.
-    fn repository_path(&self, path: &str) -> Result<String, String> {
+    pub(crate) fn repository_path(&self, path: &str) -> Result<String, String> {
         let root = self.vcs.root.as_ref().ok_or("this folder is not in a git repository")?;
         let inside = path.strip_prefix(root.as_str()).and_then(|rest| rest.strip_prefix('/'));
         inside.map(str::to_string).ok_or_else(|| format!("{path} is outside the repository"))

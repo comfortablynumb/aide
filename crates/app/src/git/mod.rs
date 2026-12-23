@@ -2,6 +2,7 @@
 //! diff of the selected one on the right; the history in a second tab.
 
 mod actions;
+mod commits;
 mod ignore;
 mod keys;
 mod load;
@@ -13,9 +14,10 @@ mod tests;
 
 use crate::panels::{PanelLine, Tone};
 use aide_ui::Rect;
-use aide_vcs::{Change, Commit, DiffRow, LineKind};
+use aide_vcs::{Change, Commit, DiffRow, LineKind, SideRow};
 use std::collections::BTreeSet;
 
+pub use commits::{LogOf, Planning};
 pub(crate) use ignore::unversioned_path;
 pub(crate) use load::Loads;
 pub use operation::{GitJob, GitPick};
@@ -93,6 +95,9 @@ pub struct FileDiff {
     /// The file, from the top folder of the repository.
     pub path: Option<String>,
     pub rows: Vec<DiffRow>,
+    /// The rows with both versions beside each other, when they are
+    /// shown that way.
+    pub sides: Vec<SideRow>,
     /// Said in place of rows: a binary file, a file too large.
     pub note: Option<String>,
     pub added: usize,
@@ -116,16 +121,32 @@ impl FileDiff {
         };
         self.rows.iter().map(|row| PanelLine { text: format!("{}{}", mark(row.kind), row.text), tone: Tone::Normal, location: None }).collect()
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// How many lines the view has.
+    pub fn len(&self) -> usize {
+        if self.sides.is_empty() {
+            self.rows.len()
+        } else {
+            self.sides.len()
+        }
+    }
 }
 
 /// The history: the commits, and the selected one as text.
 #[derive(Debug, Clone, Default)]
 pub struct LogView {
+    pub of: LogOf,
     pub commits: Vec<Commit>,
     pub selected: usize,
     pub lines: Vec<PanelLine>,
     /// False until the commits were asked for.
     pub asked: bool,
+    /// True once git answered.
+    pub read: bool,
 }
 
 pub struct GitUi {
@@ -135,6 +156,8 @@ pub struct GitUi {
     pub share: f32,
     pub list_scroll: usize,
     pub content_scroll: usize,
+    /// Columns the two versions side by side are scrolled to the right.
+    pub content_column: usize,
     /// Key of the selected row of the tree.
     pub selected: Option<String>,
     /// Keys of the closed groups and folders.
@@ -148,6 +171,10 @@ pub struct GitUi {
     pub stale: bool,
     pub diff: FileDiff,
     pub log: LogView,
+    /// The interactive rebase being planned in the Log tab.
+    pub planning: Option<Planning>,
+    /// The commit a new branch is asked for.
+    pub branch_at: Option<String>,
     /// Files a question about rolling back is open for.
     pub rollback: Vec<String>,
     /// The message of the last commit while Commit changes that one.
@@ -169,6 +196,7 @@ impl Default for GitUi {
             share: 0.36,
             list_scroll: 0,
             content_scroll: 0,
+            content_column: 0,
             selected: None,
             collapsed: BTreeSet::new(),
             message: Default::default(),
@@ -177,6 +205,8 @@ impl Default for GitUi {
             stale: true,
             diff: FileDiff::default(),
             log: LogView::default(),
+            planning: None,
+            branch_at: None,
             rollback: Vec::new(),
             amend: None,
             choices: Vec::new(),

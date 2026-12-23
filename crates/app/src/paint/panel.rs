@@ -166,6 +166,10 @@ fn paint_header(ide: &Ide, painter: &mut Painter, header: Rect, active: &str) {
         x += width + 24.0;
     }
 
+    if active == "run" && ide.run.failed_tests() > 0 && ide.run.running.is_none() {
+        paint_failed_tests(ide, painter, (header, x));
+    }
+
     let maximized = ide.dock.area(DockSide::Bottom).maximized;
     let grow = Rect::new(header.right() - 64.0, header.y, 28.0, header.h);
     painter.icon(grow, if maximized { Icon::ChevronDown } else { Icon::ChevronUp }, painter.theme.text_dim);
@@ -174,6 +178,16 @@ fn paint_header(ide: &Ide, painter: &mut Painter, header: Rect, active: &str) {
     let hide = Rect::new(header.right() - 34.0, header.y, 28.0, header.h);
     painter.ui_text_centered(hide, "\u{2014}", painter.theme.text_dim);
     painter.widget(hide, Target::Stripe(active.to_string()), "button", "Hide tool window");
+}
+
+/// The button that runs the failed tests again, behind the tabs.
+fn paint_failed_tests(ide: &Ide, painter: &mut Painter, (header, x): (Rect, f32)) {
+    let count = ide.run.failed_tests();
+    let label = format!("Run {count} Failed {}", if count == 1 { "Test" } else { "Tests" });
+    let area = Rect::new(x + 6.0, header.y + 3.0, painter.ui_width(&label) + 20.0, header.h - 7.0);
+    painter.fill(area, painter.theme.hover);
+    painter.ui_text_centered(area, &label, painter.theme.error);
+    painter.widget(area, Target::Command("run.failed_tests".into()), "button", &label);
 }
 
 pub(super) fn tone_color(painter: &Painter, tone: Tone) -> Color {

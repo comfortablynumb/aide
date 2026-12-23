@@ -96,9 +96,17 @@ pub trait System: Send + Sync {
     fn code_fonts(&self) -> Vec<aide_ui::FontFile> {
         Vec::new()
     }
+    /// Reads an image file. Slow: not for the UI thread.
+    fn decode_image(&self, _bytes: &[u8]) -> Result<aide_gfx::DecodedImage, String> {
+        Err("images cannot be read here".to_string())
+    }
     /// Shows a page in the user's browser.
     fn open_url(&self, _url: &str) -> Result<(), String> {
         Err("no browser can be opened here".to_string())
+    }
+    /// The programs running on this computer.
+    fn processes(&self) -> Vec<crate::processes::ProcessInfo> {
+        Vec::new()
     }
     /// The id of this process.
     fn pid(&self) -> u32 {
@@ -149,6 +157,8 @@ pub(crate) struct TestSystem {
     pub windows: std::sync::Mutex<Vec<u32>>,
     /// The fonts that are installed.
     pub fonts: Vec<aide_ui::FontFile>,
+    /// The programs that run.
+    pub processes: Vec<crate::processes::ProcessInfo>,
     /// The instances whose window was brought to the front.
     pub shown: std::sync::Mutex<Vec<u32>>,
 }
@@ -194,6 +204,19 @@ impl System for TestSystem {
 
     fn code_fonts(&self) -> Vec<aide_ui::FontFile> {
         self.fonts.clone()
+    }
+
+    /// The tests write the size of an image in place of the image.
+    fn decode_image(&self, bytes: &[u8]) -> Result<aide_gfx::DecodedImage, String> {
+        let text = String::from_utf8_lossy(bytes);
+        let size = text.split_once('x').and_then(|(width, height)| Some((width.parse().ok()?, height.parse().ok()?)));
+        let (width, height): (u32, u32) = size.ok_or("no image")?;
+        let picture = aide_ui::Picture::new(width, height, vec![9; (width * height * 4) as usize]).ok_or("empty")?;
+        Ok(aide_gfx::DecodedImage { picture, width, height, format: "TEST".to_string() })
+    }
+
+    fn processes(&self) -> Vec<crate::processes::ProcessInfo> {
+        self.processes.clone()
     }
 
     fn pid(&self) -> u32 {

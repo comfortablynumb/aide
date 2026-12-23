@@ -6,7 +6,7 @@ use crate::ide::Ide;
 use crate::panels::PanelLine;
 use crate::vcs::{diff_line, run_git};
 use aide_process::ProcessHost;
-use aide_vcs::{changes, diff_rows, log_args, parse_log, Commit, DiffRow, FileState, LineKind, Versions};
+use aide_vcs::{changes, diff_rows, parse_log, side_by_side, side_starts, Commit, DiffRow, FileState, LineKind, Versions};
 use aide_workspace::FileSystem;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -44,6 +44,8 @@ struct DiffRequest {
     /// The name the file had in the last commit.
     old_path: String,
     context: Option<usize>,
+    /// Put the two versions beside each other.
+    sides: bool,
     /// States of the index and of the disk, when changes can be staged
     /// one by one.
     parts: Option<(FileState, FileState)>,
@@ -113,9 +115,11 @@ fn load_diff(processes: &dyn ProcessHost, fs: &dyn FileSystem, request: &DiffReq
             let rows = diff_rows(&old, &new, request.context);
             let count = |kind: LineKind| rows.iter().filter(|row| row.kind == kind).count();
             let note = rows.is_empty().then(|| "The text of the file is the same as in the last commit".to_string());
-            let (changes, starts) = (changes(&old, &new), starts_of(&rows));
+            let sides = if request.sides { side_by_side(&rows) } else { Vec::new() };
+            let starts = if request.sides { side_starts(&sides) } else { starts_of(&rows) };
+            let changes = changes(&old, &new);
             let staged = staged_of(processes, request, (&old, &new), changes.len());
-            FileDiff { path, added: count(LineKind::Added), removed: count(LineKind::Removed), note, rows, changes, starts, staged }
+            FileDiff { path, added: count(LineKind::Added), removed: count(LineKind::Removed), note, rows, sides, changes, starts, staged }
         }
     }
 }
@@ -152,12 +156,28 @@ impl Ide {
         let entry = self.vcs.status.entries.iter().find(|entry| entry.path == path)?;
         let old_path = entry.renamed_from.clone().unwrap_or_else(|| path.clone());
         let parts = super::partial::has_parts(entry).then_some((entry.staged, entry.unstaged));
-        Some(DiffRequest { root, path, old_path, context: self.diff_context(), parts })
+        Some(DiffRequest { root, path, old_path, context: self.diff_context(), sides: self.git_side_by_side(), parts })
     }
 
     /// Unchanged lines around each change in the diff; `None` is all.
     pub(super) fn diff_context(&self) -> Option<usize> {
         (!self.vcs.ui.whole_file).then_some(CONTEXT)
+    }
+
+    /// Whether the diff has the two versions beside each other.
+    pub(crate) fn git_side_by_side(&self) -> bool {
+        self.settings.user.git.side_by_side.unwrap_or(false)
+    }
+
+    /// Changes between one column and two; it is kept for the next time.
+    pub fn toggle_git_sides(&mut self) -> Result<bool, String> {
+        let on = !self.git_side_by_side();
+        self.settings.user.git.side_by_side = Some(on);
+        let ui = &mut self.vcs.ui;
+        (ui.content_scroll, ui.content_column, ui.stale) = (0, 0, true);
+        self.request_redraw();
+        self.save_user_settings()?;
+        Ok(on)
     }
 
     /// Reads the diff of the selected file again; nothing is shown when
@@ -182,14 +202,14 @@ impl Ide {
         self.vcs.ui.log.asked = true;
 
         if let Some(root) = self.vcs.root.clone() {
-            self.spawn_git_load(move |processes, _| Loaded::Commits(parse_log(&run_git(processes, &root, &log_args(LOG_LIMIT, None)).unwrap_or_default())));
+            let args = self.vcs.ui.log.of.args(LOG_LIMIT);
+            self.spawn_git_load(move |processes, _| Loaded::Commits(parse_log(&run_git(processes, &root, &args).unwrap_or_default())));
         }
     }
 
     /// Reads what the selected commit changed.
     pub(crate) fn load_git_commit(&mut self) {
-        let log = &self.vcs.ui.log;
-        let Some((root, hash)) = self.vcs.root.clone().zip(log.commits.get(log.selected).map(|commit| commit.hash.clone())) else {
+        let Some((root, hash)) = self.vcs.root.clone().zip(self.selected_commit().map(|commit| commit.hash.clone())) else {
             self.vcs.ui.log.lines.clear();
             return;
         };
@@ -225,6 +245,7 @@ impl Ide {
                     let log = &mut self.vcs.ui.log;
                     log.selected = log.selected.min(commits.len().saturating_sub(1));
                     log.commits = commits;
+                    log.read = true;
                     self.load_git_commit();
                 }
                 Loaded::Job(result) => self.finish_git(result),

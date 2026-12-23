@@ -8,6 +8,9 @@ use crate::util::rows_in;
 use aide_ui::{Key, KeyPress};
 use aide_vcs::ChangeNode;
 
+/// Columns one press of Left or Right moves the text side by side.
+const COLUMN_STEP: isize = 8;
+
 impl Ide {
     /// Keys of the Git tool window; false when the key is not its own
     /// (function keys and shortcuts go on to the keymap).
@@ -19,6 +22,7 @@ impl Ide {
         let ui = &self.vcs.ui;
         let used = match (ui.typing, ui.pane) {
             (true, _) => self.git_message_key(press),
+            (false, GitPane::List) if self.plan_key(press) => true,
             (false, _) if press.modifiers.is_command() => false,
             (false, GitPane::Content) => self.git_content_key(press),
             (false, GitPane::List) => self.git_list_key(press),
@@ -59,6 +63,10 @@ impl Ide {
             Key::Home => self.vcs.ui.content_scroll = 0,
             Key::End => self.vcs.ui.content_scroll = usize::MAX,
             Key::Tab => self.vcs.ui.pane = GitPane::List,
+            Key::Left | Key::Right if !self.vcs.ui.diff.sides.is_empty() && self.vcs.ui.tab == GitTab::Changes => {
+                let column = &mut self.vcs.ui.content_column;
+                *column = column.saturating_add_signed(if press.key == Key::Right { COLUMN_STEP } else { -COLUMN_STEP });
+            }
             _ => return false,
         }
 
@@ -101,8 +109,9 @@ impl Ide {
         };
 
         if self.vcs.ui.tab == GitTab::Log {
-            let log = &self.vcs.ui.log;
-            return self.select_git_commit(moved(Some(log.selected), log.commits.len()));
+            let ui = &self.vcs.ui;
+            let selected = ui.planning.as_ref().map_or(ui.log.selected, |planning| planning.selected);
+            return self.select_git_commit(moved(Some(selected), self.git_commit_count()));
         }
 
         let rows = self.git_rows();

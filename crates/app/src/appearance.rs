@@ -6,6 +6,9 @@ use aide_ui::{FontFile, Theme};
 use aide_workspace::CodeFont;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
+/// The themes to choose from; the last one is dark or light as the system.
+pub(crate) const THEMES: [&str; 3] = ["dark", "light", SYSTEM];
+const SYSTEM: &str = "system";
 /// How the font that needs no choice is shown.
 const DEFAULT_FONT: &str = "Default";
 
@@ -25,10 +28,32 @@ impl FontCatalog {
 }
 
 impl Ide {
-    /// Name of the theme in effect; one that does not exist means dark.
+    /// Name of the chosen theme; one that does not exist means dark.
     pub(crate) fn theme_name(&self) -> &'static str {
         let chosen = self.settings.user.theme.as_deref();
-        Theme::NAMES.into_iter().find(|name| Some(*name) == chosen).unwrap_or(Theme::NAMES[0])
+        THEMES.into_iter().find(|name| Some(*name) == chosen).unwrap_or(THEMES[0])
+    }
+
+    /// Whether the title bar is light; `None` when that follows the system.
+    pub(crate) fn title_bar_light(&self) -> Option<bool> {
+        (self.theme_name() != SYSTEM).then(|| self.theme.is_light())
+    }
+
+    /// Takes note of the colours of the system, and follows them when that
+    /// is what was chosen.
+    pub(crate) fn system_theme(&mut self, light: bool) {
+        self.os.light = light;
+        self.apply_theme();
+    }
+
+    fn apply_theme(&mut self) {
+        let name = match self.theme_name() {
+            SYSTEM if self.os.light => "light",
+            SYSTEM => "dark",
+            name => name,
+        };
+        self.theme = Theme::named(name);
+        self.request_redraw();
     }
 
     pub(crate) fn font_label(&self) -> String {
@@ -37,9 +62,8 @@ impl Ide {
 
     /// Takes over the theme and the font of the user settings.
     pub(crate) fn apply_appearance(&mut self) {
-        self.theme = Theme::named(self.theme_name());
         self.apply_font();
-        self.request_redraw();
+        self.apply_theme();
     }
 
     fn apply_font(&mut self) {
@@ -102,8 +126,8 @@ impl Ide {
     }
 
     pub fn set_theme(&mut self, name: &str) -> Result<(), String> {
-        if !Theme::NAMES.contains(&name) {
-            return Err(format!("unknown theme `{name}`; choose one of {}", Theme::NAMES.join(", ")));
+        if !THEMES.contains(&name) {
+            return Err(format!("unknown theme `{name}`; choose one of {}", THEMES.join(", ")));
         }
 
         self.settings.user.theme = Some(name.to_string());
@@ -114,7 +138,7 @@ impl Ide {
 
     /// The next theme of the list, or the one before.
     pub(crate) fn step_theme(&mut self, forward: bool) -> Result<(), String> {
-        self.set_theme(crate::prefs::cycle(&Theme::NAMES, self.theme_name(), forward))
+        self.set_theme(crate::prefs::cycle(&THEMES, self.theme_name(), forward))
     }
 
     /// Families that can be chosen, once they were looked for.
@@ -200,6 +224,19 @@ mod tests {
         let saved = ide.services.fs.read_to_string("/user/settings.toml").unwrap();
         assert!(saved.contains("theme = \"light\""), "{saved}");
         assert!(self::ide(&saved).0.theme.is_light());
+    }
+
+    #[test]
+    fn the_theme_follows_the_system_when_that_is_chosen() {
+        let (mut ide, _) = ide("theme = \"system\"\n");
+        assert!(!ide.theme.is_light() && ide.title_bar_light().is_none());
+        ide.system_theme(true);
+        assert!(ide.theme.is_light());
+        ide.set_theme("dark").unwrap();
+        ide.system_theme(true);
+        assert_eq!((ide.theme.is_light(), ide.title_bar_light()), (false, Some(false)), "a theme that was chosen stays");
+        ide.set_theme("system").unwrap();
+        assert!(ide.theme.is_light());
     }
 
     #[test]

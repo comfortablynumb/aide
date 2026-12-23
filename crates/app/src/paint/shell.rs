@@ -209,9 +209,11 @@ fn paint_status(ide: &Ide, painter: &mut Painter, bar: Rect) {
     painter.scene.node("status", &ide.status, bar);
     let right = paint_memory(ide, painter, bar);
     let right = paint_update(ide, painter, (bar, right));
-    let Some((document, view)) = ide.editors.active_document().zip(ide.editors.active_view()) else {
+    let shown = ide.editors.active_document().filter(|document| !document.is_picture());
+    let Some((document, view)) = shown.zip(ide.editors.active_view()) else {
         return;
     };
+
     let point = document.rope().offset_to_point(view.selections.primary().head);
     let carets = view.selections.len();
     let mut parts = vec![format!("{}:{}", point.line + 1, point.column + 1)];

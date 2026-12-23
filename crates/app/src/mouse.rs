@@ -72,7 +72,13 @@ impl Ide {
 
     /// The wheel turned sideways over an editor.
     pub(crate) fn scroll_sideways(&mut self, position: Point, delta: isize) {
-        let index = match self.target_at(position) {
+        let target = self.target_at(position);
+
+        if target == Some(Target::PictureArea) {
+            return self.pan_picture(delta, 0);
+        }
+
+        let index = match target {
             Some(Target::EditorText | Target::Gutter(_) | Target::ChangeMark(_)) => self.editors.active,
             Some(Target::OtherPane) => self.editors.split.map(|split| split.other),
             _ => None,
@@ -94,9 +100,13 @@ impl Ide {
         Some(wraps)
     }
 
-    /// Makes the code larger or smaller, for this window; `None` returns
+    /// Makes the code (or the picture in view) larger or smaller, for this window; `None` returns
     /// to the size of the settings.
     pub fn zoom(&mut self, steps: Option<f32>) {
+        if self.zoom_picture(steps) {
+            return;
+        }
+
         self.input.zoom = steps.map_or(0.0, |steps| self.input.zoom + steps);
         let size = self.code_size();
         self.input.zoom = if self.input.zoom == 0.0 { 0.0 } else { size - self.configured_code_size() };

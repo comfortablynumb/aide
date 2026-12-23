@@ -186,7 +186,7 @@ impl<A: WindowApp> Runner<A> {
         };
         let (width, height, scale) = (dialog.surface_config.width, dialog.surface_config.height, dialog.scale());
         let frame = self.app.dialog_frame(Point::new(width as f32 / scale, height as f32 / scale));
-        let content = FrameContent { rects: frame.rects, texts: frame.texts, clear: frame.clear };
+        let content = FrameContent { rects: frame.rects, texts: frame.texts, pictures: frame.pictures, clear: frame.clear };
         let Some(texture) = acquire(&dialog.surface, &dialog.surface_config, (&main.gpu.device, &dialog.window)) else {
             return Ok(());
         };

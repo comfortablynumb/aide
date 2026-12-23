@@ -2,7 +2,7 @@
 //! menu, and what agents use to read and drive it.
 
 use super::resolve_path;
-use crate::debug::{DebugView, TreeKind, TreeLine};
+use crate::debug::{DebugView, Exceptions, TreeKind, TreeLine};
 use crate::ide::Ide;
 use crate::popup::PopupMode;
 use aide_tools::{JsonSchema, Level, NoArgs, Registry, ToolError, ToolSpec};
@@ -14,6 +14,46 @@ pub fn register(registry: &mut Registry<Ide>) {
     register_tree_commands(registry);
     register_tree_tools(registry);
     register_thread_tools(registry);
+    register_attach(registry);
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct AttachArgs {
+    /// Id from `debug.processes`. Left out, the list of running programs opens.
+    pid: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ExceptionArgs {
+    /// `uncaught`, `all` or `off`. Left out, it goes to the next of them.
+    stop_at: Option<String>,
+}
+
+/// Debugging a running program, and stopping at panics.
+fn register_attach(registry: &mut Registry<Ide>) {
+    let list = ToolSpec::new("debug.processes", Level::Read, "The running programs the debugger can attach to: id, name and program file.");
+    registry.add(list, |ide: &mut Ide, _: NoArgs| Ok(ide.attachable()));
+    let attach = "Debugs a program that runs already. Stopping the debugger lets it run on. Does not wait.";
+    registry.add(ToolSpec::new("debug.attach", Level::Execute, attach).command("Attach to Process..."), |ide: &mut Ide, args: AttachArgs| {
+        ide.request_redraw();
+
+        match args.pid {
+            Some(pid) => ide.attach_to(pid).map_err(ToolError::failed),
+            None => {
+                ide.choose_process();
+                Ok(())
+            }
+        }
+    });
+    let exceptions = "Chooses when panics and exceptions stop the debugged program: `uncaught`, `all` or `off`. Returns the choice.";
+    let spec = ToolSpec::new("debug.exceptions", Level::Edit, exceptions).command("Stop at Panics and Exceptions: Next Choice");
+    registry.add(spec, |ide: &mut Ide, args: ExceptionArgs| {
+        let result = match args.stop_at {
+            Some(name) => Exceptions::named(&name).ok_or_else(|| format!("`{name}` is not uncaught, all or off")).and_then(|choice| ide.set_exceptions(choice)),
+            None => ide.step_exceptions(true),
+        };
+        result.map(|_| ide.exceptions().name()).map_err(ToolError::failed)
+    });
 }
 
 fn command(registry: &mut Registry<Ide>, name: &str, title: &str, run: fn(&mut Ide) -> Result<(), String>) {

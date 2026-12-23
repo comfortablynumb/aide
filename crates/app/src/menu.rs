@@ -116,6 +116,26 @@ const CHANGE_MENU: [(&str, &str, bool); 7] = [
     ("Refresh", "vcs.refresh", true),
 ];
 
+/// What the right button offers on a commit, and on one of the plan of an
+/// interactive rebase.
+const COMMIT_MENU: [(&str, &str, bool); 6] = [
+    ("Cherry-Pick", "vcs.cherry_pick", false),
+    ("Revert Commit", "vcs.revert", false),
+    ("New Branch from Here...", "vcs.branch_from_commit", true),
+    ("Interactive Rebase from Here...", "vcs.rebase_plan", false),
+    ("Copy Hash", "vcs.copy_hash", true),
+    ("Refresh", "vcs.refresh", false),
+];
+const PLAN_MENU: [(&str, &str, bool); 7] = [
+    ("Pick (P)", "vcs.rebase_pick", false),
+    ("Reword... (R)", "vcs.rebase_reword", false),
+    ("Squash into the One Above (S)", "vcs.rebase_squash", false),
+    ("Fixup: Squash without Its Message (F)", "vcs.rebase_fixup", false),
+    ("Drop (D)", "vcs.rebase_drop", false),
+    ("Move Up (Alt+Up)", "vcs.rebase_up", true),
+    ("Move Down (Alt+Down)", "vcs.rebase_down", false),
+];
+
 /// What the mark of a changed line offers; the commands act on the change
 /// at the caret, which is put there.
 const MARK_MENU: [(&str, &str, bool); 6] = [
@@ -128,7 +148,7 @@ const MARK_MENU: [(&str, &str, bool); 6] = [
 ];
 
 /// What the right button offers over the text of the editor.
-const EDITOR_MENU: [(&str, &str, bool); 17] = [
+const EDITOR_MENU: [(&str, &str, bool); 18] = [
     ("Cut", "editor.cut", false),
     ("Copy", "editor.copy", false),
     ("Paste", "editor.paste", false),
@@ -144,6 +164,7 @@ const EDITOR_MENU: [(&str, &str, bool); 17] = [
     ("Reformat Code", "editor.reformat", false),
     ("Organize Imports", "refactor.organize_imports", false),
     ("Comment with Line Comment", "editor.toggle_line_comment", false),
+    ("Surround With...", "editor.surround_with", false),
     ("Run to Cursor", "debug.run_to_cursor", true),
     ("Select in Project Tree", "window.show_project", true),
 ];
@@ -291,6 +312,12 @@ impl Ide {
             self.menu = Some(ContextMenu::new(origin, &rows));
             self.request_redraw();
         }
+    }
+
+    /// Opens the menu of a commit, which becomes the selected one.
+    pub(crate) fn open_commit_menu(&mut self, origin: Point, index: usize) {
+        self.select_git_commit(index);
+        self.open_menu(origin, if self.vcs.ui.planning.is_some() { &PLAN_MENU } else { &COMMIT_MENU });
     }
 
     /// Opens the menu of an editor tab, which becomes the active tab.

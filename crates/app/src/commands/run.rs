@@ -30,6 +30,11 @@ fn register_commands(registry: &mut Registry<Ide>) {
     command(registry, "run.run", "Run", |ide| start_current(ide, None));
     command(registry, "run.build", "Build Project", |ide| start_current(ide, Some(Action::Build)));
     command(registry, "run.test", "Run All Tests", |ide| start_current(ide, Some(Action::Test)));
+    command(registry, "run.failed_tests", "Run Failed Tests", |ide| {
+        let config = ide.failed_tests_config().map_err(ToolError::failed)?;
+        ide.start_config(config);
+        Ok(())
+    });
     command(registry, "run.current_file", "Run Current File", run_current_file);
     let stop = ToolSpec::new("run.stop", Level::Execute, "Stops the running program or build.").command("Stop");
     registry.add(stop, |ide: &mut Ide, _: NoArgs| {
@@ -37,17 +42,7 @@ fn register_commands(registry: &mut Registry<Ide>) {
         ide.stop_debug();
         Ok(())
     });
-    let menu = "Opens the list under the run configuration selector of the toolbar: every configuration by name, the one in use ticked, \
-                and Edit Configurations... at the end. Choosing one makes it the one Run, Debug and Build use.";
-    registry.add(ToolSpec::new("run.configuration_menu", Level::Edit, menu).command("Select Run Configuration..."), |ide: &mut Ide, _: NoArgs| {
-        ide.open_config_menu();
-        Ok(())
-    });
-    let select = ToolSpec::new("run.select_configuration", Level::Edit, "Opens the run configuration chooser.").command("Run...");
-    registry.add(select, |ide: &mut Ide, _: NoArgs| {
-        super::open_popup(ide, PopupMode::Configs);
-        Ok(())
-    });
+    register_selection(registry);
 
     for (id, title) in [("run", "Run"), ("problems", "Problems")] {
         let spec = ToolSpec::new(format!("window.toggle_{id}"), Level::Edit, format!("Shows or hides the {title} tool window."))
@@ -73,6 +68,21 @@ fn register_commands(registry: &mut Registry<Ide>) {
         ToolSpec::new("panel.activate", Level::Edit, "Jumps to the source position of the selected tool window row.").command("Tool Window: Jump to Source");
     registry.add(activate, |ide: &mut Ide, _: NoArgs| {
         ide.activate_panel_selection();
+        Ok(())
+    });
+}
+
+/// Choosing the run configuration.
+fn register_selection(registry: &mut Registry<Ide>) {
+    let menu = "Opens the list under the run configuration selector of the toolbar: every configuration by name, the one in use ticked, \
+                and Edit Configurations... at the end. Choosing one makes it the one Run, Debug and Build use.";
+    registry.add(ToolSpec::new("run.configuration_menu", Level::Edit, menu).command("Select Run Configuration..."), |ide: &mut Ide, _: NoArgs| {
+        ide.open_config_menu();
+        Ok(())
+    });
+    let select = ToolSpec::new("run.select_configuration", Level::Edit, "Opens the run configuration chooser.").command("Run...");
+    registry.add(select, |ide: &mut Ide, _: NoArgs| {
+        super::open_popup(ide, PopupMode::Configs);
         Ok(())
     });
 }
@@ -170,6 +180,8 @@ struct StartArgs {
 struct TestArgs {
     /// Name of one test function; all tests when omitted.
     name: Option<String>,
+    /// Only the tests that failed in the last run.
+    failed: Option<bool>,
     /// File containing the test, needed to pick its package when `name` is set.
     path: Option<String>,
 }
@@ -261,7 +273,11 @@ fn register_run_tools(registry: &mut Registry<Ide>) {
         let config = pick(ide, args.config.as_deref(), Some(Action::Build))?;
         Ok(run_outcome(ide, config, args.wait.unwrap_or(true), args.tail.unwrap_or(DEFAULT_TAIL)))
     });
-    let test = ToolSpec::new("test.run", Level::Execute, "Runs all tests, or one test function by name, and returns per-test results.");
+    let test = ToolSpec::new(
+        "test.run",
+        Level::Execute,
+        "Runs all tests, one test function by name, or those that failed last (`failed`), and returns per-test results.",
+    );
     registry.add_outcome(test, |ide: &mut Ide, args: TestArgs| {
         let config = test_config(ide, &args)?;
         Ok(run_outcome(ide, config, true, DEFAULT_TAIL))
@@ -274,6 +290,10 @@ fn register_run_tools(registry: &mut Registry<Ide>) {
 }
 
 fn test_config(ide: &Ide, args: &TestArgs) -> Result<RunConfig, ToolError> {
+    if args.failed == Some(true) {
+        return ide.failed_tests_config().map_err(ToolError::failed);
+    }
+
     let Some(name) = &args.name else {
         return pick(ide, None, Some(Action::Test));
     };

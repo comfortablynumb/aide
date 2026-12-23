@@ -60,6 +60,12 @@ pub fn side_by_side(rows: &[DiffRow]) -> Vec<SideRow> {
     sides
 }
 
+/// The rows at which a group of changed lines starts.
+pub fn side_starts(sides: &[SideRow]) -> Vec<usize> {
+    let changed = |row: &SideRow| row.left != row.right;
+    (0..sides.len()).filter(|at| changed(&sides[*at]) && (*at == 0 || !changed(&sides[at - 1]))).collect()
+}
+
 /// The characters of each of two lines between what they have in common
 /// at the start and at the end.
 pub fn changed_part(old: &str, new: &str) -> (Range<usize>, Range<usize>) {

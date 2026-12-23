@@ -256,6 +256,10 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
 
 /// Paints one editor pane.
 fn paint_frame(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
+    if let Some(view) = ide.editors.pictures.of(frame.doc) {
+        return super::pictures::paint(painter, frame.area, (view, frame.primary));
+    }
+
     paint_rulers(frame, painter);
     super::conflicts::paint_tints(ide, frame, painter);
     paint_current_line(frame, painter);
@@ -278,6 +282,7 @@ fn paint_frame(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
         paint_inline_values(ide, frame, painter);
         let track = Rect::new(frame.area.right() - SCROLLBAR_WIDTH, frame.area.y, SCROLLBAR_WIDTH, frame.area.h);
         painter.scene.hit(track, Target::Scrollbar);
+        paint_minimap(ide, painter);
     }
 
     painter.scene.node(if frame.primary { "editor" } else { "editor-split" }, name, frame.text);
@@ -689,6 +694,19 @@ fn paint_carets(frame: &EditorFrame, painter: &mut Painter) {
             painter.scene.caret = Some(caret);
         }
     }
+}
+
+/// The minimap, and which part of it the editor shows.
+fn paint_minimap(ide: &Ide, painter: &mut Painter) {
+    let Some(((strip, spread), picture)) = ide.geometry.minimap.zip(ide.minimap_spread()).zip(ide.editors.minimap.picture()) else {
+        return;
+    };
+    painter.fill(strip, painter.theme.editor_bg);
+    painter.fill(Rect::new(strip.x, strip.y, 1.0, strip.h), painter.theme.border);
+    painter.fill(spread.slider, painter.theme.hover);
+    painter.scene.picture((Rect::new(strip.x, strip.y, picture.width as f32, picture.height as f32), strip), picture, false);
+    painter.scene.hit(strip, Target::Minimap);
+    painter.scene.node("minimap", "The whole file in small", strip);
 }
 
 fn paint_scrollbar(frame: &EditorFrame, painter: &mut Painter) {

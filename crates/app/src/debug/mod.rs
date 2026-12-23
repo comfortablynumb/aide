@@ -1,8 +1,10 @@
 //! Debugging through a debug adapter: session lifecycle and breakpoints.
 
 mod adapter;
+mod attach;
 mod control;
 mod events;
+mod exceptions;
 mod hover;
 mod inline;
 mod offer;
@@ -17,6 +19,7 @@ mod ui;
 mod watches;
 
 pub use adapter::choose_adapter;
+pub use exceptions::Exceptions;
 pub use inline::InlineValue;
 pub use offer::{Offer, OfferInfo};
 pub use remedy::Remedy;
@@ -70,7 +73,7 @@ fn launch_spec(adapter: &adapter::Adapter, config: &RunConfig) -> LaunchSpec {
         (true, None) => (built, Some("exec".to_string())),
         (false, _) => (built, None),
     };
-    LaunchSpec { adapter_id: adapter.id.clone(), program, args: step.args, cwd: step.cwd, mode }
+    LaunchSpec { adapter_id: adapter.id.clone(), program, args: step.args, cwd: step.cwd, mode, attach: None }
 }
 
 /// Folder to start the adapter in. Delve builds the package itself and
@@ -150,6 +153,8 @@ pub struct DebugState {
     pub inline: Vec<InlineValue>,
     pub ui: DebugUi,
     pub console: Vec<String>,
+    /// The running programs, while one is chosen to attach to.
+    pub(crate) processes: Vec<crate::processes::ProcessInfo>,
     pub exit_code: Option<i64>,
     /// Counts stops and session ends; tools wait for it to change.
     pub stops: u64,
@@ -191,6 +196,7 @@ impl Default for DebugState {
             inline: Vec::new(),
             ui: DebugUi::default(),
             console: Vec::new(),
+            processes: Vec::new(),
             exit_code: None,
             stops: 0,
             loading: Loading::default(),
@@ -348,8 +354,13 @@ impl Ide {
         }
     }
 
+    /// The adapter command of the settings, if one is given.
+    pub(crate) fn debug_adapter_setting(&self) -> Option<Vec<String>> {
+        self.settings.project.debug.adapter.clone().or_else(|| self.settings.user.debug.adapter.clone())
+    }
+
     fn launch_debugger(&mut self, config: RunConfig) -> Result<(), String> {
-        let custom = self.settings.project.debug.adapter.clone().or_else(|| self.settings.user.debug.adapter.clone());
+        let custom = self.debug_adapter_setting();
         self.debug.offer = None;
         self.debug.last = Some(config.clone());
         let chosen = choose_adapter(custom.as_deref(), config.toolchain, self.services.processes.as_ref());
@@ -363,6 +374,11 @@ impl Ide {
         self.with_lldb_python(&mut adapter);
         let launch = launch_spec(&adapter, &config);
         adapter.command.cwd = adapter_folder(&launch).or(adapter.command.cwd);
+        self.start_session(adapter, launch, config.name)
+    }
+
+    /// Starts `adapter` and tells it what to debug.
+    pub(crate) fn start_session(&mut self, adapter: adapter::Adapter, launch: LaunchSpec, name: String) -> Result<(), String> {
         let processes = &self.services.processes;
         let started = if adapter.serves { processes.spawn_serving(&adapter.command) } else { processes.spawn(&adapter.command) };
         let child = started.map_err(|error| format!("could not start {}: {error}", adapter.id))?;
@@ -384,9 +400,9 @@ impl Ide {
             }),
         ));
         let session = DebugSession::new(Box::new(StreamOutbox(stream.clone())), launch);
-        self.debug.print(&format!("Debugging {} with {}", config.name, adapter.id));
-        self.set_status(format!("Debugging {}", config.name));
-        self.debug.active = Some(Active { session, stream, name: config.name, adapter: adapter.id, answered: false });
+        self.debug.print(&format!("Debugging {name} with {}", adapter.id));
+        self.set_status(format!("Debugging {name}"));
+        self.debug.active = Some(Active { session, stream, name, adapter: adapter.id, answered: false });
         self.dock.show("debug");
         Ok(())
     }

@@ -63,8 +63,8 @@ impl Ide {
         let ui = &self.vcs.ui;
 
         match ui.tab {
-            GitTab::Changes => (self.git_rows().len(), ui.diff.rows.len()),
-            GitTab::Log => (ui.log.commits.len(), ui.log.lines.len()),
+            GitTab::Changes => (self.git_rows().len(), ui.diff.len()),
+            GitTab::Log => (self.git_commit_count(), ui.log.lines.len()),
             GitTab::Output => (0, self.git_lines().len()),
         }
     }
@@ -184,14 +184,25 @@ impl Ide {
         }
     }
 
+    /// Commits listed on the Log tab: all of them, or those of the plan.
+    pub(super) fn git_commit_count(&self) -> usize {
+        let ui = &self.vcs.ui;
+        ui.planning.as_ref().map_or(ui.log.commits.len(), |planning| planning.plan.commits.len())
+    }
+
     pub(crate) fn select_git_commit(&mut self, index: usize) {
         self.focus_git(GitPane::List);
         let visible = rows_in(self.vcs.ui.rects.list, self.metrics.row);
         let ui = &mut self.vcs.ui;
         ui.list_scroll = reveal(ui.list_scroll, index, visible);
 
-        if ui.log.selected != index {
-            ui.log.selected = index;
+        let selected = match &mut ui.planning {
+            Some(planning) => &mut planning.selected,
+            None => &mut ui.log.selected,
+        };
+
+        if *selected != index {
+            *selected = index;
             ui.content_scroll = 0;
             self.load_git_commit();
         }
@@ -243,7 +254,10 @@ impl Ide {
 
     /// The wheel over a part of the window scrolls the half it is in.
     pub(crate) fn scroll_git_at(&mut self, target: &Target, delta: isize) {
-        let list = matches!(target, Target::GitRow(_) | Target::GitArrow(_) | Target::GitCheck(_) | Target::GitCommitRow(_) | Target::GitMessage);
+        let list = matches!(
+            target,
+            Target::GitRow(_) | Target::GitArrow(_) | Target::GitCheck(_) | Target::GitCommitRow(_) | Target::GitPlanStep(_) | Target::GitMessage
+        );
         let pane = if list || *target == Target::GitPane(GitPane::List) { GitPane::List } else { GitPane::Content };
         self.scroll_git(pane, delta);
     }

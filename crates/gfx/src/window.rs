@@ -7,7 +7,7 @@ use crate::pacer::FramePacer;
 use crate::readback::encode_png;
 use crate::renderer::{FrameContent, FrameInfo, SceneRenderer, TARGET_FORMAT};
 use crate::starter::OpenedGpu;
-use aide_ui::{Color, DrawRect, DrawText, InputEvent, Key, KeyPress, Modifiers, MouseButton, Point, Rect, TextMeasurer};
+use aide_ui::{Color, DrawPicture, DrawRect, DrawText, InputEvent, Key, KeyPress, Modifiers, MouseButton, Point, Rect, TextMeasurer};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -16,7 +16,7 @@ use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, Ime, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
-use winit::window::{Window, WindowId};
+use winit::window::{Theme, Window, WindowId};
 
 const MULTI_CLICK: Duration = Duration::from_millis(400);
 
@@ -48,6 +48,7 @@ impl WindowConfig {
 pub struct Frame<'a> {
     pub rects: &'a [DrawRect],
     pub texts: &'a [DrawText],
+    pub pictures: &'a [DrawPicture],
     pub clear: Color,
 }
 
@@ -102,10 +103,14 @@ pub trait WindowApp {
     /// Called when a frame of the main window reached the screen.
     fn frame_presented(&mut self, _times: FrameTimes) {}
     fn title(&self) -> String;
-    /// Whether the app is drawn dark on light: the title bar follows.
-    fn is_light(&self) -> bool {
-        false
+    /// Whether the title bar is light or dark; `None` leaves it to the
+    /// system, whose choice [`WindowApp::system_theme`] is told.
+    fn title_bar_light(&self) -> Option<bool> {
+        None
     }
+    /// Whether the system is set to light colours, at the start and when
+    /// the user changes it.
+    fn system_theme(&mut self, _light: bool) {}
     /// The window's close button was pressed; [`WindowApp::should_exit`]
     /// says when the window may go.
     fn close_requested(&mut self);
@@ -125,12 +130,16 @@ pub trait WindowApp {
 }
 
 impl WindowState {
-    /// Gives the title bar the brightness of what is below it.
-    fn show_theme(&mut self, light: bool) {
-        if self.light != Some(light) {
-            self.light = Some(light);
-            self.window.set_theme(Some(if light { winit::window::Theme::Light } else { winit::window::Theme::Dark }));
+    /// Gives the title bar the brightness the app asks for. When that is
+    /// left to the system from now on, returns what the system has.
+    fn show_theme(&mut self, light: Option<bool>) -> Option<bool> {
+        if self.light == Some(light) {
+            return None;
         }
+
+        self.light = Some(light);
+        self.window.set_theme(light.map(|light| if light { Theme::Light } else { Theme::Dark }));
+        self.window.theme().filter(|_| light.is_none()).map(|theme| theme == Theme::Light)
     }
 
     /// Gives the mouse pointer the shape the app asks for.
@@ -173,7 +182,8 @@ pub(crate) struct WindowState {
     clicks: ClickTracker,
     shift_alone: bool,
     title: String,
-    light: Option<bool>,
+    /// What the title bar was given last.
+    light: Option<Option<bool>>,
     /// When frames are painted.
     pacer: FramePacer,
     pub(crate) window: Arc<Window>,
@@ -336,7 +346,10 @@ impl<A: WindowApp> Runner<A> {
             state.title = title;
         }
 
-        state.show_theme(self.app.is_light());
+        if let Some(light) = state.show_theme(self.app.title_bar_light()) {
+            self.app.system_theme(light);
+        }
+
         state.show_pointer(self.app.pointer());
 
         // A change is painted right away, or (when a frame was shown a
@@ -359,7 +372,7 @@ impl<A: WindowApp> Runner<A> {
         let started = Instant::now();
         let frame = self.app.frame(state.logical_size());
         let built = Instant::now();
-        let content = FrameContent { rects: frame.rects, texts: frame.texts, clear: frame.clear };
+        let content = FrameContent { rects: frame.rects, texts: frame.texts, pictures: frame.pictures, clear: frame.clear };
         let Some(surface_texture) = acquire(&state.surface, &state.surface_config, (&state.gpu.device, &state.window)) else {
             return Ok(());
         };
@@ -387,6 +400,20 @@ impl<A: WindowApp> Runner<A> {
         }
 
         self.redraw_dialog()
+    }
+
+    /// The user changed the colours of the system, which may have given
+    /// the title bar those as well.
+    fn on_theme(&mut self, light: bool) {
+        let Some(state) = &mut self.state else {
+            return;
+        };
+
+        match self.app.title_bar_light() {
+            None => self.app.system_theme(light),
+            Some(own) if own != light => state.light = None,
+            Some(_) => {}
+        }
     }
 
     pub(crate) fn on_key(&mut self, event: winit::event::KeyEvent) {
@@ -553,6 +580,7 @@ impl<A: WindowApp> Runner<A> {
                 }
             }
             WindowEvent::Resized(size) => self.on_resize(size.width, size.height),
+            WindowEvent::ThemeChanged(theme) => self.on_theme(theme == Theme::Light),
             WindowEvent::ScaleFactorChanged { .. } => self.on_scale_changed(),
             WindowEvent::ModifiersChanged(modifiers) => self.set_modifiers(modifiers.state()),
             WindowEvent::KeyboardInput { event, .. } => self.on_key(event),

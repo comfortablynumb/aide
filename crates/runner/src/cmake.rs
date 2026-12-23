@@ -31,11 +31,19 @@ pub fn configs(dir: &str, fs: &dyn FileSystem) -> Vec<RunConfig> {
 
 /// Asks CMake to write the codemodel on its next configure run.
 pub fn request_codemodel(dir: &str, fs: &dyn FileSystem) {
-    let query_dir = format!("{dir}/{BUILD_DIR}/.cmake/api/v1/query");
+    request_codemodel_in(&format!("{dir}/{BUILD_DIR}"), fs);
+}
 
-    if fs.create_dir_all(&query_dir).is_ok() {
-        let _ = fs.write(&format!("{dir}/{BUILD_DIR}/{QUERY}"), b"");
+/// The same for the build tree at `build_dir`.
+pub(crate) fn request_codemodel_in(build_dir: &str, fs: &dyn FileSystem) {
+    if fs.create_dir_all(&format!("{build_dir}/.cmake/api/v1/query")).is_ok() {
+        let _ = fs.write(&format!("{build_dir}/{QUERY}"), b"");
     }
+}
+
+/// The programs that the build tree at `build_dir` makes.
+pub(crate) fn programs_in(dir: &str, build_dir: &str, fs: &dyn FileSystem) -> Vec<String> {
+    executables(dir, build_dir, fs).into_iter().map(|executable| executable.program).collect()
 }
 
 struct Executable {

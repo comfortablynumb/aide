@@ -71,6 +71,11 @@ impl Ide {
             return false;
         }
 
+        if self.picture_doc(index).is_some() {
+            self.editors.pictures.forget(doc);
+            return true;
+        }
+
         let Some(same) = self.tab_matches_disk(index) else {
             return false;
         };

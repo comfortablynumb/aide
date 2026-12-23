@@ -180,8 +180,10 @@ fn rolling_back_asks_first_and_leaves_unversioned_files_alone() {
 fn the_log_lists_commits_and_shows_the_selected_one() {
     let (mut ide, git) = ide();
     ide.show_git_tab(GitTab::Log);
+    assert!(!ide.vcs.ui.log.read, "git is still asked");
     ide.tick();
     let log = &ide.vcs.ui.log;
+    assert!(log.read);
     assert_eq!(log.commits.iter().map(|commit| commit.subject.as_str()).collect::<Vec<_>>(), ["First", "Start"]);
     assert_eq!(log.lines[0].text, "commit abc1234");
     ide.git_key(&press(Key::Down, None));

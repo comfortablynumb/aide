@@ -163,7 +163,11 @@ impl Ide {
         let parked = (!self.pending.is_empty()).then_some(50);
         let tooltip = self.tooltip_wait().map(|wait| wait + 1);
         let syntax = self.syntax_wait().map(|wait| wait + 1);
-        let tokens = [self.tokens_wait(), self.occurrences_wait(), self.lens_wait(), self.debug_hover_wait()].into_iter().flatten().min().map(|wait| wait + 1);
+        let tokens = [self.tokens_wait(), self.occurrences_wait(), self.lens_wait(), self.debug_hover_wait(), self.minimap_wait()]
+            .into_iter()
+            .flatten()
+            .min()
+            .map(|wait| wait + 1);
         let selecting = matches!(self.input.dragging, Some(Target::EditorText)).then_some(40);
         let earliest = [parked, tooltip, syntax, tokens, selecting].into_iter().flatten().fold(crate::status::MEMORY_EVERY_MS, u64::min);
         Duration::from_millis(earliest)

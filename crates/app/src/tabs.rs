@@ -41,6 +41,12 @@ pub struct Editors {
     pub(crate) compare: crate::compare::ComparePage,
     /// Merge conflicts of the documents in view.
     pub(crate) conflicts: crate::conflicts::Conflicts,
+    /// The file shown in three columns to resolve its conflicts.
+    pub(crate) merge: Option<crate::merge::MergeView>,
+    /// The images of the tabs in view.
+    pub(crate) pictures: crate::pictures::Pictures,
+    /// The file in small, beside the scroll bar.
+    pub(crate) minimap: crate::minimap::Minimap,
     pub tabs: Vec<Tab>,
     pub active: Option<usize>,
     pub split: Option<Split>,

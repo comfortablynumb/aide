@@ -1,10 +1,11 @@
 use crate::error::GfxError;
 use crate::fonts::SharedFonts;
 use crate::gpu::Gpu;
+use crate::pictures::PicturePipeline;
 use crate::quads::{linear, QuadPipeline};
 use crate::readback::read_texture;
 use crate::text::TextLayer;
-use aide_ui::{Color, DrawRect, DrawText, Layer};
+use aide_ui::{Color, DrawPicture, DrawRect, DrawText, Layer};
 
 /// The single colour format used for the window surface and screenshots.
 pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
@@ -20,6 +21,7 @@ pub struct FrameInfo {
 /// Draws display lists: rectangles and text, layer by layer.
 pub struct SceneRenderer {
     quads: QuadPipeline,
+    pictures: PicturePipeline,
     text: TextLayer,
     /// How long the stages of the last frame took.
     pub stages: RenderStages,
@@ -40,12 +42,14 @@ pub struct RenderStages {
 pub struct FrameContent<'a> {
     pub rects: &'a [DrawRect],
     pub texts: &'a [DrawText],
+    pub pictures: &'a [DrawPicture],
     pub clear: Color,
 }
 
 impl SceneRenderer {
     pub fn new(gpu: &Gpu, fonts: SharedFonts) -> Self {
-        Self { quads: QuadPipeline::new(&gpu.device, TARGET_FORMAT), text: TextLayer::new(gpu, TARGET_FORMAT, fonts), stages: RenderStages::default() }
+        let (quads, text) = (QuadPipeline::new(&gpu.device, TARGET_FORMAT), TextLayer::new(gpu, TARGET_FORMAT, fonts));
+        Self { quads, pictures: PicturePipeline::default(), text, stages: RenderStages::default() }
     }
 
     /// Renders `content` into `view`.
@@ -57,6 +61,7 @@ impl SceneRenderer {
             passed
         };
         self.quads.prepare(gpu, content.rects, &info);
+        self.pictures.prepare(gpu, content.pictures, &info);
         let quads_us = micros();
         self.text.prepare(gpu, content.texts, &info)?;
         let text_us = micros();
@@ -104,6 +109,7 @@ impl SceneRenderer {
 
         for layer in Layer::ALL {
             self.quads.draw(&mut pass, layer);
+            self.pictures.draw(&mut pass, layer);
             self.text.draw(&mut pass, layer)?;
         }
 

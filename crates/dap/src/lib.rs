@@ -5,4 +5,4 @@ mod session;
 mod types;
 
 pub use session::{DapEvent, DapOutbox, DebugSession, Phase};
-pub use types::{Frame, LaunchSpec, Scope, SourceBreakpoint, StepKind, Thread, Variable, VerifiedBreakpoint};
+pub use types::{ExceptionStops, Frame, LaunchSpec, Scope, SourceBreakpoint, StepKind, Thread, Variable, VerifiedBreakpoint};

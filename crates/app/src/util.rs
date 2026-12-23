@@ -81,9 +81,28 @@ pub(crate) fn capitalized(text: &str) -> String {
     chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
+/// The size of a file for people: `12 bytes`, `3.4 KB`, `12 MB`.
+pub fn file_size(bytes: u64) -> String {
+    const STEP: f64 = 1024.0;
+    let kilobytes = bytes as f64 / STEP;
+    let (value, unit) = if kilobytes < STEP { (kilobytes, "KB") } else { (kilobytes / STEP, "MB") };
+
+    match (bytes < STEP as u64, value < 10.0) {
+        (true, _) => count_of(bytes as usize, "byte", "s"),
+        (false, true) => format!("{value:.1} {unit}"),
+        (false, false) => format!("{value:.0} {unit}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_sizes_are_short() {
+        let sizes: Vec<String> = [1, 900, 1536, 20_480, 3_145_728, 104_857_600].into_iter().map(file_size).collect();
+        assert_eq!(sizes, ["1 byte", "900 bytes", "1.5 KB", "20 KB", "3.0 MB", "100 MB"]);
+    }
 
     #[test]
     fn only_the_part_that_differs_is_edited() {

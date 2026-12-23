@@ -11,10 +11,37 @@ pub struct LaunchSpec {
     pub cwd: Option<String>,
     /// Delve's launch mode (`debug`, `exec`); other adapters have none.
     pub mode: Option<String>,
+    /// Attach to this running process instead of starting `program`.
+    pub attach: Option<u32>,
+}
+
+/// Where to stop although no line has a breakpoint; each adapter gets
+/// what it knows of these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ExceptionStops {
+    /// Functions a panic runs through.
+    pub functions: &'static [&'static str],
+    /// Ids of the adapters' own exception filters.
+    pub filters: &'static [&'static str],
 }
 
 impl LaunchSpec {
+    /// The request that starts debugging.
+    pub(crate) fn command(&self) -> &'static str {
+        if self.attach.is_some() {
+            "attach"
+        } else {
+            "launch"
+        }
+    }
+
     pub(crate) fn arguments(&self) -> Value {
+        match (self.attach, &self.mode) {
+            (Some(pid), Some(mode)) => return json!({ "mode": mode, "processId": pid, "stopOnEntry": false }),
+            (Some(pid), None) => return json!({ "pid": pid, "stopOnEntry": false }),
+            (None, _) => {}
+        }
+
         let mut arguments = json!({ "program": self.program, "args": self.args, "cwd": self.cwd, "stopOnEntry": false });
 
         if let Some(mode) = &self.mode {
@@ -195,7 +222,7 @@ mod launch_tests {
 
     #[test]
     fn delve_mode_is_sent_only_when_set() {
-        let mut spec = LaunchSpec { adapter_id: "dlv".into(), program: "/w/cmd".into(), args: Vec::new(), cwd: None, mode: Some("debug".into()) };
+        let mut spec = LaunchSpec { adapter_id: "dlv".into(), program: "/w/cmd".into(), args: Vec::new(), cwd: None, attach: None, mode: Some("debug".into()) };
         assert_eq!(spec.arguments()["mode"], "debug");
         spec.mode = None;
         assert!(spec.arguments().get("mode").is_none());

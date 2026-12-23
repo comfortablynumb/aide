@@ -48,8 +48,12 @@ pub type StreamSink = Arc<dyn Fn(StreamEvent) + Send + Sync>;
 /// Writes one framed message.
 pub fn write_frame(writer: &mut impl Write, message: &Value) -> std::io::Result<()> {
     let body = message.to_string();
-    write!(writer, "Content-Length: {}\r\n\r\n", body.len())?;
-    writer.write_all(body.as_bytes())?;
+    write_whole(writer, format!("Content-Length: {}\r\n\r\n{body}", body.len()))
+}
+
+/// In one piece, so that a pipe is written to once per message.
+fn write_whole(writer: &mut impl Write, text: String) -> std::io::Result<()> {
+    writer.write_all(text.as_bytes())?;
     writer.flush()
 }
 
@@ -83,8 +87,7 @@ pub fn read_frame(reader: &mut impl BufRead) -> Option<Value> {
 
 /// Writes one message as a single line.
 pub fn write_line(writer: &mut impl Write, message: &Value) -> std::io::Result<()> {
-    writeln!(writer, "{message}")?;
-    writer.flush()
+    write_whole(writer, format!("{message}\n"))
 }
 
 /// Reads the next line holding a JSON object, skipping anything else;

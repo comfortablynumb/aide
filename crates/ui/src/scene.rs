@@ -1,5 +1,7 @@
 use crate::color::Color;
 use crate::geometry::{Point, Rect};
+use crate::picture::{DrawPicture, Picture};
+use std::sync::Arc;
 
 /// Paint order: popups cover the base layer, overlays cover popups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -71,6 +73,8 @@ pub struct SemanticNode {
 pub struct Scene<T> {
     pub rects: Vec<DrawRect>,
     pub texts: Vec<DrawText>,
+    /// Drawn over the rectangles and below the text of their layer.
+    pub pictures: Vec<DrawPicture>,
     pub hits: Vec<Hit<T>>,
     pub nodes: Vec<SemanticNode>,
     /// The caret of what has the keyboard, where composed text goes.
@@ -80,7 +84,7 @@ pub struct Scene<T> {
 
 impl<T> Default for Scene<T> {
     fn default() -> Self {
-        Self { rects: Vec::new(), texts: Vec::new(), hits: Vec::new(), nodes: Vec::new(), caret: None, layer: Layer::Base }
+        Self { rects: Vec::new(), texts: Vec::new(), pictures: Vec::new(), hits: Vec::new(), nodes: Vec::new(), caret: None, layer: Layer::Base }
     }
 }
 
@@ -88,6 +92,7 @@ impl<T: Clone> Scene<T> {
     pub fn clear(&mut self) {
         self.rects.clear();
         self.texts.clear();
+        self.pictures.clear();
         self.hits.clear();
         self.nodes.clear();
         self.caret = None;
@@ -103,6 +108,12 @@ impl<T: Clone> Scene<T> {
         if !rect.is_empty() && color.a > 0 {
             self.rects.push(DrawRect { layer: self.layer, rect, color });
         }
+    }
+
+    /// Draws a picture over `rect`, cut to `clip`; `crisp` shows the
+    /// pixels of an enlarged one as squares.
+    pub fn picture(&mut self, (rect, clip): (Rect, Rect), picture: &Arc<Picture>, crisp: bool) {
+        self.pictures.push(DrawPicture { layer: self.layer, rect, clip, picture: picture.clone(), crisp });
     }
 
     /// Draws a 1px frame just inside `rect`.

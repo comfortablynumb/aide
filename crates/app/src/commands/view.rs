@@ -41,10 +41,22 @@ fn register_wrap(registry: &mut Registry<Ide>) {
     });
 }
 
+fn register_pictures(registry: &mut Registry<Ide>) {
+    let minimap = "Shows the file in small beside the scroll bar, or hides it, and saves the choice in the user settings.";
+    registry.add(ToolSpec::new("view.toggle_minimap", Level::Edit, minimap).command("Toggle Minimap"), |ide: &mut Ide, _: NoArgs| {
+        ide.toggle_minimap().map_err(ToolError::failed)
+    });
+    let actual = "Shows the image of the active tab with one pixel of the screen for each of its own; view.zoom_reset fits it into the tab.";
+    registry.add(ToolSpec::new("view.picture_actual_size", Level::Read, actual).command("Image: Actual Size"), |ide: &mut Ide, _: NoArgs| {
+        ide.picture_actual_size().map_err(ToolError::failed)
+    });
+}
+
 pub fn register(registry: &mut Registry<Ide>) {
     registry.toolset("view", "How the active tab shows its file.");
     register_encoding(registry);
     register_wrap(registry);
+    register_pictures(registry);
     registry.toolset("sql", "SQL files: the dialect they are coloured as.");
     registry.toolset("markdown", "Markdown files: their rendered view.");
     let menu = "Opens the list of SQL dialects (Standard SQL, PostgreSQL, MySQL / MariaDB, SQLite, SQL Server); choosing one colours SQL files as it.";

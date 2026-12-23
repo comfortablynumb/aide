@@ -29,6 +29,8 @@ pub struct EditorSettings {
     pub show_whitespace: bool,
     /// Show lines wider than the window on several rows.
     pub word_wrap: bool,
+    /// Show the file in small beside the scroll bar.
+    pub minimap: bool,
     /// Save when the window loses the keyboard.
     pub auto_save: bool,
 }
@@ -52,6 +54,7 @@ impl Default for EditorSettings {
             indent_guides: true,
             show_whitespace: false,
             word_wrap: false,
+            minimap: true,
             auto_save: false,
         }
     }
@@ -86,6 +89,7 @@ pub struct SettingsPatch {
     pub indent_guides: Option<bool>,
     pub show_whitespace: Option<bool>,
     pub word_wrap: Option<bool>,
+    pub minimap: Option<bool>,
     pub auto_save: Option<bool>,
 }
 
@@ -124,6 +128,7 @@ impl SettingsPatch {
                 indent_guides,
                 show_whitespace,
                 word_wrap,
+                minimap,
                 auto_save
             ]
         );
@@ -149,6 +154,7 @@ impl SettingsPatch {
                 indent_guides,
                 show_whitespace,
                 word_wrap,
+                minimap,
                 auto_save
             ]
         );
@@ -178,6 +184,10 @@ pub struct DebugSettings {
     /// Debug adapter command and arguments, replacing auto-detection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adapter: Option<Vec<String>>,
+    /// When panics and exceptions stop the program: `uncaught` (default),
+    /// `all` or `off`. Only read from the user's file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exceptions: Option<String>,
 }
 
 /// The `[language_servers]` section of a settings file.
@@ -237,6 +247,15 @@ pub struct LocalHistorySettings {
     pub days: Option<u64>,
 }
 
+/// The `[git]` section of the user's settings file.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct GitSettings {
+    /// Show the two versions of a changed file beside each other in the
+    /// Git tool window (default false: in one column).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side_by_side: Option<bool>,
+}
+
 /// The `[code_font]` section of the user's settings file.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CodeFont {
@@ -267,7 +286,7 @@ pub struct SettingsFile {
     /// Keymap preset: `default`, `vscode` or `emacs`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keymap: Option<String>,
-    /// Colour theme: `dark` or `light`. Only read from the user's file.
+    /// Colour theme: `dark`, `light` or `system`. Only read from the user's file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
     #[serde(default)]
@@ -286,6 +305,8 @@ pub struct SettingsFile {
     pub sql: SqlSettings,
     #[serde(default)]
     pub local_history: LocalHistorySettings,
+    #[serde(default)]
+    pub git: GitSettings,
 }
 
 impl SettingsFile {

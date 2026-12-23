@@ -17,6 +17,11 @@ impl Ide {
     /// when that had to change because of a character without a place.
     pub(crate) fn write_tab(&mut self, index: usize, path: &str) -> Result<Option<String>, IdeError> {
         let document = self.editors.document(index).ok_or(IdeError::NoActiveEditor)?;
+
+        if document.is_picture() {
+            return Err(IdeError::other("an image is only shown here, there is nothing to save"));
+        }
+
         let before = document.encoding;
         let (bytes, encoding) = document.bytes_for_save();
         self.services.fs.write(path, &bytes)?;
@@ -32,6 +37,10 @@ impl Ide {
     pub fn set_encoding(&mut self, encoding: Encoding) -> Result<(), String> {
         let index = self.editors.active.ok_or("no file is open")?;
         let (document, _) = self.editors.pair_mut(index).ok_or("no file is open")?;
+
+        if document.is_picture() {
+            return Err("an image has no text encoding".to_string());
+        }
 
         if document.encoding == encoding {
             return Ok(());

@@ -70,7 +70,7 @@ impl Rendered {
         for part in parts {
             match part {
                 Part::Text(text) => {
-                    let text = text.replace('\t', unit).replace('\n', &format!("\n{indent}"));
+                    let text = indented(&text.replace('\t', unit), indent);
                     self.length += text.chars().count();
                     self.text.push_str(&text);
                 }
@@ -86,6 +86,14 @@ impl Rendered {
             }
         }
     }
+}
+
+/// Puts `indent` before every line but the first; empty lines inside the
+/// text stay empty.
+fn indented(text: &str, indent: &str) -> String {
+    let last = text.matches('\n').count();
+    let place = |(index, line): (usize, &str)| if index == 0 || (line.is_empty() && index < last) { line.to_string() } else { format!("{indent}{line}") };
+    text.split('\n').enumerate().map(place).collect::<Vec<_>>().join("\n")
 }
 
 fn parse_parts(source: &mut Source, variables: &Variables, inside: bool) -> Vec<Part> {

@@ -84,7 +84,7 @@ impl WindowApp for WindowHost {
             false => self.ide.paint_whole(),
         }
 
-        Frame { rects: &self.ide.scene.rects, texts: &self.ide.scene.texts, clear: self.ide.theme.editor_bg }
+        Frame { rects: &self.ide.scene.rects, texts: &self.ide.scene.texts, pictures: &self.ide.scene.pictures, clear: self.ide.theme.editor_bg }
     }
 
     fn pointer(&self) -> aide_gfx::Pointer {
@@ -111,7 +111,7 @@ impl WindowApp for WindowHost {
         self.ide.modals.surface.size = size;
         self.ide.paint_dialog();
         let scene = &self.ide.modals.surface.scene;
-        Frame { rects: &scene.rects, texts: &scene.texts, clear: self.ide.theme.popup_bg }
+        Frame { rects: &scene.rects, texts: &scene.texts, pictures: &scene.pictures, clear: self.ide.theme.popup_bg }
     }
 
     fn dialog_input(&mut self, event: InputEvent) {
@@ -130,8 +130,12 @@ impl WindowApp for WindowHost {
         }
     }
 
-    fn is_light(&self) -> bool {
-        self.ide.theme.is_light()
+    fn title_bar_light(&self) -> Option<bool> {
+        self.ide.title_bar_light()
+    }
+
+    fn system_theme(&mut self, light: bool) {
+        self.ide.system_theme(light);
     }
 
     fn close_requested(&mut self) {
@@ -198,7 +202,7 @@ impl HeadlessHost {
     /// Paints the current state and returns it as a PNG.
     pub fn screenshot(&mut self) -> Result<Vec<u8>, GfxError> {
         self.ide.paint();
-        let frame = Frame { rects: &self.ide.scene.rects, texts: &self.ide.scene.texts, clear: self.ide.theme.editor_bg };
+        let frame = Frame { rects: &self.ide.scene.rects, texts: &self.ide.scene.texts, pictures: &self.ide.scene.pictures, clear: self.ide.theme.editor_bg };
         self.offscreen.capture_png(&frame, self.ide.size)
     }
 

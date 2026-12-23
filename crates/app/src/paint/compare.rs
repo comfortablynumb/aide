@@ -8,7 +8,7 @@ use crate::compare::{Compared, Side};
 use crate::ide::Ide;
 use crate::target::Target;
 use aide_ui::{Color, Point, Rect, TextSpan};
-use aide_vcs::{changed_part, DiffRow, LineKind};
+use aide_vcs::{changed_part, DiffRow, LineKind, SideRow};
 use std::ops::Range;
 
 const PADDING: f32 = 10.0;
@@ -39,7 +39,8 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
         return painter.ui_text(place, place.x + PADDING, note, painter.theme.text_dim);
     }
 
-    paint_rows(painter, rects.body, compared);
+    let found = &compared.found;
+    paint_rows(painter, rects.body, &Sides { rows: &found.rows, sides: &found.sides, scroll: compared.scroll, column: compared.column });
 }
 
 fn halves(area: Rect) -> (Rect, Rect) {
@@ -81,6 +82,15 @@ fn paint_header(ide: &Ide, painter: &mut Painter, (header, compared): (Rect, &Co
     painter.fill(Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0), painter.theme.border);
 }
 
+/// Two texts side by side, and what of them is in view.
+pub(super) struct Sides<'a> {
+    pub rows: &'a [DiffRow],
+    pub sides: &'a [SideRow],
+    pub scroll: usize,
+    /// Columns scrolled to the right.
+    pub column: usize,
+}
+
 /// One half of a row.
 struct Half<'a> {
     row: Option<&'a DiffRow>,
@@ -90,17 +100,16 @@ struct Half<'a> {
     on_right: bool,
 }
 
-fn paint_rows(painter: &mut Painter, body: Rect, compared: &Compared) {
+pub(super) fn paint_rows(painter: &mut Painter, body: Rect, view: &Sides) {
     let line = painter.metrics.line;
     let (left, right) = halves(body);
-    let found = &compared.found;
-    let last = found.rows.iter().rev().find_map(|row| row.old_line.max(row.new_line)).unwrap_or(1);
+    let last = view.rows.iter().rev().find_map(|row| row.old_line.max(row.new_line)).unwrap_or(1);
     let digits = last.to_string().len().max(3);
     let visible = crate::util::rows_in(body, line) + 1;
     let text_of = |row: Option<&DiffRow>| row.map_or(String::new(), |row| crate::util::truncate(&row.text, MAX_LINE).replace('\t', "    "));
 
-    for (slot, sides) in found.sides.iter().skip(compared.scroll).take(visible).enumerate() {
-        let rows = [sides.left, sides.right].map(|index| index.map(|index| &found.rows[index]));
+    for (slot, sides) in view.sides.iter().skip(view.scroll).take(visible).enumerate() {
+        let rows = [sides.left, sides.right].map(|index| index.map(|index| &view.rows[index]));
         let [old, new] = rows.map(text_of);
         let pair = sides.left != sides.right && sides.left.is_some() && sides.right.is_some();
         let (old_part, new_part) = if pair { changed_part(&old, &new) } else { (0..0, 0..0) };
@@ -109,7 +118,7 @@ fn paint_rows(painter: &mut Painter, body: Rect, compared: &Compared) {
         for (index, (area, text, differs)) in parts.into_iter().enumerate() {
             let place = Rect::new(area.x, area.y + slot as f32 * line, area.w, line).intersect(&area);
             let half = Half { row: rows[index], differs, text, on_right: index == 1 };
-            paint_half(painter, place, (&half, digits, compared.column));
+            paint_half(painter, place, (&half, digits, view.column));
         }
     }
 

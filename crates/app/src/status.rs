@@ -22,6 +22,8 @@ pub struct OsState {
     pub taskbar: bool,
     /// The measurements of developer mode (`--dev`); idle otherwise.
     pub dev: crate::dev::Profiler,
+    /// Whether the system is set to light colours.
+    pub light: bool,
     /// The fonts to choose from.
     pub fonts: crate::appearance::FontCatalog,
     /// Whether a newer AIDE was released.

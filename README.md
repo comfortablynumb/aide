@@ -67,21 +67,21 @@ More screens: [the Open dialog](#several-projects), [Preferences](#preferences),
 
 | Area | What you get |
 |---|---|
-| Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line and block comments, move/duplicate/join/sort lines, folding, word wrap, snippets, column selection, extend selection, indent guides, files kept in their encoding, find and replace with every match marked, matching brackets, zoom, a context menu, a question before unsaved changes are lost, incremental tree-sitter highlighting for Rust, Go and C, built-in highlighting for some 35 more languages (JSON, YAML, XML, SQL with a choice of dialect, Makefile, Python, shell ...) without a language server, a rendered view of Markdown, split panes |
+| Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line and block comments, move/duplicate/join/sort lines, folding, word wrap, snippets, column selection, extend selection, indent guides, a minimap, Surround With, files kept in their encoding, find and replace with every match marked, matching brackets, zoom, a context menu, a question before unsaved changes are lost, incremental tree-sitter highlighting for Rust, Go and C, built-in highlighting for some 35 more languages (JSON, YAML, XML, SQL with a choice of dialect, Makefile, Python, shell ...) without a language server, a rendered view of Markdown, a view of images, split panes |
 | Navigation | Search Everywhere (Shift Shift), Go to File, Find Action, Go to Symbol (project-wide, through the language server), File Structure, Go to Line, Go Back / Forward, Recent Files, Find and Replace in file, Find and Replace in files (text or regex), bookmarks, TODO comments |
 | Code insight | Completion that adds missing imports, Organize Imports, quick documentation, parameter info, inlay hints (parameter names and inferred types), semantic highlighting (parameters, macros, type names, enum members), usage counts after function declarations, quick fixes (Alt+Enter), go to definition, implementation and type definition, find usages, call hierarchy, the other uses of the symbol under the caret marked, rename, reformat — through the language server (clangd, rust-analyzer, gopls) |
 | Validation | Three layers in one Problems window: tree-sitter syntax errors as you type, language server diagnostics, compiler output of the last build |
 | Build and run | Zero configuration: run configurations are detected from `Cargo.toml`, `go.mod`, `CMakeLists.txt`, or a single `.c`/`.rs`/`.go` file. Gutter ▶ next to `main` and tests. Your own configurations go in `.aide/run.toml` |
-| Tests | Run all tests or the one under the caret; per-test results parsed for cargo, `go test` and ctest |
-| Coverage | Run Go tests with coverage, or load an lcov report; covered and missed lines are marked in the gutter |
-| Version control | Git: a tree of changes with staging checkboxes beside a diff of the selected file, commit from the window, log of commits, gutter change marks, branch in the status bar, history, annotate, rollback, staging and rolling back single changes, amend, stash, branches, merge and rebase, merge conflicts resolved in the editor; any two files side by side |
+| Tests | Run all tests, the one under the caret, or only those that failed; per-test results parsed for cargo, `go test` and ctest |
+| Coverage | Run Rust, Go and C tests with coverage, or load an lcov report; covered and missed lines are marked in the gutter |
+| Version control | Git: a tree of changes with staging checkboxes beside a diff of the selected file (one text or side by side), commit from the window, log of any branch with cherry-pick, revert and new branch, gutter change marks, branch in the status bar, history, annotate, rollback, staging and rolling back single changes, amend, stash, branches, merge, rebase and interactive rebase, merge conflicts resolved in the editor or in three columns; any two files side by side |
 | Local history | Earlier versions of every file you or an agent changed, kept without Git |
 | Terminal | Your shell in a real terminal, in as many tabs as you like; full-screen programs such as vim, htop and lazygit work |
-| Debugger | Debug Adapter Protocol client (lldb-dap, gdb, Delve for Go): gutter breakpoints that follow edits, conditional and log breakpoints, stepping, run to cursor, threads and frames, a variables tree with changed values marked, watches, expression evaluation, set value, values shown in the code, program console |
-| Agents | Built-in MCP server exposing over 300 tools in 35 toolsets behind 5 meta-tools; an Agent tab the size of the editor that finds the coding agents installed (Claude, Codex, OpenCode, Gemini CLI, ...) and either runs the agent's own program in a terminal, with everything its interface offers, or hosts it through the Agent Client Protocol and shows its file changes as diffs to accept or reject |
+| Debugger | Debug Adapter Protocol client (lldb-dap, gdb, Delve for Go): gutter breakpoints that follow edits, conditional and log breakpoints, stops at panics and exceptions, attaching to a running program, stepping, run to cursor, threads and frames, a variables tree with changed values marked, watches, expression evaluation, set value, values shown in the code, program console |
+| Agents | Built-in MCP server exposing about 500 tools in 35 toolsets behind 5 meta-tools; an Agent tab the size of the editor that finds the coding agents installed (Claude, Codex, OpenCode, Gemini CLI, ...) and either runs the agent's own program in a terminal, with everything its interface offers, or hosts it through the Agent Client Protocol and shows its file changes as diffs to accept or reject |
 | Plugins | Sandboxed WebAssembly plugins with a capability manifest |
 | Keymaps | A default preset, plus VS Code and Emacs presets; every shortcut can be changed in Preferences |
-| Look | Dark and light theme, and any installed font of one width for the code |
+| Look | Dark and light theme, or the one of the system, and any installed font of one width for the code |
 
 ## Install
 
@@ -209,12 +209,14 @@ On a Mac press **Cmd** where a shortcut says Ctrl (Cmd+C, Cmd+V, Cmd+A, Cmd+S, C
 | Rename / Reformat | Shift+F6 / Ctrl+Alt+L |
 | Organize Imports | Alt+Shift+O |
 | Run / Run Current File / Choose Configuration / Build / Stop | Shift+F10 / Ctrl+Shift+F10 / Alt+Shift+F10 / Ctrl+F9 / Ctrl+F2 |
+| Run Failed Tests | Alt+Shift+F9 |
 | Debug / Resume / Step Over / Into / Out / Toggle Breakpoint | Shift+F9 / F9 / F8 / F7 / Shift+F8 / Ctrl+F8 or click the line number |
 | Duplicate line / Delete line / Comment / Move line | Ctrl+D / Ctrl+Y / Ctrl+/ / Alt+Shift+Up, Down |
 | Block comment / Join lines / New line below / Matching bracket | Ctrl+Shift+/ / Ctrl+Shift+J / Shift+Enter / Ctrl+Shift+M |
 | Extend / Shrink Selection / Column selection | Ctrl+W / Ctrl+Shift+W / drag with Alt |
 | Toggle Word Wrap | Alt+Z |
 | Insert Snippet / next, previous place to fill in | Ctrl+J, or type its name and Tab / Tab, Shift+Tab |
+| Surround With | Ctrl+Alt+T |
 | Fold or unfold a block / Fold All / Unfold All | Ctrl+. or the arrow in the gutter / Ctrl+Shift+, / Ctrl+Shift+. |
 | Code larger / smaller / as in the settings | Ctrl+= or Ctrl+wheel / Ctrl+- / Ctrl+0 |
 | Next occurrence / All occurrences / Caret above, below | Alt+J / Ctrl+Alt+Shift+J / Ctrl+Alt+Up, Down |
@@ -424,6 +426,45 @@ body = ""
 | `$TM_FILENAME`, `$TM_FILENAME_BASE`, `$TM_DIRECTORY`, `$TM_LINE_NUMBER`, `$TM_SELECTED_TEXT`, `$CLIPBOARD` | What they say |
 | A tab character | One step of indentation, as the file has it |
 
+### Surround With
+
+**Surround With...** (Ctrl+Alt+T, also in the menu of the right mouse button) puts an `if`, a loop, a `try` or the like around the selected lines, or around the line of the caret, and indents them. Choose from the list, then fill in the places with Tab:
+
+```
+let area = w * h;            if [condition] {
+println!("{area}");    ->        let area = w * h;
+                                 println!("{area}");
+                             }
+```
+
+There are choices for Rust, Go, C, C++, Java, C#, JavaScript, TypeScript, Python, shell, HTML, XML and Markdown. A snippet of your own that has `$TM_SELECTED_TEXT` is in the list too:
+
+```toml
+["rust".timed]
+description = "measure the time"
+body = '''
+let start = std::time::Instant::now();
+$TM_SELECTED_TEXT
+println!("{:?}", start.elapsed());$0'''
+```
+
+### Minimap
+
+The strip beside the scroll bar shows the file in small, with the part in view marked. Click or drag there to scroll. **Toggle Minimap** in Find Action, or Preferences ▸ Editor ▸ General, hides it. It is not shown in split editors and narrow windows, where the code needs the room.
+
+### Images
+
+PNG, JPEG, GIF, WebP, BMP and ICO files open as an image, with their size in pixels over it. SVG files open as text.
+
+| Key or button | Effect |
+|---|---|
+| **Fit**, `0` | The whole image in the tab (small ones are not enlarged) |
+| **1:1**, `1` | Actual size |
+| `+`, `-`, Ctrl+wheel | Larger, smaller |
+| Arrows, wheel | Move over it |
+
+An animated GIF shows its first picture. Images of more than 4 million pixels are kept smaller in memory. An image that changes on disk is read again.
+
 ### Editor tabs
 
 **Drag a tab** along the row to move it, or use Move Tab Left and Move Tab Right. **Pin or Unpin Tab**, in the menu of the tab, puts it before the others and shows a pin in place of its close button (click it to unpin). Pinned tabs stay open when several tabs are closed at once; the order and the pins are kept with the project.
@@ -498,14 +539,15 @@ The gear button in the top bar (or Ctrl+Alt+S, or **Preferences...** in Find Act
 | Category | Settings | Values |
 |---|---|---|
 | Keymap | Keymap | default, vscode, emacs |
-| Editor ▸ General | Font size; Line numbers, Word wrap, Indent guides, Show white space | 8 to 40; On / Off |
+| Editor ▸ General | Font size; Line numbers, Word wrap, Minimap, Indent guides, Show white space | 8 to 40; On / Off |
 | Editor ▸ Code Insight | Inlay hints, Semantic highlighting, Usage counts | On / Off |
 | Editor ▸ Saving | Format on save, Trim trailing spaces; End files with a newline, Save when leaving the window | Language default / On / Off; On / Off |
 | Tools ▸ Agent | Review agent edits | On / Off |
-| Appearance | Theme; Code font | Dark / Light; Default or an installed font |
+| Tools ▸ Debugger | Stop at panics and exceptions | Uncaught / All / Off |
+| Appearance | Theme; Code font | Dark / Light / System; Default or an installed font |
 | Updates | Check for updates | On / Off |
 
-**Theme and font.** The light theme covers everything, the terminals and the title bar included; **Switch Dark and Light Theme** is in Find Action. The code font can be any installed font whose characters are all of one width. The fonts are looked for when Preferences opens, and only the chosen one is loaded. Agents use `settings.set_theme {"name": "light"}`, `settings.fonts` and `settings.set_font {"family": "Consolas"}`.
+**Theme and font.** The light theme covers everything, the terminals and the title bar included; **System** follows the light or dark setting of Windows and macOS as it changes; Linux does not tell it, so there it is dark. **Switch Theme: Dark, Light, System** is in Find Action. The code font can be any installed font whose characters are all of one width. The fonts are looked for when Preferences opens, and only the chosen one is loaded. Agents use `settings.set_theme {"name": "light"}` (or `dark`, `system`), `settings.fonts` and `settings.set_font {"family": "Consolas"}`.
 
 ![The light theme: a Go file above the Git window with its diff](docs/screens/light.png)
 
@@ -730,6 +772,8 @@ Debugging: click a line number to set a breakpoint (a red disc the size of the g
 - **Right-click** a variable: Set Value... (changes it in the paused program), Copy Value, Copy Name, Add to Watches, Evaluate Expression. Right-click a frame: Copy Stack.
 - **In the editor**, while paused: the values of the variables a line mentions are shown after it, resting the mouse on a name shows its value and type, and **Run to Cursor** resumes until the caret's line.
 - **Breakpoints**: click a line number to set or remove one; right-click it to give it a condition (the disc turns orange). **View Breakpoints** lists them all, Enter goes to one. **Mute Breakpoints** keeps them but stops the program at none (the discs turn grey).
+- **Panics and exceptions** stop the program where they happen, at the line of your code, with the message in the status of the window. Preferences ▸ Tools ▸ Debugger chooses which: **uncaught** (every Rust panic, Go panics nothing recovers from), **all** (also recovered Go panics and C++ exceptions that are caught), or **off**. lldb cannot tell whether a C++ exception will be caught, so only **all** stops at those.
+- **Attach to Process...** in Find Action lists the running programs; type a part of the name or the id, and Enter debugs it. Set breakpoints or Pause as usual. Stop lets go of the program, which runs on. Programs of other users, and on Linux and macOS often your own too, need rights the system may not give.
 - **Step Into** a function that is reached through code without source (a linker's jump table) goes on into the function itself.
 - **Console** view: the program's output and the debugger's messages.
 
@@ -782,7 +826,7 @@ To keep the agent's context small, the server exposes five meta-tools instead of
 | `search_tools` | Find tools by keyword |
 | `call_tool` | Call a tool: `{ "tool": "text.get_range", "arguments": { ... } }` |
 
-Toolsets: `workspace`, `files`, `editor`, `text`, `search`, `nav`, `lsp`, `refactor`, `format`, `diagnostics`, `build`, `run`, `test`, `debug`, `coverage`, `vcs`, `terminal`, `plugins`, `agent`, `settings`, `toolchain`, `commands`, `window`, `panel`, `project`, `file`, `history`, `compare`, `merge`, `view`, `ui`.
+Toolsets: `workspace`, `files`, `editor`, `text`, `search`, `nav`, `lsp`, `refactor`, `format`, `diagnostics`, `build`, `run`, `test`, `debug`, `coverage`, `vcs`, `terminal`, `plugins`, `agent`, `settings`, `toolchain`, `commands`, `window`, `panel`, `project`, `file`, `history`, `compare`, `merge`, `markdown`, `sql`, `form`, `help`, `view`, `ui`.
 
 Each tool has a level — `read`, `edit`, `execute` or `system` — and `--mcp-level` caps what agents may call. `files.write`, `files.create`, `files.delete` and `files.rename` only act inside the open folder. `vcs.fetch`, `vcs.pull` and `vcs.push` are `system` level, so agents cannot reach a remote unless you raise the cap. Positions are 1-based lines and columns; relative paths resolve against the open folder. A misspelt argument name is an error that lists the names the tool takes, so a call never runs with a default the caller did not mean.
 
@@ -828,6 +872,14 @@ What the Debug tool window does is available as tools too:
 { "tool": "debug.view", "arguments": { "view": "console" } }
 ```
 
+Attaching, and stopping at panics:
+
+```json
+{ "tool": "debug.processes", "arguments": {} }
+{ "tool": "debug.attach", "arguments": { "pid": 39744 } }
+{ "tool": "debug.exceptions", "arguments": { "stop_at": "all" } }
+```
+
 `debug.tree` returns the lines as shown, e.g. `{ "index": 1, "depth": 0, "kind": "variable", "name": "limit", "value": "10", "type": "unsigned long long", "expandable": false, "changed": false }`; a watch that failed carries `error`. `debug.rerun` starts the session over.
 
 Agents can also see and drive the UI itself: `ui.screenshot` returns a PNG of the window, `ui.widget_tree` its semantic tree, and `ui.click`, `ui.drag`, `ui.move_mouse`, `ui.type_keys`, `ui.type_text` act like a person. With `--headless` the same works without a window.
@@ -862,7 +914,17 @@ Run a benchmark in a real window to include the GPU and the display's refresh; w
 
 The Problems window (Alt+6) groups problems by file, in line order, and merges a compiler error with the same error from the language server. Two filters are in Find Action: **Problems: Show Errors Only** and **Problems: Show Current File Only** (tools `diagnostics.toggle_errors_only`, `diagnostics.toggle_current_file`).
 
-**Run Tests with Coverage** runs `go test -coverprofile` for the Go module of the current file and marks each measured line at the left edge of the gutter: green if the tests ran it, red if not. The status bar shows the total, for example `Coverage 70% (7 of 10 lines)`. For other languages, **Load Coverage Report** reads `lcov.info`, `coverage/lcov.info`, `target/lcov.info` or `coverage.out` from the project folder. Editing a file removes its coverage marks; **Hide Coverage** removes all.
+**Run Failed Tests** (Alt+Shift+F9, or the button of the Run window after a run with failures) runs only the tests that failed last time: by name, with cargo, `go test` and ctest. Agents: `test.run {"failed": true}`.
+
+**Run Tests with Coverage** runs the tests of the project of the current file and marks each measured line at the left edge of the gutter: green if the tests ran it, red if not. The status bar shows the total, for example `Coverage 70% (7 of 10 lines)`. What it uses:
+
+| Project | Runs | Needs |
+|---|---|---|
+| Go module | `go test -coverprofile` | nothing more |
+| Cargo package | `cargo llvm-cov` when installed, else `cargo test` with the tools of the toolchain | `cargo install cargo-llvm-cov` or `rustup component add llvm-tools` |
+| CMake project | A build of its own in `build/aide-coverage`, then `ctest` | clang with `llvm-cov` and `llvm-profdata`, or gcc with `gcov`; on Windows also Ninja (the one of Visual Studio is found) |
+
+The reports are written to `.aide/` in the project. When a tool is missing the status bar says which. For anything else, **Load Coverage Report** reads `lcov.info`, `coverage/lcov.info`, `target/lcov.info` or `coverage.out` from the project folder. Editing a file removes its coverage marks; **Hide Coverage** removes all.
 
 ```json
 { "tool": "coverage.run", "arguments": {} }
@@ -888,11 +950,16 @@ Alt+0 opens it. It has two halves; drag the edge between them.
 - Double-click or Enter opens a file; the right button offers Jump to Source, Stage or Unstage, Rollback, Show History and Annotate.
 - **Add to .gitignore**, in the same menu on an unversioned file or folder, adds a line for exactly that path (`/notes/`) to the `.gitignore` at the root of the repository, creating it when there is none. Files Git already follows are not offered it, because ignoring has no effect on them. Agents: `vcs.ignore {"path": "notes"}`.
 
-**Right: the diff of the selected file**, read-only, against the last commit: the line numbers before and after, removed lines red, added lines green. **Previous** and **Next** step through the changes, **Whole File** shows the file around them, **Open** opens it in the editor. Binary files and files over 2 MB are named, not compared.
+**Right: the diff of the selected file**, read-only, against the last commit: the line numbers before and after, removed lines red, added lines green. **Previous** and **Next** step through the changes, **Side by Side** puts the old and the new text in two columns with the characters that differ marked (the choice is kept; Tab, then Left and Right, move over long lines), **Whole File** shows the file around them, **Open** opens it in the editor. Binary files and files over 2 MB are named, not compared.
 
 The toolbar has **Refresh**, **Rollback** (asks first; restores the selected files from the last commit, takes new files out of the next commit and leaves unversioned ones alone), **Fetch**, **Pull**, **Push**, and the branch at the right end, which switches branch when clicked.
 
-The **Log** tab lists the last 300 commits; the selected one is shown on the right with its message, the files it touched and its diff.
+The **Log** tab lists the last 300 commits; the selected one is shown on the right with its message, the files it touched and its diff. The button with **Current branch** shows the commits of another branch, or of all. Over the commit, and in the menu of the right mouse button:
+
+- **Cherry-Pick** puts what the commit changed on top of the current branch.
+- **Revert** adds a commit that undoes it.
+- **New Branch...** starts a branch at it and switches there.
+- **Rebase from Here...** plans an interactive rebase; see below. The menu also copies the hash.
 
 | Key in the window | Effect |
 |---|---|
@@ -945,6 +1012,29 @@ A merge or rebase that stops at a conflict says so beside the branch, and its bu
 { "tool": "vcs.amend", "arguments": { "message": "Fix the parser" } }
 ```
 
+#### Interactive rebase
+
+**Rebase from Here...** on a commit of the current branch lists it and every later one, the oldest first, to be rewritten. Nothing happens until **Start Rebase**; **Cancel** or Escape drops the plan.
+
+| Key | What becomes of the commit |
+|---|---|
+| P | Pick: stays as it is |
+| R | Reword: asks for another message |
+| S | Squash: joined to the one before, both messages kept |
+| F | Fixup: joined to the one before, its message dropped |
+| D, Delete | Drop: removed |
+| Alt+Up, Alt+Down | Moves it |
+
+The button in front of a commit has the same choices. A warning says how many of the commits were pushed already: rewriting those means others have to follow. At a conflict the rebase stops with **Continue** and **Abort**, as above.
+
+```json
+{ "tool": "vcs.cherry_pick", "arguments": { "commit": "3f7b697" } }
+{ "tool": "vcs.create_branch", "arguments": { "name": "fix/parser", "commit": "3f7b697" } }
+{ "tool": "vcs.rebase_plan", "arguments": { "commit": "c5bfe0d" } }
+{ "tool": "vcs.rebase_set", "arguments": { "commits": [{ "commit": "c5bfe0d", "step": "reword", "message": "Add the parser" }, { "commit": "cf73aec", "step": "fixup" }] } }
+{ "tool": "vcs.rebase_start", "arguments": {} }
+```
+
 #### Merge conflicts
 
 ![A file with a merge conflict: both versions tinted, and a bar with the choices over the text](docs/screens/merge-conflict.png)
@@ -956,7 +1046,21 @@ After a merge, rebase or pull with conflicts, a file that has any shows a bar ov
 - **Merge: Accept All Current** and **Accept All Incoming** in Find Action resolve the whole file.
 - When none is left the bar offers **Mark as Resolved**, which saves the file and stages it (`git add`). Then commit.
 
-Agents: `merge.conflicts {"path": "src/main.rs"}` lists them with both versions, `merge.resolve {"conflict": 1, "keep": "incoming"}` and `merge.mark_resolved` finish the job.
+**In three columns.** **Three Columns** in the bar shows the current version on the left, the incoming one on the right and the result between them:
+
+![A merge in three columns: the current version, the result and the incoming version, with one conflict to decide](docs/screens/merge-columns.png)
+
+What only one side changed is taken already (blue is changed, green is new); a conflict is red until you decide it. The arrows beside a change take that side or leave it out; with both, the lines go one after the other in the order you clicked. **×** takes neither. **Rest: Current** and **Rest: Incoming** decide what is still open. **Apply** writes the result, saves the file and stages it; **Edit as Text** puts the result into the editor to work on by hand, and **Close** changes nothing.
+
+| Key | Effect |
+|---|---|
+| N, P | Next, previous conflict |
+| C, I | Take the current, the incoming side, or leave it out again |
+| X | Take neither |
+| Arrows, Page Up, Page Down, Home, End | Scroll |
+| Escape | Close |
+
+Agents: `merge.open`, `merge.view` (the changes with all their versions), `merge.take {"change": 2, "take": "current_then_incoming"}` and `merge.apply`. On the text, `merge.conflicts {"path": "src/main.rs"}` lists them with both versions, `merge.resolve {"conflict": 1, "keep": "incoming"}` and `merge.mark_resolved` finish the job.
 
 Agents use the `vcs` toolset:
 
@@ -1136,7 +1240,7 @@ Settings are TOML, layered lowest to highest: built-in language defaults → use
 
 ```toml
 keymap = "vscode"                      # default, vscode, emacs
-theme = "light"                        # dark, light (user file only)
+theme = "light"                        # dark, light, system (user file only)
 
 [code_font]                            # user file only
 family = "Consolas"                    # an installed font of one width; AIDE adds its file
@@ -1161,6 +1265,7 @@ code_vision = true           # "N usages" after function declarations; click to 
 indent_guides = true         # thin lines at every level of indentation
 show_whitespace = false      # dots for spaces, arrows for tabs
 word_wrap = false            # show long lines on several rows
+minimap = true               # the file in small beside the scroll bar
 auto_save = false            # save when you switch to another program
 
 [language.go]
@@ -1176,6 +1281,10 @@ review_edits = true         # ACP: show file changes as diffs to accept
 adapter = ["gdb", "--interpreter=dap"]  # replaces auto-detection
 # An adapter that serves DAP on TCP gets its address in place of {address}:
 # adapter = ["dlv", "dap", "--listen={address}"]
+exceptions = "uncaught"                 # stop at panics and exceptions: uncaught, all, off (user file only)
+
+[git]                                  # user file only
+side_by_side = false                   # the diff of the Git window in two columns
 
 [terminal]
 program = ["pwsh", "-NoLogo"]   # the shell of the terminal tabs
@@ -1269,17 +1378,18 @@ git push origin v0.2.0
 ## What is not included
 
 - Mouse reports to the programs in a terminal: the mouse selects text there.
-- A minimap and breadcrumbs.
-- Editing in the page that compares two files, and merging in three columns; conflicts are resolved in the text.
+- Breadcrumbs.
+- Typing in the page that compares two files and in the three columns of a merge; **Edit as Text** goes to the editor.
+- Editing images, and drawing SVG files.
 - Encodings other than UTF-8, UTF-16 and Windows-1252.
 - Installing a newer AIDE by itself: it tells about it, and the install command is yours to run.
-- Themes of your own, and following the light or dark setting of the system.
-- Interactive rebase. The diffs of the Git window are unified text.
+- Themes of your own.
+- Stopping in the middle of an interactive rebase to change a commit (`edit`). The commits of the log are shown as unified text.
 - More than two editor panes, and horizontal splits.
 - A WASI component model for plugins: plugins are core WebAssembly modules with the ABI above.
 - Code lenses sent by the language server (run/debug lenses); the usage counts are AIDE's own.
 - Tool windows in their own operating system window; undocked ones float inside the main window.
-- Coverage runs for Rust and C: make an lcov file with your own tool (for example `cargo llvm-cov --lcov --output-path lcov.info`) and load it.
+- Coverage of C built with the Microsoft compiler, which has no report AIDE can read.
 - A built-in downloader: missing tools are installed by their own installers (`rustup`, `go install`); LLVM, Go, Rust, CMake and Git themselves come from your package manager.
 - Clickable links, images and embedded HTML in the rendered view of Markdown, and a side-by-side text and rendered view.
 - Grammars for the languages highlighted line by line: no syntax errors or structure for them.

@@ -22,6 +22,18 @@ pub enum Target {
     /// The tab of the Compare page, and its background.
     CompareTab,
     ComparePage,
+    /// The merge view: its background, an arrow that takes a version into
+    /// the result, and the cross that takes neither.
+    MergePage,
+    MergeTake {
+        chunk: usize,
+        side: aide_vcs::MergeSide,
+    },
+    MergeNeither(usize),
+    /// A picture shown in place of text.
+    PictureArea,
+    /// The file in small beside the scroll bar.
+    Minimap,
     /// A row of the project tree.
     TreeRow(String),
     TreeArea,
@@ -99,6 +111,8 @@ pub enum Target {
     GitArrow(usize),
     GitCheck(usize),
     GitCommitRow(usize),
+    /// What becomes of a commit in the plan of a rebase.
+    GitPlanStep(usize),
     /// Beside a change of the diff: into the next commit, or undone.
     GitStageChange(usize),
     GitRollbackChange(usize),
@@ -169,7 +183,7 @@ impl Target {
 
     /// Whether the target is a part of the Git tool window.
     pub fn is_git(&self) -> bool {
-        let row = matches!(self, Target::GitRow(_) | Target::GitArrow(_) | Target::GitCheck(_) | Target::GitCommitRow(_));
+        let row = matches!(self, Target::GitRow(_) | Target::GitArrow(_) | Target::GitCheck(_) | Target::GitCommitRow(_) | Target::GitPlanStep(_));
         let change = matches!(self, Target::GitStageChange(_) | Target::GitRollbackChange(_));
         row || change || matches!(self, Target::GitTab(_) | Target::GitMessage | Target::GitSplitter | Target::GitPane(_))
     }
@@ -195,6 +209,9 @@ impl Target {
                 | Target::Scrollbar
                 | Target::OtherPane
                 | Target::ComparePage
+                | Target::MergePage
+                | Target::PictureArea
+                | Target::Minimap
                 | Target::Gutter(_)
                 | Target::TreeArea
                 | Target::PopupArea

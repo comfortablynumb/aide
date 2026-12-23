@@ -46,6 +46,16 @@ fn register_snippets(registry: &mut Registry<Ide>) {
             }
         }
     });
+    let surround = "Puts an if, a loop, a try or the like around the selected lines, or around the line of the caret. The list also has the user's snippets with $TM_SELECTED_TEXT.";
+    registry.add(ToolSpec::new("editor.surround_with", Level::Edit, surround).command("Surround With..."), |ide: &mut Ide, args: SnippetArgs| {
+        match args.name {
+            Some(name) => ide.surround_with(&name).map_err(ToolError::failed),
+            None => {
+                super::open_popup(ide, crate::popup::PopupMode::Surround);
+                Ok(())
+            }
+        }
+    });
 }
 
 fn register_commands(registry: &mut Registry<Ide>) {

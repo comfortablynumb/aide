@@ -1,6 +1,7 @@
 //! Paints the diff of the Git tool window: a read-only view of the file
 //! with its line numbers before and after, added lines green, removed red.
 
+use super::compare::Sides;
 use super::git::{paint_check, paint_text_button, TextButton, CHECK};
 use super::painter::Painter;
 use crate::git::GitPane;
@@ -44,6 +45,10 @@ pub(super) fn paint(ide: &Ide, painter: &mut Painter) {
         return painter.ui_text(place, place.x + PADDING, &note, painter.theme.text_dim);
     }
 
+    if !ui.diff.sides.is_empty() {
+        return paint_sides(ide, painter, area);
+    }
+
     let line = painter.metrics.line;
     let columns = columns(painter, area, &ui.diff.rows);
     painter.fill(Rect::new(area.x, area.y, columns.number * 2.0, area.h), painter.theme.panel_bg);
@@ -56,6 +61,23 @@ pub(super) fn paint(ide: &Ide, painter: &mut Painter) {
         if let Ok(change) = ui.diff.starts.binary_search(&(ui.content_scroll + slot)) {
             paint_change_buttons(painter, place, (change, ui.diff.staged.get(change).copied()));
         }
+    }
+}
+
+/// The last commit on the left, the file on the right.
+fn paint_sides(ide: &Ide, painter: &mut Painter, area: Rect) {
+    let ui = &ide.vcs.ui;
+    let (diff, line) = (&ui.diff, painter.metrics.line);
+    super::compare::paint_rows(painter, area, &Sides { rows: &diff.rows, sides: &diff.sides, scroll: ui.content_scroll, column: ui.content_column });
+
+    for (change, start) in diff.starts.iter().enumerate().filter(|(_, start)| **start >= ui.content_scroll) {
+        let y = area.y + (start - ui.content_scroll) as f32 * line;
+
+        if y >= area.bottom() {
+            break;
+        }
+
+        paint_change_buttons(painter, Rect::new(area.x, y, area.w, line).intersect(&area), (change, diff.staged.get(change).copied()));
     }
 }
 
@@ -107,6 +129,7 @@ fn paint_header(ide: &Ide, painter: &mut Painter, header: Rect) {
     let buttons = [
         TextButton { label: "Previous", command: "vcs.previous_change", enabled: shown, active: false },
         TextButton { label: "Next", command: "vcs.next_change", enabled: shown, active: false },
+        TextButton { label: "Side by Side", command: "vcs.toggle_side_by_side", enabled: true, active: ide.git_side_by_side() },
         TextButton { label: "Whole File", command: "vcs.toggle_whole_file", enabled: true, active: ui.whole_file },
         TextButton { label: "Open", command: "vcs.open_change", enabled: shown, active: false },
     ];

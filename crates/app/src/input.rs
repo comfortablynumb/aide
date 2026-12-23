@@ -96,7 +96,7 @@ impl Ide {
             || self.git_key(&press)
             || self.compare_key(&press);
 
-        if handled || self.markdown_key(&press) {
+        if handled || self.markdown_key(&press) || self.merge_key(&press) || self.picture_key(&press) {
             return;
         }
 
@@ -123,6 +123,14 @@ impl Ide {
         // The rendered view of a Markdown file has no caret to edit at.
         if command.starts_with("editor.") && self.markdown_previewed().is_some() && self.focus == Focus::Editor {
             return self.set_status("This is the rendered view; Escape returns to the text");
+        }
+
+        if command.starts_with("editor.") && self.picture_shown().is_some() && self.focus == Focus::Editor {
+            return self.set_status("An image has no text to edit");
+        }
+
+        if command.starts_with("editor.") && self.merge_shown().is_some() && self.focus == Focus::Editor {
+            return self.set_status("Edit as Text puts the result into the editor");
         }
 
         if let Err(error) = self.run_command(command, Value::Null) {
@@ -177,6 +185,8 @@ impl Ide {
             PopupMode::Rollback => self.finish_rollback(),
             PopupMode::AbortGit => self.abort_git(),
             PopupMode::Stash => self.stash_changes(text),
+            PopupMode::NewBranch => self.finish_branch_at(text),
+            PopupMode::Reword => self.finish_reword(text),
             PopupMode::DropStash => self.use_stash(aide_vcs::StashUse::Drop, self.vcs.ui.dropping),
             PopupMode::SetValue => self.set_selected_value(text),
             PopupMode::BreakpointCondition => self.finish_breakpoint_condition(text),
@@ -275,11 +285,13 @@ impl Ide {
                 Ok(())
             }
             PopupAction::Thread(id) => self.select_thread(id),
+            PopupAction::Attach(pid) => self.attach_to(pid),
             PopupAction::Agent(id) => self.select_agent(&id),
             PopupAction::Git(pick, value) => self.choose_git_pick(pick, &value),
             PopupAction::Version(stored) => self.compare_version(&stored),
             PopupAction::Compare(path) => self.compare_chosen(&path),
             PopupAction::Snippet(name) => self.insert_snippet(&name, 0),
+            PopupAction::Surround(name) => self.surround_with(&name),
         };
 
         match result {
@@ -375,7 +387,8 @@ impl Ide {
         match target {
             Some(Target::EditorText) => self.click_editor(down),
             Some(Target::Scrollbar) => self.press_scrollbar(down.position),
-            Some(Target::MarkdownView) => self.focus = Focus::Editor,
+            Some(Target::Minimap) => self.press_minimap(down.position),
+            Some(Target::PictureArea | Target::MarkdownView) => self.focus = Focus::Editor,
             Some(Target::OtherPane) => {
                 self.focus_other_pane();
                 self.click_editor(down);
@@ -383,13 +396,12 @@ impl Ide {
             Some(Target::Gutter(line)) => self.click_gutter(line),
             Some(Target::GutterRun(index)) => self.run_entry(index),
             Some(Target::ChangeMark(line)) => self.open_change_menu(down.position, line),
-            Some(Target::Fold(line)) => {
-                self.focus = Focus::Editor;
-                self.edit(EditorAction::ToggleFold(Some(line)));
-            }
+            Some(Target::GitPlanStep(index)) => self.open_commit_menu(down.position, index),
+            Some(Target::Fold(line)) => self.click_fold(line),
             Some(Target::Conflict { index, keep }) => self.click_conflict(index, keep),
             Some(Target::Lens(offset)) => self.activate_lens(offset),
             Some(Target::ComparePage) => self.click_compare(down.position, down.clicks),
+            Some(Target::MergePage | Target::MergeTake { .. } | Target::MergeNeither(_)) => self.click_merge(target),
             Some(Target::PanelTab(window)) => self.show_panel(&window),
             Some(Target::TermTab(_) | Target::TermTabClose(_) | Target::TermArea) => self.click_shell(target, down),
             Some(Target::Tab(_) | Target::TabPin(_) | Target::TabClose(_) | Target::CompareTab) => self.click_tab(target),
@@ -406,14 +418,30 @@ impl Ide {
             Some(Target::SearchOption(_) | Target::SearchField { .. } | Target::SearchReplacement | Target::ReplaceButton { .. }) => self.click_search(target),
             Some(Target::PopupArea | Target::MenuRow(_) | Target::MenuArea) | None => {}
             Some(Target::PrefRow(_) | Target::PrefStep { .. } | Target::PrefClose | Target::PrefArea | Target::PrefBackdrop) => {}
-            Some(Target::PrefCategory(_) | Target::ModalTitle(_) | Target::MemoryMeter | Target::DiskBar) => {}
-            Some(Target::ShortcutRow(_) | Target::ShortcutFilter) => {}
+            Some(Target::PrefCategory(_) | Target::ShortcutRow(_) | Target::ShortcutFilter) => {}
+            Some(Target::ModalTitle(_) | Target::MemoryMeter | Target::DiskBar) => {}
             Some(target) => debug_assert!(target.is_debug() || target.is_git() || target.is_agent() || target.is_form(), "a click on {target:?} does nothing"),
         }
     }
 
+    fn click_fold(&mut self, line: usize) {
+        self.focus = Focus::Editor;
+        self.edit(EditorAction::ToggleFold(Some(line)));
+    }
+
     fn click_conflict(&mut self, index: usize, keep: aide_vcs::Keep) {
         let done = self.resolve_conflict(index, keep);
+        self.status_of(done);
+    }
+
+    /// A press in the merge view.
+    fn click_merge(&mut self, target: Option<Target>) {
+        self.focus = Focus::Editor;
+        let done = match target {
+            Some(Target::MergeTake { chunk, side }) => self.toggle_merge(chunk, side),
+            Some(Target::MergeNeither(chunk)) => self.take_merge(chunk, aide_vcs::Taken::Base),
+            _ => Ok(()),
+        };
         self.status_of(done);
     }
 
@@ -478,6 +506,7 @@ impl Ide {
             Some(Target::DebugLine(line) | Target::DebugArrow(line)) => self.open_debug_menu(position, Some(line)),
             Some(Target::DebugFrame(_)) => self.open_debug_menu(position, None),
             Some(Target::GitRow(index) | Target::GitArrow(index) | Target::GitCheck(index)) => self.open_git_menu(position, index),
+            Some(Target::GitCommitRow(index) | Target::GitPlanStep(index)) => self.open_commit_menu(position, index),
             Some(Target::ChangeMark(line)) => self.open_change_menu(position, line),
             Some(Target::Gutter(line)) => self.edit_breakpoint_condition(line + 1),
             Some(Target::EditorText) => self.open_editor_menu(position),
@@ -564,6 +593,7 @@ impl Ide {
         match self.input.dragging.clone() {
             Some(Target::EditorText) => self.drag_selection(position),
             Some(Target::Scrollbar) => self.drag_scrollbar(position),
+            Some(Target::Minimap) => self.drag_minimap(position),
             Some(Target::Tab(index)) => self.drag_tab(index, position),
             Some(Target::AgentArea) => self.drag_terminal(TermPlace::Agent, position),
             Some(Target::TermArea) => self.drag_terminal(TermPlace::Shell, position),
@@ -670,6 +700,8 @@ impl Ide {
                 }
             }
             Some(Target::ComparePage) => self.scroll_compare(delta),
+            Some(Target::PictureArea) => self.pan_picture(0, delta),
+            Some(Target::MergePage | Target::MergeTake { .. } | Target::MergeNeither(_)) => self.scroll_merge(delta),
             Some(Target::MarkdownView) => self.scroll_markdown(delta as f32 * 20.0),
             _ => {
                 if let Some((document, view)) = self.editors.active_pair_mut() {

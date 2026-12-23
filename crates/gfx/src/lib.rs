@@ -2,6 +2,7 @@
 //! screenshots off screen, and runs the winit window loop.
 
 mod canvas;
+mod decode;
 mod dialog;
 mod error;
 mod fonts;
@@ -10,6 +11,7 @@ mod icon;
 mod keys;
 mod offscreen;
 mod pacer;
+mod pictures;
 mod quads;
 mod readback;
 mod renderer;
@@ -21,6 +23,7 @@ mod starter;
 mod text;
 mod window;
 
+pub use decode::{decode_image, DecodedImage};
 pub use dialog::DialogSpec;
 pub use error::GfxError;
 pub use fonts::{installed_code_fonts, FontMeasurer, Fonts, SharedFonts};

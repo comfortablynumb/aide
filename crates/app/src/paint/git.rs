@@ -17,9 +17,9 @@ const INDENT: f32 = 16.0;
 pub(super) const CHECK: f32 = 12.0;
 
 /// A button that says what it does.
-pub(super) struct TextButton {
-    pub label: &'static str,
-    pub command: &'static str,
+pub(super) struct TextButton<'a> {
+    pub label: &'a str,
+    pub command: &'a str,
     pub enabled: bool,
     /// Drawn as switched on.
     pub active: bool,
@@ -52,8 +52,7 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
             super::git_diff::paint(ide, painter);
         }
         GitTab::Log => {
-            paint_commits(ide, painter, rects.list);
-            paint_commit_header(ide, painter, rects.header);
+            super::git_log::paint(ide, painter);
             paint_lines(ide, painter, rects.content, &ui.log.lines);
         }
     }
@@ -91,8 +90,9 @@ fn paint_toolbar(ide: &Ide, painter: &mut Painter, toolbar: Rect) {
     let in_repository = ide.vcs.root.is_some();
     let selected = ide.vcs.ui.selected.is_some() && ide.vcs.ui.tab == GitTab::Changes;
     let stopped = ide.vcs.operation.is_some();
+    let skips = ide.vcs.operation.is_some_and(|operation| operation.skip_args().is_some());
     let branches: &[(&'static str, &'static str, bool)] = match stopped {
-        true => &[("Continue", "vcs.continue", true), ("Abort", "vcs.abort_prompt", true)],
+        true => &[("Continue", "vcs.continue", true), ("Skip", "vcs.skip", skips), ("Abort", "vcs.abort_prompt", true)],
         false => &[("Merge", "vcs.merge_prompt", in_repository), ("Rebase", "vcs.rebase_prompt", in_repository)],
     };
     let groups: [&[(&'static str, &'static str, bool)]; 4] = [
@@ -232,42 +232,6 @@ fn paint_message(ide: &Ide, painter: &mut Painter) {
     painter.fill(button, painter.theme.accent);
     painter.ui_text_centered(button, "Commit", Color::rgb(255, 255, 255));
     painter.widget(button, Target::Command("vcs.commit_typed".into()), "button", "Commit");
-}
-
-fn paint_commits(ide: &Ide, painter: &mut Painter, area: Rect) {
-    let ui = &ide.vcs.ui;
-    let row = painter.metrics.row;
-    painter.scene.hit(area, Target::GitPane(GitPane::List));
-
-    if ui.log.commits.is_empty() {
-        let place = Rect::new(area.x, area.y + 6.0, area.w, row).intersect(&area);
-        return painter.ui_text(place, place.x + PADDING, "No commits yet", painter.theme.text_dim);
-    }
-
-    let focused = ide.focus == Focus::Panel("git".into()) && ui.pane == GitPane::List;
-    let visible = crate::util::rows_in(area, row);
-
-    for (slot, (index, commit)) in ui.log.commits.iter().enumerate().skip(ui.list_scroll).take(visible).enumerate() {
-        let place = Rect::new(area.x, area.y + slot as f32 * row, area.w - 1.0, row).intersect(&area);
-
-        if ui.log.selected == index {
-            painter.fill(place, if focused { painter.theme.selection } else { painter.theme.hover });
-        }
-
-        let detail = format!("{}  {}", commit.author, commit.date);
-        let detail_x = (place.right() - painter.ui_width(&detail) - PADDING).max(place.x + 120.0);
-        let subject = Rect::new(place.x, place.y, (detail_x - place.x - 8.0).max(0.0), place.h);
-        painter.ui_text(subject, place.x + PADDING, &commit.subject, painter.theme.text);
-        painter.ui_text(place, detail_x, &detail, painter.theme.text_dim);
-        painter.widget(place, Target::GitCommitRow(index), "commit", &commit.hash);
-    }
-}
-
-fn paint_commit_header(ide: &Ide, painter: &mut Painter, header: Rect) {
-    let log = &ide.vcs.ui.log;
-    let title = log.commits.get(log.selected).map(|commit| format!("{}  {}", commit.hash, commit.subject)).unwrap_or_default();
-    painter.ui_text(header, header.x + PADDING, &title, painter.theme.text);
-    painter.fill(Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0), painter.theme.border);
 }
 
 /// Lines of git output, coloured as a diff.

@@ -184,7 +184,7 @@ struct ShortcutsArgs {
 
 #[derive(Deserialize, JsonSchema)]
 struct ThemeArgs {
-    /// `dark` or `light`.
+    /// `dark`, `light`, or `system` to follow the operating system.
     name: String,
 }
 
@@ -197,7 +197,8 @@ struct FontArgs {
 fn register_appearance(registry: &mut Registry<Ide>) {
     let theme = ToolSpec::new("settings.set_theme", Level::Edit, "Changes the colour theme and saves the choice in the user settings.");
     registry.add(theme, |ide: &mut Ide, args: ThemeArgs| ide.set_theme(&args.name).map_err(ToolError::failed));
-    let toggle = ToolSpec::new("settings.toggle_theme", Level::Edit, "Switches between the dark and the light theme.").command("Switch Dark and Light Theme");
+    let toggle =
+        ToolSpec::new("settings.toggle_theme", Level::Edit, "Goes to the next theme: dark, light, as the system.").command("Switch Theme: Dark, Light, System");
     registry.add(toggle, |ide: &mut Ide, _: NoArgs| ide.step_theme(true).map_err(ToolError::failed));
     let fonts = ToolSpec::new("settings.fonts", Level::Read, "The installed fonts whose characters are all of one width, for settings.set_font.");
     registry.add_outcome(fonts, |ide: &mut Ide, _: NoArgs| {

@@ -9,7 +9,7 @@ use crate::tabs::DocId;
 use crate::util::rows_in;
 use aide_text::Rope;
 use aide_ui::{Key, KeyPress, Point, Rect};
-use aide_vcs::{diff_rows, side_by_side, DiffRow, LineKind, SideRow};
+use aide_vcs::{diff_rows, side_by_side, side_starts, DiffRow, LineKind, SideRow};
 use aide_workspace::{file_name_of, is_binary, FileSystem};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -127,8 +127,7 @@ impl Comparison {
         }
 
         let sides = side_by_side(&rows);
-        let changed = |row: &SideRow| row.left != row.right;
-        let changes = (0..sides.len()).filter(|at| changed(&sides[*at]) && (*at == 0 || !changed(&sides[at - 1]))).collect();
+        let changes = side_starts(&sides);
         Self { rows, sides, changes, added, removed, note: None }
     }
 

@@ -13,6 +13,11 @@ const BUTTON_WIDTH: f32 = 150.0;
 pub(crate) const RECENT_SHOWN: usize = 8;
 
 pub(crate) fn paint(ide: &Ide, painter: &mut Painter, area: Rect) {
+    // A maximized tool window leaves nothing of the area.
+    if area.h < 4.0 * ROW {
+        return;
+    }
+
     let recent = ide.other_recent_projects(RECENT_SHOWN);
     let rows = 4.0 + if recent.is_empty() { 0.0 } else { recent.len() as f32 + 1.5 };
     let column = Rect::new(

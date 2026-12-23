@@ -1,4 +1,4 @@
-use crate::types::{self, Frame, LaunchSpec, Scope, SourceBreakpoint, StepKind, Thread, Variable, VerifiedBreakpoint};
+use crate::types::{self, ExceptionStops, Frame, LaunchSpec, Scope, SourceBreakpoint, StepKind, Thread, Variable, VerifiedBreakpoint};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -90,12 +90,16 @@ pub struct DebugSession {
     pending: BTreeMap<u64, Sent>,
     launch: LaunchSpec,
     phase: Phase,
+    /// Exception filters the adapter offers, and whether it can stop at
+    /// functions by name.
+    filters: Vec<String>,
+    stops_at_functions: bool,
 }
 
 impl DebugSession {
     /// Starts the handshake by sending `initialize`.
     pub fn new(outbox: Box<dyn DapOutbox>, launch: LaunchSpec) -> Self {
-        let mut session = Self { outbox, seq: 0, pending: BTreeMap::new(), launch, phase: Phase::Starting };
+        let mut session = Self { outbox, seq: 0, pending: BTreeMap::new(), launch, phase: Phase::Starting, filters: Vec::new(), stops_at_functions: false };
         let arguments = json!({
             "clientID": "aide",
             "clientName": "AIDE",
@@ -130,6 +134,20 @@ impl DebugSession {
         let list: Vec<Value> = breakpoints.iter().map(SourceBreakpoint::to_json).collect();
         let arguments = json!({ "source": { "path": path }, "breakpoints": list, "sourceModified": false });
         self.request(Sent::SetBreakpoints(path.to_string()), "setBreakpoints", arguments);
+    }
+
+    /// Stops at panics and exceptions, as far as the adapter can; what
+    /// was asked for before is replaced.
+    pub fn stop_at_exceptions(&mut self, stops: &ExceptionStops) {
+        if self.stops_at_functions {
+            let functions: Vec<Value> = stops.functions.iter().map(|name| json!({ "name": name })).collect();
+            self.request(Sent::Other("setFunctionBreakpoints"), "setFunctionBreakpoints", json!({ "breakpoints": functions }));
+        }
+
+        if !self.filters.is_empty() {
+            let filters: Vec<&String> = self.filters.iter().filter(|id| stops.filters.contains(&id.as_str())).collect();
+            self.request(Sent::Other("setExceptionBreakpoints"), "setExceptionBreakpoints", json!({ "filters": filters }));
+        }
     }
 
     /// Ends the configuration phase; the program starts running.
@@ -169,9 +187,10 @@ impl DebugSession {
         self.request(Sent::SetVariable { container, name: name.to_string() }, "setVariable", arguments);
     }
 
-    /// Ends the session and the debugged program.
+    /// Ends the session, and the debugged program unless it ran before.
     pub fn disconnect(&mut self) {
-        self.request(Sent::Other("disconnect"), "disconnect", json!({ "terminateDebuggee": true }));
+        let started = self.launch.attach.is_none();
+        self.request(Sent::Other("disconnect"), "disconnect", json!({ "terminateDebuggee": started }));
     }
 
     /// Processes one message from the adapter.
@@ -206,7 +225,7 @@ impl DebugSession {
                 vec![DapEvent::Stopped {
                     thread_id: body.get("threadId").and_then(Value::as_i64).unwrap_or(0),
                     reason: text("reason"),
-                    description: text("description"),
+                    description: described(&text("description"), &text("text")),
                 }]
             }
             "continued" => {
@@ -235,8 +254,9 @@ impl DebugSession {
 
         match sent {
             Sent::Initialize => {
+                self.read_capabilities(body);
                 let arguments = self.launch.arguments();
-                self.request(Sent::Launch, "launch", arguments);
+                self.request(Sent::Launch, self.launch.command(), arguments);
                 Vec::new()
             }
             Sent::Launch => {
@@ -256,6 +276,12 @@ impl DebugSession {
             }
             Sent::Other(command) => self.acknowledged(command),
         }
+    }
+
+    fn read_capabilities(&mut self, body: &Value) {
+        let filters = body.get("exceptionBreakpointFilters").and_then(Value::as_array).into_iter().flatten();
+        self.filters = filters.filter_map(|filter| filter.get("filter").and_then(Value::as_str)).map(str::to_string).collect();
+        self.stops_at_functions = body.get("supportsFunctionBreakpoints").and_then(Value::as_bool) == Some(true);
     }
 
     fn acknowledged(&mut self, command: &str) -> Vec<DapEvent> {
@@ -280,6 +306,16 @@ impl DebugSession {
             Sent::SetVariable { name, .. } => vec![DapEvent::Failed { command: format!("set {name}"), message: text }],
             other => vec![DapEvent::Failed { command: format!("{other:?}"), message: text }],
         }
+    }
+}
+
+/// Why the program stopped: Delve puts the words of a panic beside the
+/// description.
+fn described(description: &str, text: &str) -> String {
+    match (description.is_empty(), text.is_empty() || text == description) {
+        (_, true) => description.to_string(),
+        (true, false) => text.to_string(),
+        (false, false) => format!("{description}: {}", text.trim_matches('"')),
     }
 }
 
@@ -329,7 +365,8 @@ mod tests {
 
     fn started() -> (DebugSession, Sent2) {
         let sent = Sent2::default();
-        let launch = LaunchSpec { adapter_id: "lldb-dap".into(), program: "/w/app".into(), args: vec!["x".into()], cwd: Some("/w".into()), mode: None };
+        let launch =
+            LaunchSpec { adapter_id: "lldb-dap".into(), program: "/w/app".into(), args: vec!["x".into()], cwd: Some("/w".into()), mode: None, attach: None };
         let mut session = DebugSession::new(Box::new(sent.clone()), launch);
         assert!(ok(&mut session, &sent, json!({ "supportsConfigurationDoneRequest": true })).is_empty());
         assert_eq!(sent.last()["arguments"]["program"], "/w/app");
@@ -352,6 +389,22 @@ mod tests {
         session.configuration_done();
         assert_eq!(sent.commands(), ["initialize", "launch", "setBreakpoints", "configurationDone"]);
         assert_eq!(session.phase(), Phase::Starting);
+    }
+
+    #[test]
+    fn exceptions_stop_as_far_as_the_adapter_can() {
+        let sent = Sent2::default();
+        let mut session = DebugSession::new(Box::new(sent.clone()), LaunchSpec { attach: Some(9), ..Default::default() });
+        let filters = json!([{ "filter": "unrecovered-panic" }, { "filter": "cpp_catch" }]);
+        ok(&mut session, &sent, json!({ "supportsFunctionBreakpoints": true, "exceptionBreakpointFilters": filters }));
+        assert_eq!((sent.last()["command"].clone(), sent.last()["arguments"]["pid"].clone()), (json!("attach"), json!(9)));
+        session.stop_at_exceptions(&ExceptionStops { functions: &["rust_panic"], filters: &["unrecovered-panic", "throw"] });
+        assert_eq!(sent.commands()[2..], ["setFunctionBreakpoints", "setExceptionBreakpoints"]);
+        assert_eq!(sent.last()["arguments"]["filters"], json!(["unrecovered-panic"]));
+        session.disconnect();
+        assert_eq!(sent.last()["arguments"]["terminateDebuggee"], false, "the program ran before");
+        let stopped = event(&mut session, "stopped", json!({ "reason": "exception", "description": "panic", "text": "\"index out of range\"" }));
+        assert_eq!(stopped, [DapEvent::Stopped { thread_id: 0, reason: "exception".into(), description: "panic: index out of range".into() }]);
     }
 
     #[test]

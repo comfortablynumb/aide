@@ -11,8 +11,8 @@ pub(crate) struct Pixels {
 
 /// Decodes a PNG with 8 bits a channel, with or without opacity.
 pub(crate) fn decode(png: &[u8]) -> Option<Pixels> {
-    let mut reader = png::Decoder::new(png).read_info().ok()?;
-    let mut data = vec![0; reader.output_buffer_size()];
+    let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().ok()?;
+    let mut data = vec![0; reader.output_buffer_size()?];
     let info = reader.next_frame(&mut data).ok()?;
     data.truncate(info.buffer_size());
 

@@ -1,6 +1,8 @@
 //! Snippets: the ones that come with AIDE, those of the user folder and
 //! those of the project, offered with the completions of their language.
 
+mod surround;
+
 use crate::ide::Ide;
 use crate::popup::{PopupAction, PopupItem};
 use aide_editor::{EditorAction, Snippet};

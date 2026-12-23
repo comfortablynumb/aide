@@ -10,13 +10,16 @@ mod editor;
 mod form;
 mod git;
 mod git_diff;
+mod git_log;
 mod gutter;
 mod highlights;
 mod icons;
 mod markdown;
 mod menu;
+mod merge;
 mod painter;
 mod panel;
+mod pictures;
 mod popup;
 mod prefs;
 mod search;
@@ -82,15 +85,7 @@ impl Ide {
         painter.scene.set_layer(aide_ui::Layer::Base);
         tabs::paint(self, &mut painter);
 
-        match (self.agent.page.shown, self.editors.compare.shown) {
-            (true, _) => agent::paint(self, &mut painter),
-            (_, true) => compare::paint(self, &mut painter),
-            _ => editor::paint(self, &mut painter),
-        }
-
-        disk_bar::paint(self, &mut painter);
-        conflicts::paint_bar(self, &mut painter);
-
+        self.paint_center(&mut painter);
         laps.lap("paint.editor");
         painter.scene.set_layer(self.side_layer(aide_ui::DockSide::Bottom));
         panel::paint(self, &mut painter);
@@ -107,6 +102,20 @@ impl Ide {
         if self.refresh_hot() {
             self.request_redraw();
         }
+    }
+
+    /// The room of the tabs: the Agent page, two compared texts, a merge,
+    /// or the editors.
+    fn paint_center(&self, painter: &mut Painter) {
+        match (self.agent.page.shown, self.editors.compare.shown, self.merge_shown()) {
+            (true, ..) => agent::paint(self, painter),
+            (_, true, _) => compare::paint(self, painter),
+            (.., Some(view)) => merge::paint(painter, view),
+            _ => editor::paint(self, painter),
+        }
+
+        disk_bar::paint(self, painter);
+        conflicts::paint_bar(self, painter);
     }
 
     /// What floats over the window: completion, popup, menu, dialog, tip.
@@ -215,25 +224,35 @@ impl Ide {
         let asks = self.changed_on_disk().is_some() && !self.editors_covered();
         self.geometry.disk_bar = asks.then(|| area.take_top(crate::disk::BAR_HEIGHT));
         self.refresh_conflicts();
-        let conflicts = self.conflict_state().is_some() && !self.editors_covered();
+        self.layout_merge(area);
+        let conflicts = self.conflict_state().is_some() && !self.editors_covered() && self.merge_shown().is_none();
         self.geometry.conflict_bar = conflicts.then(|| area.take_top(crate::disk::BAR_HEIGHT));
         self.editors.clamp_views();
         let split = self.editors.split;
         let (focused, other) = split_areas(area, split);
         self.geometry.editor_area = focused;
-        self.geometry.editor_text = self.layout_pane(self.editors.active, focused);
-        self.geometry.other = split.zip(other).map(|(split, area)| crate::ide::OtherPane { area, text: self.layout_pane(Some(split.other), area) });
+        self.geometry.editor_text = {
+            let strip = self.minimap_strip(focused);
+            self.geometry.minimap = strip;
+            self.layout_pane(self.editors.active, focused, strip.map_or(0.0, |strip| strip.w))
+        };
+        self.geometry.other = split.zip(other).map(|(split, area)| crate::ide::OtherPane { area, text: self.layout_pane(Some(split.other), area, 0.0) });
+        self.update_minimap();
+        let (row, other) = (self.metrics.row, self.geometry.other.map(|pane| pane.area));
+        let room = |tab: Option<usize>, area: Option<Rect>| tab.zip(area.map(|area| pictures::split(area, row).1));
+        self.sync_pictures([room(self.editors.active, Some(focused)), room(split.map(|split| split.other), other)]);
     }
 
-    /// Sizes the view of one pane and returns its text rectangle.
-    fn layout_pane(&mut self, tab: Option<usize>, mut area: Rect) -> Rect {
+    /// Sizes the view of one pane and returns its text rectangle; at its
+    /// right `reserved` is kept for the minimap.
+    fn layout_pane(&mut self, tab: Option<usize>, mut area: Rect, reserved: f32) -> Rect {
         let metrics = self.metrics;
         let Some((document, view)) = tab.and_then(|index| self.editors.pair_mut(index)) else {
             return area;
         };
         let gutter = editor::gutter_width(document.rope().len_lines(), &metrics);
         area.take_left(gutter);
-        area.take_right(editor::SCROLLBAR_WIDTH);
+        area.take_right(editor::SCROLLBAR_WIDTH + reserved);
         view.visible_lines = ((area.h / metrics.line).floor() as usize).max(1);
         view.visible_columns = ((area.w / metrics.cell).floor() as usize).max(1);
         let wraps = view.wrap_choice.unwrap_or(document.settings.word_wrap);

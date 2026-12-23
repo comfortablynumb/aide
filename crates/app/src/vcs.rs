@@ -26,11 +26,14 @@ struct Snapshot {
     status: Status,
     marks: BTreeMap<String, Vec<LineMark>>,
     operation: Option<Operation>,
+    git_dir: Option<String>,
 }
 
 pub struct VcsState {
     /// Top folder of the repository; `None` outside one.
     pub root: Option<String>,
+    /// The folder where git keeps its own files.
+    pub git_dir: Option<String>,
     pub status: Status,
     /// The merge or rebase that waits for conflicts to be resolved.
     pub operation: Option<Operation>,
@@ -51,6 +54,7 @@ impl Default for VcsState {
         let (outbox, inbox) = channel();
         Self {
             root: None,
+            git_dir: None,
             status: Status::default(),
             operation: None,
             marks: BTreeMap::new(),
@@ -90,11 +94,12 @@ fn take_snapshot((processes, fs): (&dyn ProcessHost, &dyn FileSystem), cwd: &str
     let folders = run_git(processes, cwd, &strings(&["rev-parse", "--show-toplevel", "--absolute-git-dir"])).ok()?;
     let mut folders = folders.lines().map(|folder| aide_workspace::normalize_path(folder.trim()));
     let root = folders.next()?;
-    let operation = folders.next().and_then(|git_dir| waiting(fs, &git_dir));
+    let git_dir = folders.next();
+    let operation = git_dir.as_ref().and_then(|git_dir| waiting(fs, git_dir));
     let status = parse_status(&run_git(processes, cwd, &strings(STATUS_ARGS)).ok()?);
     let marks_of = |path: &String| run_git(processes, cwd, &diff_args(DiffTarget::Head, 0, Some(path))).ok().map(|diff| (path.clone(), parse_marks(&diff)));
     let marks = open.iter().filter(|path| path.starts_with(&root)).filter_map(marks_of).collect();
-    Some(Snapshot { root, status, marks, operation })
+    Some(Snapshot { root, status, marks, operation, git_dir })
 }
 
 /// Colours one line of a unified diff.
@@ -161,10 +166,12 @@ impl Ide {
                 continue;
             }
 
-            let snapshot = snapshot.unwrap_or(Snapshot { root: String::new(), status: Status::default(), marks: BTreeMap::new(), operation: None });
+            let snapshot =
+                snapshot.unwrap_or(Snapshot { root: String::new(), status: Status::default(), marks: BTreeMap::new(), operation: None, git_dir: None });
             self.vcs.root = Some(snapshot.root).filter(|root| !root.is_empty());
             self.vcs.status = snapshot.status;
             self.vcs.operation = snapshot.operation;
+            self.vcs.git_dir = snapshot.git_dir;
             self.vcs.marks = snapshot.marks;
             self.vcs.refreshes += 1;
             self.git_status_changed();

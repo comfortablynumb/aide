@@ -79,6 +79,7 @@ impl Ide {
     /// Sends every breakpoint, then lets the program run.
     fn configure_debugger(&mut self) {
         self.send_all_breakpoints();
+        self.send_exception_stops();
         self.with_session(aide_dap::DebugSession::configuration_done);
     }
 
@@ -110,10 +111,44 @@ impl Ide {
         }
 
         self.debug.step_through = 0;
+        self.describe_panic();
 
-        match with_source {
+        if self.stopped_in_break_thread() {
+            return self.show_first_thread();
+        }
+
+        match self.frame_to_show(&self.debug.frames) {
             Some(index) => self.select_frame(index),
             None => self.debug.loading = Loading::default(),
+        }
+    }
+
+    /// Windows pauses a program by a thread of its own that hits a
+    /// breakpoint; what the program was doing is in the other threads.
+    fn stopped_in_break_thread(&self) -> bool {
+        const BREAKPOINT: &str = "0x80000003";
+        let debug = &self.debug;
+        let paused = debug.stop.as_ref().is_some_and(|stop| stop.description.contains(BREAKPOINT));
+        paused && debug.frames.iter().all(|frame| frame.path.is_none()) && self.oldest_other_thread().is_some()
+    }
+
+    /// The thread the program began with, as far as the debugger tells:
+    /// it numbers them (`Thread 1`), but lists them in any order.
+    fn oldest_other_thread(&self) -> Option<i64> {
+        let number = |name: &str| name.rsplit(' ').next().and_then(|last| last.parse::<u32>().ok()).unwrap_or(u32::MAX);
+        let others = self.debug.threads.iter().filter(|thread| thread.id != self.debug.last_thread);
+        others.min_by_key(|thread| number(&thread.name)).map(|thread| thread.id)
+    }
+
+    fn show_first_thread(&mut self) {
+        let first = self.oldest_other_thread();
+
+        if let Some(stop) = &mut self.debug.stop {
+            (stop.reason, stop.description) = ("pause".to_string(), "paused".to_string());
+        }
+
+        if let Some(Err(error)) = first.map(|first| self.select_thread(first)) {
+            self.set_status(error);
         }
     }
 

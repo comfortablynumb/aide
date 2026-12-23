@@ -18,14 +18,15 @@ pub struct Category {
     pub sections: &'static [&'static str],
 }
 
-pub const CATEGORIES: [Category; 9] = [
+pub const CATEGORIES: [Category; 10] = [
     Category { label: "Keymap", depth: 0, sections: &["Keymap"] },
     Category { label: "Editor", depth: 0, sections: &["General", "Code Insight", "Saving"] },
     Category { label: "General", depth: 1, sections: &["General"] },
     Category { label: "Code Insight", depth: 1, sections: &["Code Insight"] },
     Category { label: "Saving", depth: 1, sections: &["Saving"] },
-    Category { label: "Tools", depth: 0, sections: &["Agent"] },
+    Category { label: "Tools", depth: 0, sections: &["Agent", "Debugger"] },
     Category { label: "Agent", depth: 1, sections: &["Agent"] },
+    Category { label: "Debugger", depth: 1, sections: &["Debugger"] },
     Category { label: "Appearance", depth: 0, sections: &["Appearance"] },
     Category { label: "Updates", depth: 0, sections: &["Updates"] },
 ];
@@ -38,6 +39,7 @@ pub enum Pref {
     IndentGuides,
     ShowWhitespace,
     WordWrap,
+    Minimap,
     InlayHints,
     SemanticHighlighting,
     CodeVision,
@@ -46,19 +48,21 @@ pub enum Pref {
     InsertFinalNewline,
     AutoSave,
     ReviewAgentEdits,
+    Exceptions,
     Theme,
     CodeFont,
     CheckUpdates,
 }
 
 impl Pref {
-    pub const ALL: [Pref; 17] = [
+    pub const ALL: [Pref; 19] = [
         Pref::Keymap,
         Pref::FontSize,
         Pref::LineNumbers,
         Pref::IndentGuides,
         Pref::ShowWhitespace,
         Pref::WordWrap,
+        Pref::Minimap,
         Pref::InlayHints,
         Pref::SemanticHighlighting,
         Pref::CodeVision,
@@ -67,6 +71,7 @@ impl Pref {
         Pref::InsertFinalNewline,
         Pref::AutoSave,
         Pref::ReviewAgentEdits,
+        Pref::Exceptions,
         Pref::Theme,
         Pref::CodeFont,
         Pref::CheckUpdates,
@@ -81,6 +86,7 @@ impl Pref {
             Pref::IndentGuides => ("General", "Indent guides", "Thin lines at every level of indentation"),
             Pref::ShowWhitespace => ("General", "Show white space", "Dots for spaces and arrows for tabs"),
             Pref::WordWrap => ("General", "Word wrap", "Show lines wider than the window on several rows"),
+            Pref::Minimap => ("General", "Minimap", "The whole file in small beside the scroll bar; click or drag there to scroll"),
             Pref::InlayHints => ("Code Insight", "Inlay hints", "Parameter names and inferred types from the language server"),
             Pref::SemanticHighlighting => ("Code Insight", "Semantic highlighting", "Colour names by what the language server says they are"),
             Pref::CodeVision => ("Code Insight", "Usage counts", "Show how often a function is used after its declaration"),
@@ -89,7 +95,8 @@ impl Pref {
             Pref::InsertFinalNewline => ("Saving", "End files with a newline", "Add a final line break when saving"),
             Pref::AutoSave => ("Saving", "Save when leaving the window", "Save changed files when you switch to another program"),
             Pref::ReviewAgentEdits => ("Agent", "Review agent edits", "Show an agent's file changes as diffs to accept or reject"),
-            Pref::Theme => ("Appearance", "Theme", "Colours of the whole window: dark or light"),
+            Pref::Exceptions => ("Debugger", "Stop at panics and exceptions", "Uncaught ones, all of them (also those the program handles), or none"),
+            Pref::Theme => ("Appearance", "Theme", "Colours of the whole window: dark, light, or as the system is set"),
             Pref::CodeFont => ("Appearance", "Code font", "One of the installed fonts whose characters are all of one width"),
             Pref::CheckUpdates => ("Updates", "Check for updates", "Look once a day whether a newer AIDE was released; nothing is installed"),
         }
@@ -107,7 +114,7 @@ impl Pref {
 
     /// Drawn as a value between two arrows instead of an on/off switch.
     pub fn is_stepped(self) -> bool {
-        self.follows_language() || matches!(self, Pref::Keymap | Pref::FontSize | Pref::Theme | Pref::CodeFont)
+        self.follows_language() || matches!(self, Pref::Keymap | Pref::FontSize | Pref::Exceptions | Pref::Theme | Pref::CodeFont)
     }
 }
 
@@ -163,6 +170,7 @@ fn flag_of(file: &mut SettingsFile, pref: Pref) -> Option<&mut Option<bool>> {
         Pref::IndentGuides => &mut file.editor.indent_guides,
         Pref::ShowWhitespace => &mut file.editor.show_whitespace,
         Pref::WordWrap => &mut file.editor.word_wrap,
+        Pref::Minimap => &mut file.editor.minimap,
         Pref::AutoSave => &mut file.editor.auto_save,
         Pref::InlayHints => &mut file.editor.inlay_hints,
         Pref::SemanticHighlighting => &mut file.editor.semantic_highlighting,
@@ -172,7 +180,7 @@ fn flag_of(file: &mut SettingsFile, pref: Pref) -> Option<&mut Option<bool>> {
         Pref::InsertFinalNewline => &mut file.editor.insert_final_newline,
         Pref::ReviewAgentEdits => &mut file.agent.review_edits,
         Pref::CheckUpdates => &mut file.updates.check,
-        Pref::Keymap | Pref::FontSize | Pref::Theme | Pref::CodeFont => return None,
+        Pref::Keymap | Pref::FontSize | Pref::Exceptions | Pref::Theme | Pref::CodeFont => return None,
     })
 }
 
@@ -210,6 +218,7 @@ impl Ide {
         match (pref, flag) {
             (Pref::Keymap, _) => self.keymap_name(),
             (Pref::FontSize, _) => format!("{}", self.font_size()),
+            (Pref::Exceptions, _) => crate::util::capitalized(self.exceptions().name()),
             (Pref::Theme, _) => crate::util::capitalized(self.theme_name()),
             (Pref::CodeFont, _) => self.font_label(),
             (_, None) if pref.follows_language() => "Language default".to_string(),
@@ -226,6 +235,7 @@ impl Ide {
                 let current = self.keymap_name();
                 return self.set_keymap(cycle(crate::keymaps::PRESETS, current.as_str(), forward));
             }
+            Pref::Exceptions => return self.step_exceptions(forward),
             Pref::Theme => return self.step_theme(forward),
             Pref::CodeFont => return self.step_font(forward),
             Pref::FontSize => {
@@ -399,7 +409,7 @@ mod tests {
         let mut prefs = Preferences::default();
         assert_eq!(prefs.shown(), [Pref::Keymap]);
         prefs.step(1);
-        assert_eq!((prefs.category, prefs.shown().len()), (1, 12), "Editor shows its three sections");
+        assert_eq!((prefs.category, prefs.shown().len()), (1, 13), "Editor shows its three sections");
         prefs.choose(4);
         assert_eq!(prefs.shown(), [Pref::FormatOnSave, Pref::TrimTrailingWhitespace, Pref::InsertFinalNewline, Pref::AutoSave]);
         prefs.in_tree = false;

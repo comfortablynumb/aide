@@ -1,0 +1,253 @@
+# What Surround With puts around the selected lines. A tab is one step of
+# indentation.
+
+["rust".if]
+description = "if block"
+body = '''
+if ${1:condition} {
+	$TM_SELECTED_TEXT
+}$0'''
+["rust".iflet]
+description = "if let"
+body = '''
+if let ${1:Some(value)} = ${2:option} {
+	$TM_SELECTED_TEXT
+}$0'''
+["rust".for]
+description = "for loop"
+body = '''
+for ${1:item} in ${2:items} {
+	$TM_SELECTED_TEXT
+}$0'''
+["rust".while]
+description = "while loop"
+body = '''
+while ${1:condition} {
+	$TM_SELECTED_TEXT
+}$0'''
+["rust".loop]
+description = "endless loop"
+body = '''
+loop {
+	$TM_SELECTED_TEXT
+}$0'''
+["rust".unsafe]
+description = "unsafe block"
+body = '''
+unsafe {
+	$TM_SELECTED_TEXT
+}$0'''
+["rust".mod]
+description = "module"
+body = '''
+mod ${1:name} {
+	$TM_SELECTED_TEXT
+}$0'''
+["rust".ifelse]
+description = "if with else"
+body = '''
+if ${1:condition} {
+	$TM_SELECTED_TEXT
+} else {
+	$0
+}'''
+["rust".block]
+description = "block with a value"
+body = '''
+let ${1:value} = {
+	$TM_SELECTED_TEXT
+};$0'''
+["rust".closure]
+description = "closure"
+body = '''
+let ${1:name} = |${2}| {
+	$TM_SELECTED_TEXT
+};$0'''
+["go".if]
+description = "if block"
+body = '''
+if ${1:condition} {
+	$TM_SELECTED_TEXT
+}$0'''
+["go".for]
+description = "for loop"
+body = '''
+for ${1:condition} {
+	$TM_SELECTED_TEXT
+}$0'''
+["go".range]
+description = "for over a range"
+body = '''
+for ${1:_, item} := range ${2:items} {
+	$TM_SELECTED_TEXT
+}$0'''
+["go".ifelse]
+description = "if with else"
+body = '''
+if ${1:condition} {
+	$TM_SELECTED_TEXT
+} else {
+	$0
+}'''
+["go".gofunc]
+description = "goroutine"
+body = '''
+go func() {
+	$TM_SELECTED_TEXT
+}()$0'''
+["go".deferfunc]
+description = "deferred function"
+body = '''
+defer func() {
+	$TM_SELECTED_TEXT
+}()$0'''
+["c, cpp, java, csharp, javascript, typescript".if]
+description = "if block"
+body = '''
+if (${1:condition}) {
+	$TM_SELECTED_TEXT
+}$0'''
+["c, cpp, java, csharp, javascript, typescript".while]
+description = "while loop"
+body = '''
+while (${1:condition}) {
+	$TM_SELECTED_TEXT
+}$0'''
+["c, cpp, java, csharp, javascript, typescript".ifelse]
+description = "if with else"
+body = '''
+if (${1:condition}) {
+	$TM_SELECTED_TEXT
+} else {
+	$0
+}'''
+["c, cpp, java, csharp, javascript, typescript".do]
+description = "do while loop"
+body = '''
+do {
+	$TM_SELECTED_TEXT
+} while (${1:condition});$0'''
+["c, cpp, java, csharp".for]
+description = "for loop"
+body = '''
+for (int ${1:i} = 0; ${1:i} < ${2:count}; ${1:i}++) {
+	$TM_SELECTED_TEXT
+}$0'''
+["javascript, typescript".for]
+description = "for loop"
+body = '''
+for (let ${1:i} = 0; ${1:i} < ${2:count}; ${1:i}++) {
+	$TM_SELECTED_TEXT
+}$0'''
+["javascript, typescript".forof]
+description = "for over the items"
+body = '''
+for (const ${1:item} of ${2:items}) {
+	$TM_SELECTED_TEXT
+}$0'''
+["cpp".forr]
+description = "for over the items"
+body = '''
+for (const auto& ${1:item} : ${2:items}) {
+	$TM_SELECTED_TEXT
+}$0'''
+["cpp".namespace]
+description = "namespace"
+body = '''
+namespace ${1:name} {
+	$TM_SELECTED_TEXT
+}$0'''
+["cpp".try]
+description = "try and catch"
+body = '''
+try {
+	$TM_SELECTED_TEXT
+} catch (const ${1:std::exception}& ${2:error}) {
+	$0
+}'''
+["java, csharp".try]
+description = "try and catch"
+body = '''
+try {
+	$TM_SELECTED_TEXT
+} catch (${1:Exception} ${2:error}) {
+	$0
+}'''
+["javascript, typescript".try]
+description = "try and catch"
+body = '''
+try {
+	$TM_SELECTED_TEXT
+} catch (${1:error}) {
+	$0
+}'''
+["c, cpp".ifdef]
+description = "only when a macro is defined"
+body = '''
+#ifdef ${1:NAME}
+$TM_SELECTED_TEXT
+#endif$0'''
+["python".if]
+description = "if block"
+body = '''
+if ${1:condition}:
+	$TM_SELECTED_TEXT$0'''
+["python".for]
+description = "for loop"
+body = '''
+for ${1:item} in ${2:items}:
+	$TM_SELECTED_TEXT$0'''
+["python".while]
+description = "while loop"
+body = '''
+while ${1:condition}:
+	$TM_SELECTED_TEXT$0'''
+["python".with]
+description = "with block"
+body = '''
+with ${1:open(path)} as ${2:file}:
+	$TM_SELECTED_TEXT$0'''
+["python".ifelse]
+description = "if with else"
+body = '''
+if ${1:condition}:
+	$TM_SELECTED_TEXT
+else:
+	${0:pass}'''
+["python".try]
+description = "try and except"
+body = '''
+try:
+	$TM_SELECTED_TEXT
+except ${1:Exception} as ${2:error}:
+	${0:raise}'''
+["shell".if]
+description = "if block"
+body = '''
+if ${1:condition}; then
+	$TM_SELECTED_TEXT
+fi$0'''
+["shell".for]
+description = "for loop"
+body = '''
+for ${1:item} in ${2:items}; do
+	$TM_SELECTED_TEXT
+done$0'''
+["shell".while]
+description = "while loop"
+body = '''
+while ${1:condition}; do
+	$TM_SELECTED_TEXT
+done$0'''
+["html, xml".tag]
+description = "element"
+body = '''
+<${1:div}>
+	$TM_SELECTED_TEXT
+</${1:div}>$0'''
+["markdown".code]
+description = "code block"
+body = '''
+```${1:text}
+$TM_SELECTED_TEXT
+```$0'''

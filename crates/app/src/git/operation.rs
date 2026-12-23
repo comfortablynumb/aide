@@ -3,7 +3,7 @@
 //! changing the last commit.
 
 use super::load::Loaded;
-use super::GitTab;
+use super::{GitTab, LogOf};
 use crate::ide::{Focus, Ide};
 use crate::popup::{Popup, PopupAction, PopupItem, PopupMode};
 use aide_process::{CommandSpec, ProcessHost};
@@ -20,6 +20,8 @@ pub enum GitPick {
     /// The branch whose commits go under those of the current one.
     Rebase,
     Stash(StashUse),
+    /// The branch whose commits the Log tab shows.
+    Log,
 }
 
 impl GitPick {
@@ -27,6 +29,7 @@ impl GitPick {
         match self {
             GitPick::Merge => "Merge into the Current Branch",
             GitPick::Rebase => "Rebase the Current Branch onto",
+            GitPick::Log => "Show the Log of",
             GitPick::Stash(StashUse::Pop) => "Unstash: Bring Changes Back",
             GitPick::Stash(StashUse::Apply) => "Apply Stash and Keep It",
             GitPick::Stash(StashUse::Drop) => "Drop Stash for Good",
@@ -176,8 +179,15 @@ impl Ide {
             GitPick::Stash(_) => self.stashes()?.into_iter().map(|stash| item(stash.message, stash.age, stash.index.to_string())).collect(),
             _ => {
                 let listed = self.git(&["branch".to_string(), "-a".to_string()])?;
-                let others = parse_branches(&listed).into_iter().filter(|branch| !branch.current);
-                others.map(|branch| item(branch.name.clone(), if branch.remote { "remote" } else { "local" }.to_string(), branch.name)).collect()
+                let log = pick == GitPick::Log;
+                let fixed = [LogOf::Current, LogOf::All]
+                    .map(|of| item(of.title().to_string(), String::new(), if of == LogOf::All { of.title().to_string() } else { String::new() }));
+                let branches = parse_branches(&listed).into_iter().filter(|branch| log || !branch.current);
+                fixed
+                    .into_iter()
+                    .filter(|_| log)
+                    .chain(branches.map(|branch| item(branch.name.clone(), if branch.remote { "remote" } else { "local" }.to_string(), branch.name)))
+                    .collect()
             }
         };
 
@@ -199,6 +209,10 @@ impl Ide {
         match pick {
             GitPick::Merge => self.merge_branch(value),
             GitPick::Rebase => self.rebase_onto(value),
+            GitPick::Log => {
+                self.choose_log(value);
+                Ok(())
+            }
             GitPick::Stash(StashUse::Drop) => {
                 self.vcs.ui.dropping = value.parse().map_err(|_| "no such stash")?;
                 self.open_git_popup(PopupMode::DropStash);
@@ -267,14 +281,14 @@ impl Ide {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+pub(super) mod test_support {
+    use crate::ide::Ide;
     use crate::services::test_services_with;
     use aide_process::{MockProcessHost, MockRun};
     use aide_workspace::MemoryFs;
     use std::sync::Arc;
 
-    fn ide(rules: &[(&str, MockRun)], files: &[(&str, &str)]) -> (Ide, Arc<MockProcessHost>) {
+    pub fn ide(rules: &[(&str, MockRun)], files: &[(&str, &str)]) -> (Ide, Arc<MockProcessHost>) {
         let base = MockProcessHost::new().installed("git").on("git rev-parse", MockRun::ok("/w\n/w/.git\n")).on("git diff", MockRun::ok(""));
         let git = Arc::new(rules.iter().fold(base, |git, (command, run)| git.on(command, run.clone())));
         let fs = files.iter().fold(MemoryFs::new().with_file("/w/a.txt", "one\n"), |fs, (path, text)| fs.with_file(path, text));
@@ -287,9 +301,16 @@ mod tests {
         (ide, git)
     }
 
-    fn ran(git: &MockProcessHost, command: &str) -> bool {
+    pub fn ran(git: &MockProcessHost, command: &str) -> bool {
         git.displayed_runs().iter().any(|run| run == command)
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::{ide, ran};
+    use super::*;
+    use aide_process::MockRun;
 
     #[test]
     fn a_branch_is_chosen_and_merged_in_the_background() {
