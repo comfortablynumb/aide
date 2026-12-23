@@ -155,5 +155,12 @@ fn paint_footer(ide: &Ide, painter: &mut Painter, mut footer: Rect, text: &str) 
     painter.ui_text(Rect::new(help.x, help.y + 6.0, help.w, help.h - 6.0), help.x + 18.0, text, painter.theme.text);
     let file = ide.services.user_dir.as_ref().map(|dir| format!("{dir}/settings.toml")).unwrap_or_else(|| "nowhere: no user folder".to_string());
     let note = format!("Saved to {file}; shortcuts go to keymap.toml beside it.");
-    painter.ui_text(Rect::new(footer.x, footer.y, footer.w, footer.h - 6.0), footer.x + 18.0, &note, painter.theme.text_dim);
+    let version = format!("AIDE {}", crate::VERSION);
+    let mut line = Rect::new(footer.x, footer.y, footer.w, footer.h - 6.0);
+    let corner = line.take_right(painter.ui_width(&version) + 18.0);
+    painter.ui_text(corner, corner.x, &version, painter.theme.text_dim);
+    painter.scene.node("label", &version, corner);
+    // A long path ends before the version.
+    line.take_right(12.0);
+    painter.ui_text(line, line.x + 18.0, &note, painter.theme.text_dim);
 }

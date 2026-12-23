@@ -165,7 +165,7 @@ fn dock_png() -> Option<&'static [u8]> {
     None
 }
 
-const SPLASH: SplashText = SplashText { name: "AIDE", about: "Native IDE for Rust, Go and C", version: env!("CARGO_PKG_VERSION") };
+const SPLASH: SplashText = SplashText { name: "AIDE", about: "Native IDE for Rust, Go and C", version: crate::VERSION };
 
 /// Shows the splash window while `load` makes the IDE, then opens its
 /// window and blocks until it closes.

@@ -348,6 +348,15 @@ mod tests {
     }
 
     #[test]
+    fn the_dialog_shows_the_version() {
+        let mut ide = ide();
+        ide.open_preferences();
+        ide.paint();
+        let version = format!("AIDE {}", crate::VERSION);
+        assert!(ide.scene.nodes.iter().any(|node| node.label == version));
+    }
+
+    #[test]
     fn language_settings_have_a_default_state_and_keymaps_cycle() {
         let mut ide = ide();
         assert_eq!(ide.pref_value(Pref::FormatOnSave), "Language default");

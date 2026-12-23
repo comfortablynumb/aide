@@ -13,7 +13,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowAttributes, WindowId};
 
 /// Puts a finished picture on the splash window.
-trait Screen {
+pub(crate) trait Screen {
     fn show(&mut self, canvas: &Canvas);
     /// The graphics card, where one was opened to show the picture.
     fn into_gpu(self: Box<Self>) -> Option<Gpu>;
@@ -100,8 +100,17 @@ fn screen_of(event_loop: &ActiveEventLoop, window: &Arc<Window>) -> Result<Box<d
     }
 }
 
+/// macOS shows a layer with the picture while the application loads.
+#[cfg(target_os = "macos")]
+fn screen_of(event_loop: &ActiveEventLoop, window: &Arc<Window>) -> Result<Box<dyn Screen>, GfxError> {
+    match crate::splash_mac::LayerScreen::open(window) {
+        Some(screen) => Ok(Box::new(screen)),
+        None => Ok(Box::new(GpuScreen::open(event_loop, window)?)),
+    }
+}
+
 /// Elsewhere the graphics card shows it; the main window uses it after.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn screen_of(event_loop: &ActiveEventLoop, window: &Arc<Window>) -> Result<Box<dyn Screen>, GfxError> {
     Ok(Box::new(GpuScreen::open(event_loop, window)?))
 }

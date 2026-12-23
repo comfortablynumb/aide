@@ -116,3 +116,6 @@ pub use target::Target;
 
 /// How long a waiting tool call may take before it fails with a timeout.
 pub const WAIT_TIMEOUT_MS: u64 = 900_000;
+
+/// The version of AIDE, as in its releases.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -14,6 +14,8 @@ mod quads;
 mod readback;
 mod renderer;
 mod splash;
+#[cfg(target_os = "macos")]
+mod splash_mac;
 mod splash_window;
 mod starter;
 mod text;

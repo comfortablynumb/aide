@@ -466,7 +466,7 @@ Two cases reload unmodified tabs without asking, because AIDE started the change
 
 ![The Preferences dialog: categories on the left, the General page of the editor on the right](docs/screens/preferences.png)
 
-The gear button in the top bar (or Ctrl+Alt+S, or **Preferences...** in Find Action) opens a dialog with two columns: a tree of categories on the left, and the settings of the chosen category on the right. Choosing a parent (Editor, Tools) shows the sections of all its children. A change applies to the open editors at once and is saved to the user `settings.toml`; a project's `.aide/settings.toml` and `.editorconfig` still take precedence.
+The gear button in the top bar (or Ctrl+Alt+S, or **Preferences...** in Find Action) opens a dialog with two columns: a tree of categories on the left, and the settings of the chosen category on the right. Choosing a parent (Editor, Tools) shows the sections of all its children. A change applies to the open editors at once and is saved to the user `settings.toml`; a project's `.aide/settings.toml` and `.editorconfig` still take precedence. The version of AIDE is in the lower right corner.
 
 | Category | Settings | Values |
 |---|---|---|
