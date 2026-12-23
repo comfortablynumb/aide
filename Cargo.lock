@@ -49,7 +49,7 @@ dependencies = [
 
 [[package]]
 name = "aide-acp"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -57,7 +57,7 @@ dependencies = [
 
 [[package]]
 name = "aide-agent"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "aide-tools",
  "serde",
@@ -67,7 +67,7 @@ dependencies = [
 
 [[package]]
 name = "aide-app"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "aide-acp",
  "aide-agent",
@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "aide-dap"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -112,7 +112,7 @@ dependencies = [
 
 [[package]]
 name = "aide-editor"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "aide-syntax",
  "aide-text",
@@ -123,7 +123,7 @@ dependencies = [
 
 [[package]]
 name = "aide-gfx"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "aide-ui",
  "bytemuck",
@@ -140,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "aide-lang"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "aide-syntax",
  "aide-text",
@@ -150,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "aide-lang-c"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "aide-lang",
  "aide-syntax",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "aide-lang-go"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "aide-lang",
  "aide-syntax",
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "aide-lang-rust"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "aide-lang",
  "aide-syntax",
@@ -180,7 +180,7 @@ dependencies = [
 
 [[package]]
 name = "aide-lsp"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "aide-text",
  "aide-workspace",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "aide-plugin"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "aide-process"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "libc",
  "serde",
@@ -212,7 +212,7 @@ dependencies = [
 
 [[package]]
 name = "aide-runner"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "aide-process",
  "aide-workspace",
@@ -224,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "aide-syntax"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "aide-text",
  "ropey",
@@ -237,7 +237,7 @@ dependencies = [
 
 [[package]]
 name = "aide-term"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "aide-ui",
  "vte",
@@ -245,7 +245,7 @@ dependencies = [
 
 [[package]]
 name = "aide-text"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "ropey",
  "serde",
@@ -255,7 +255,7 @@ dependencies = [
 
 [[package]]
 name = "aide-tools"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "schemars",
  "serde",
@@ -265,7 +265,7 @@ dependencies = [
 
 [[package]]
 name = "aide-ui"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -274,14 +274,14 @@ dependencies = [
 
 [[package]]
 name = "aide-vcs"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "aide-workspace"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "ignore",
  "objc2 0.5.3",
