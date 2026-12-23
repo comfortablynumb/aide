@@ -1,4 +1,5 @@
 use super::fail;
+use crate::fileops::Deletion;
 use crate::ide::Ide;
 use aide_tools::{JsonSchema, Level, NoArgs, Registry, ToolError, ToolSpec};
 use aide_workspace::{normalize_path, relative_to, FileKind};
@@ -9,6 +10,15 @@ pub fn register(registry: &mut Registry<Ide>) {
     registry.toolset("files", "Read, write, create, rename and delete files on disk.");
     register_workspace(registry);
     register_files(registry);
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct DeleteArgs {
+    /// Absolute path, or a path relative to the workspace root.
+    path: String,
+    /// Delete it for good instead of moving it to the trash.
+    #[serde(default)]
+    permanently: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -161,8 +171,9 @@ fn register_files(registry: &mut Registry<Ide>) {
 
         write_file(ide, &args)
     });
-    let delete = ToolSpec::new("files.delete", Level::Edit, "Deletes a file or directory from disk and closes its tab.");
-    registry.add(delete, |ide: &mut Ide, args: PathArgs| delete_path(ide, &args.path));
+    let delete =
+        ToolSpec::new("files.delete", Level::Edit, "Moves a file or directory to the system's trash and closes its tab; `permanently` deletes it for good.");
+    registry.add(delete, |ide: &mut Ide, args: DeleteArgs| delete_path(ide, &args));
     let rename = ToolSpec::new("files.rename", Level::Edit, "Renames or moves a file on disk.");
     registry.add(rename, |ide: &mut Ide, args: RenameArgs| rename_path(ide, &args));
     let stat = ToolSpec::new("files.stat", Level::Read, "Returns kind, size and modification time of a path.");
@@ -195,9 +206,10 @@ fn write_file(ide: &mut Ide, args: &WriteArgs) -> Result<String, ToolError> {
     Ok(path)
 }
 
-fn delete_path(ide: &mut Ide, path: &str) -> Result<(), ToolError> {
-    let path = writable_path(ide, path)?;
-    ide.services.fs.remove(&path).map_err(fail)?;
+fn delete_path(ide: &mut Ide, args: &DeleteArgs) -> Result<(), ToolError> {
+    let path = writable_path(ide, &args.path)?;
+    let how = if args.permanently { Deletion::Forever } else { Deletion::ToTrash };
+    ide.delete_from_disk(&path, how).map_err(ToolError::failed)?;
 
     if let Some(workspace) = &mut ide.workspace {
         workspace.index.remove(&path);

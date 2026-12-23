@@ -75,6 +75,12 @@ pub fn smallest_edit(from: &str, to: &str) -> aide_text::Edit {
     aide_text::Edit::new(start, from.len() - end, to[start..to.len() - end].iter().collect::<String>())
 }
 
+/// `text` with its first letter in upper case.
+pub(crate) fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -12,6 +12,7 @@ mod language;
 mod paths;
 mod scan;
 mod settings;
+mod trash;
 
 pub use editorconfig::{parse_editorconfig, EditorConfig};
 pub use encoding::{decode, is_binary, Encoding};
@@ -23,4 +24,5 @@ pub use index::{FileIndex, FileMatch, Paths};
 pub use language::{IndentStyle, LanguageConfig, LanguageRegistry};
 pub use paths::{extension_of, file_name_of, glob_match, normalize_path, parent_of, relative_to};
 pub use scan::{IgnoreScanner, ScanEntry, WorkspaceScanner, PROJECT_MARKERS};
-pub use settings::{AgentSettings, DebugSettings, EditorSettings, SettingsFile, SettingsLayers, SettingsPatch, SqlSettings, TerminalSettings};
+pub use settings::{AgentSettings, CodeFont, DebugSettings, EditorSettings, SettingsFile, SettingsLayers, SettingsPatch, SqlSettings, TerminalSettings};
+pub use trash::TRASH_NAME;

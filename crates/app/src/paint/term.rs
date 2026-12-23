@@ -4,8 +4,8 @@
 use super::painter::Painter;
 use crate::ide::Ide;
 use crate::term_session::{TermPlace, TermSession};
-use aide_term::{palette, Cell, Color as TermColor, Style};
-use aide_ui::{Color, Point, Rect, TextSpan};
+use aide_term::{palette, palette_on_light, Cell, Color as TermColor, Style};
+use aide_ui::{Color, Point, Rect, TextSpan, Theme};
 
 /// Cells next to each other that are drawn alike.
 struct Run {
@@ -22,9 +22,10 @@ struct Run {
     plain: bool,
 }
 
-fn named(color: TermColor) -> Option<Color> {
+fn named(theme: &Theme, color: TermColor) -> Option<Color> {
     let (r, g, b) = match color {
         TermColor::Default => return None,
+        TermColor::Indexed(index) if theme.is_light() => palette_on_light(index),
         TermColor::Indexed(index) => palette(index),
         TermColor::Rgb(r, g, b) => (r, g, b),
     };
@@ -40,7 +41,7 @@ fn mix(a: Color, b: Color) -> Color {
 /// page's own. The cell under the cursor swaps them.
 fn look(painter: &Painter, style: Style, cursor: bool) -> (Color, Option<Color>) {
     let theme = painter.theme;
-    let (mut fg, mut bg) = (named(style.fg).unwrap_or(theme.text), named(style.bg));
+    let (mut fg, mut bg) = (named(theme, style.fg).unwrap_or(theme.text), named(theme, style.bg));
 
     if style.inverse != cursor {
         (fg, bg) = (bg.unwrap_or(theme.editor_bg), Some(fg));

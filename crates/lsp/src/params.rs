@@ -19,7 +19,7 @@ pub fn initialize(root: Option<&str>, process_id: u32) -> Value {
             "textDocument": {
                 "synchronization": { "didSave": true },
                 "publishDiagnostics": { "relatedInformation": false },
-                "completion": { "completionItem": { "snippetSupport": false, "documentationFormat": ["plaintext"] } },
+                "completion": { "completionItem": { "snippetSupport": false, "documentationFormat": ["plaintext"], "resolveSupport": { "properties": ["additionalTextEdits"] } } },
                 "hover": { "contentFormat": ["plaintext", "markdown"] },
                 "definition": { "linkSupport": true },
                 "references": {},
@@ -109,6 +109,11 @@ pub fn code_action(path: &str, range: LspRange, diagnostics: &[Diagnostic]) -> V
         .map(|item| json!({ "range": item.range, "message": item.message, "severity": severity(item.severity), "source": item.source }))
         .collect();
     json!({ "textDocument": text_document(path), "range": range, "context": { "diagnostics": diagnostics } })
+}
+
+/// Asks for the actions of one kind, e.g. `source.organizeImports`.
+pub fn code_action_of_kind(path: &str, range: LspRange, kind: &str) -> Value {
+    json!({ "textDocument": text_document(path), "range": range, "context": { "diagnostics": [], "only": [kind] } })
 }
 
 /// `workspace/executeCommand` parameters from a `Command` object.

@@ -41,7 +41,8 @@ impl TextLayer {
     pub fn prepare(&mut self, gpu: &Gpu, texts: &[DrawText], info: &FrameInfo) -> Result<(), GfxError> {
         self.frame += 1;
         self.viewport.update(&gpu.queue, Resolution { width: info.width, height: info.height });
-        let keys: Vec<u64> = texts.iter().map(|text| self.ensure_line(text)).collect();
+        let generation = self.fonts.borrow().generation;
+        let keys: Vec<u64> = texts.iter().map(|text| self.ensure_line(text, generation)).collect();
         let mut fonts = self.fonts.borrow_mut();
 
         for (index, layer) in Layer::ALL.into_iter().enumerate() {
@@ -65,8 +66,8 @@ impl TextLayer {
         self.atlas.trim();
     }
 
-    fn ensure_line(&mut self, text: &DrawText) -> u64 {
-        let key = line_key(text);
+    fn ensure_line(&mut self, text: &DrawText, generation: u64) -> u64 {
+        let key = line_key(text, generation);
         let frame = self.frame;
 
         if let Some(line) = self.lines.get_mut(&key) {
@@ -115,8 +116,9 @@ fn to_color(color: aide_ui::Color) -> Color {
     Color::rgba(color.r, color.g, color.b, color.a)
 }
 
-fn line_key(text: &DrawText) -> u64 {
+fn line_key(text: &DrawText, generation: u64) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    generation.hash(&mut hasher);
     text.font.hash(&mut hasher);
     text.size.to_bits().hash(&mut hasher);
     text.spans.hash(&mut hasher);

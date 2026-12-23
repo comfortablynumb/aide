@@ -50,6 +50,7 @@ impl Drop for WindowHost {
 impl WindowApp for WindowHost {
     fn start(&mut self, waker: Waker, measurer: Rc<dyn TextMeasurer>) {
         self.ide.measurer = measurer;
+        self.ide.apply_appearance();
         self.ide.waker = waker.clone();
         // With a window on screen, dialogs get a window of their own.
         self.ide.modals.detached = true;
@@ -129,6 +130,10 @@ impl WindowApp for WindowHost {
         }
     }
 
+    fn is_light(&self) -> bool {
+        self.ide.theme.is_light()
+    }
+
     fn close_requested(&mut self) {
         self.ide.request_exit();
     }
@@ -185,6 +190,7 @@ impl HeadlessHost {
     pub fn new(mut ide: Ide, size: Point) -> Result<Self, GfxError> {
         let offscreen = Offscreen::new()?;
         ide.measurer = offscreen.measurer();
+        ide.apply_appearance();
         ide.size = size;
         Ok(Self { ide, offscreen })
     }

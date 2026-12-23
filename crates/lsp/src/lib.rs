@@ -8,7 +8,8 @@ mod types;
 mod uri;
 
 pub use params::{
-    call_item, code_action, execute_command, formatting, inlay_hints, references, rename, text_document, text_document_position, workspace_symbol,
+    call_item, code_action, code_action_of_kind, execute_command, formatting, inlay_hints, references, rename, text_document, text_document_position,
+    workspace_symbol,
 };
 pub use server::{LanguageServer, LspEvent, Outbox, Pending, Request};
 pub use types::{

@@ -60,7 +60,17 @@ pub(crate) fn nearby_words(rope: &Rope, line: usize, typing: &str) -> Vec<Comple
 
 fn word_item(word: String, far: usize) -> CompletionItem {
     let detail = "word in this file".to_string();
-    CompletionItem { label: word.clone(), detail, kind: "text", insert_text: word.clone(), edit: None, sort_text: format!("{far:06}"), filter_text: word }
+    CompletionItem {
+        label: word.clone(),
+        detail,
+        kind: "text",
+        insert_text: word.clone(),
+        edit: None,
+        sort_text: format!("{far:06}"),
+        filter_text: word,
+        extra_edits: Vec::new(),
+        resolve: None,
+    }
 }
 
 /// What follows a completed name that is called.
@@ -157,6 +167,8 @@ mod tests {
             edit: None,
             sort_text: name.clone(),
             filter_text: name,
+            extra_edits: Vec::new(),
+            resolve: None,
         }
     }
 

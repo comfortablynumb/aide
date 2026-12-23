@@ -128,7 +128,7 @@ const MARK_MENU: [(&str, &str, bool); 6] = [
 ];
 
 /// What the right button offers over the text of the editor.
-const EDITOR_MENU: [(&str, &str, bool); 16] = [
+const EDITOR_MENU: [(&str, &str, bool); 17] = [
     ("Cut", "editor.cut", false),
     ("Copy", "editor.copy", false),
     ("Paste", "editor.paste", false),
@@ -142,6 +142,7 @@ const EDITOR_MENU: [(&str, &str, bool); 16] = [
     ("Rename...", "refactor.rename_symbol", true),
     ("Quick Fixes", "editor.show_quick_fixes", false),
     ("Reformat Code", "editor.reformat", false),
+    ("Organize Imports", "refactor.organize_imports", false),
     ("Comment with Line Comment", "editor.toggle_line_comment", false),
     ("Run to Cursor", "debug.run_to_cursor", true),
     ("Select in Project Tree", "window.show_project", true),

@@ -50,7 +50,12 @@ fn completion(value: &Value) -> Option<CompletionItem> {
     });
     let or_label = |key: &str| value.get(key).and_then(Value::as_str).map_or_else(|| label.clone(), str::to_string);
 
+    let extra_edits = value.get("additionalTextEdits").map(text_edits).unwrap_or_default();
+    let unresolved = extra_edits.is_empty() && value.get("data").is_some_and(|data| !data.is_null());
+
     Some(CompletionItem {
+        extra_edits,
+        resolve: unresolved.then(|| without_documentation(value)),
         detail: text(value, "detail"),
         kind: completion_kind(value.get("kind").and_then(Value::as_u64).unwrap_or(0)),
         insert_text: or_label("insertText"),
@@ -59,6 +64,18 @@ fn completion(value: &Value) -> Option<CompletionItem> {
         filter_text: or_label("filterText"),
         label,
     })
+}
+
+/// The documentation is by far the largest part of an item, and a server
+/// does not need its own back.
+fn without_documentation(item: &Value) -> Value {
+    let fields = item.as_object().into_iter().flatten().filter(|(name, _)| *name != "documentation");
+    Value::Object(fields.map(|(name, value)| (name.clone(), value.clone())).collect())
+}
+
+/// Whether the server left items out that a longer word would show.
+pub fn is_incomplete(result: &Value) -> bool {
+    result.get("isIncomplete").and_then(Value::as_bool).unwrap_or(false)
 }
 
 fn completion_kind(kind: u64) -> &'static str {
@@ -329,6 +346,21 @@ mod tests {
         assert_eq!(items[0].edit.as_ref().unwrap().text, "printf");
         assert_eq!(completions(&json!([{ "label": "x" }]))[0].filter_text, "x");
         assert!(completions(&Value::Null).is_empty());
+        assert!(is_incomplete(&json!({ "isIncomplete": true, "items": [] })) && !is_incomplete(&json!([])));
+    }
+
+    #[test]
+    fn completions_carry_their_import_or_what_to_ask_for_it_with() {
+        let position = json!({ "line": 0, "character": 0 });
+        let import = json!([{ "range": { "start": position, "end": position }, "newText": "import \"os\"\n" }]);
+        let items = completions(&json!([
+            { "label": "Exit", "additionalTextEdits": import, "data": 1 },
+            { "label": "HashMap", "documentation": "long", "data": { "id": 7 } },
+            { "label": "plain" },
+        ]));
+        assert_eq!((items[0].extra_edits[0].text.as_str(), &items[0].resolve), ("import \"os\"\n", &None));
+        assert_eq!(items[1].resolve, Some(json!({ "label": "HashMap", "data": { "id": 7 } })));
+        assert!(items[2].extra_edits.is_empty() && items[2].resolve.is_none());
     }
 
     #[test]

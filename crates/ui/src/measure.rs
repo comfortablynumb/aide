@@ -6,6 +6,18 @@ pub trait TextMeasurer {
     fn mono_advance(&self, size: f32) -> f32;
     /// Width of `text` in `font` at `size`.
     fn text_width(&self, text: &str, font: Font, size: f32) -> f32;
+    /// Uses another font for code from now on, or the default one again.
+    /// False, and nothing changes, when it cannot be read.
+    fn set_code_font(&self, _font: Option<&FontFile>) -> bool {
+        true
+    }
+}
+
+/// A font on disk: the name of its family and the file it is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FontFile {
+    pub family: String,
+    pub file: String,
 }
 
 /// Deterministic metrics for tests and headless runs without a GPU.

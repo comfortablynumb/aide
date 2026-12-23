@@ -6,6 +6,6 @@ mod grid;
 mod keys;
 mod screen;
 
-pub use cell::{char_width, palette, Cell, Color, Style};
+pub use cell::{char_width, palette, palette_on_light, Cell, Color, Style};
 pub use keys::{encode_key, encode_paste};
 pub use screen::{Modes, Screen};

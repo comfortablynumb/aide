@@ -66,16 +66,17 @@ fn paint_row(ide: &Ide, painter: &mut Painter, rect: Rect, row: &TreeRow) {
 
 fn icon_color(row: &TreeRow, painter: &Painter) -> Color {
     if row.is_dir {
-        return Color::hex(0xc9a55a);
+        return painter.theme.readable(Color::hex(0xc9a55a));
     }
 
-    match extension_of(&row.name).as_str() {
+    let color = match extension_of(&row.name).as_str() {
         "rs" => Color::hex(0xdea584),
         "go" => Color::hex(0x00add8),
         "c" | "h" => Color::hex(0x659ad2),
         "toml" | "json" | "yaml" | "yml" => Color::hex(0xb3ae60),
         "md" => Color::hex(0x5fad65),
         "sql" => Color::hex(0xd08fd0),
-        _ => painter.theme.gutter_text,
-    }
+        _ => return painter.theme.gutter_text,
+    };
+    painter.theme.readable(color)
 }

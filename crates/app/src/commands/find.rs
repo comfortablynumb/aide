@@ -163,6 +163,7 @@ pub fn register(registry: &mut Registry<Ide>) {
     let keymap = ToolSpec::new("settings.set_keymap", Level::Edit, "Switches the keymap preset and saves the choice in the user settings.");
     registry.add(keymap, |ide: &mut Ide, args: KeymapArgs| ide.set_keymap(&args.name).map_err(ToolError::failed));
     register_shortcuts(registry);
+    register_appearance(registry);
     let show = ToolSpec::new("settings.get", Level::Read, "The user and project settings files as loaded, and the active keymap.");
     registry.add(show, |ide: &mut Ide, _: NoArgs| Ok(json!({ "user": ide.settings.user, "project": ide.settings.project })));
 }
@@ -179,6 +180,32 @@ struct ShortcutArgs {
 struct ShortcutsArgs {
     /// Keeps the commands whose title, shortcut or id contains this text.
     filter: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ThemeArgs {
+    /// `dark` or `light`.
+    name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct FontArgs {
+    /// A family listed by settings.fonts; omit for the default font.
+    family: Option<String>,
+}
+
+fn register_appearance(registry: &mut Registry<Ide>) {
+    let theme = ToolSpec::new("settings.set_theme", Level::Edit, "Changes the colour theme and saves the choice in the user settings.");
+    registry.add(theme, |ide: &mut Ide, args: ThemeArgs| ide.set_theme(&args.name).map_err(ToolError::failed));
+    let toggle = ToolSpec::new("settings.toggle_theme", Level::Edit, "Switches between the dark and the light theme.").command("Switch Dark and Light Theme");
+    registry.add(toggle, |ide: &mut Ide, _: NoArgs| ide.step_theme(true).map_err(ToolError::failed));
+    let fonts = ToolSpec::new("settings.fonts", Level::Read, "The installed fonts whose characters are all of one width, for settings.set_font.");
+    registry.add_outcome(fonts, |ide: &mut Ide, _: NoArgs| {
+        ide.look_for_fonts();
+        Ok(Outcome::Wait(Box::new(|ide: &mut Ide| ide.font_families().map(|families| Ok(json!(families))))))
+    });
+    let font = ToolSpec::new("settings.set_font", Level::Edit, "Changes the font of the code and saves the choice; call settings.fonts first.");
+    registry.add(font, |ide: &mut Ide, args: FontArgs| ide.set_font(args.family.as_deref()).map_err(ToolError::failed));
 }
 
 /// The user's own shortcuts, saved in `keymap.toml` of the user folder.

@@ -1,5 +1,6 @@
 use aide_text::{Point, Rope, RopeExt};
 use serde::Serialize;
+use serde_json::Value;
 
 /// Zero-based line and UTF-16 column, as the protocol counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
@@ -68,6 +69,13 @@ pub struct CompletionItem {
     pub edit: Option<TextEdit>,
     pub sort_text: String,
     pub filter_text: String,
+    /// Changes elsewhere in the file that come with it: its import.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub extra_edits: Vec<TextEdit>,
+    /// The item as the server sent it, when the server has to be asked for
+    /// `extra_edits` with it.
+    #[serde(skip)]
+    pub resolve: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

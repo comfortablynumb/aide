@@ -92,6 +92,14 @@ pub trait System: Send + Sync {
     fn command_key(&self) -> bool {
         false
     }
+    /// The installed fonts for code. Slow: not for the UI thread.
+    fn code_fonts(&self) -> Vec<aide_ui::FontFile> {
+        Vec::new()
+    }
+    /// Shows a page in the user's browser.
+    fn open_url(&self, _url: &str) -> Result<(), String> {
+        Err("no browser can be opened here".to_string())
+    }
     /// The id of this process.
     fn pid(&self) -> u32 {
         0
@@ -123,7 +131,7 @@ pub trait System: Send + Sync {
 #[cfg(test)]
 #[derive(Default)]
 pub(crate) struct TestSystem {
-    memory: std::sync::Mutex<Option<u64>>,
+    pub memory: std::sync::Mutex<Option<u64>>,
     pub opened: std::sync::Mutex<Vec<String>>,
     /// What the file dialog answers next; cancelled when nothing is set.
     pub picked: std::sync::Mutex<Option<Result<Option<String>, String>>>,
@@ -139,6 +147,8 @@ pub(crate) struct TestSystem {
     pub no_project_list: std::sync::Mutex<bool>,
     /// The other instances that have a window, by process id.
     pub windows: std::sync::Mutex<Vec<u32>>,
+    /// The fonts that are installed.
+    pub fonts: Vec<aide_ui::FontFile>,
     /// The instances whose window was brought to the front.
     pub shown: std::sync::Mutex<Vec<u32>>,
 }
@@ -180,6 +190,10 @@ impl System for TestSystem {
 
     fn command_key(&self) -> bool {
         self.command_key
+    }
+
+    fn code_fonts(&self) -> Vec<aide_ui::FontFile> {
+        self.fonts.clone()
     }
 
     fn pid(&self) -> u32 {

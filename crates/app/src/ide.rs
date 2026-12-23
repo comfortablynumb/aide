@@ -316,6 +316,7 @@ impl Ide {
 
         self.load_shortcuts();
         self.reload_keymap();
+        self.apply_appearance();
     }
 
     /// Switches the keymap preset and remembers it in the user settings.
@@ -559,6 +560,8 @@ impl Ide {
         self.rest_tick();
         laps.lap("tick.rest");
         self.memory_tick();
+        self.drain_fonts();
+        self.updates_tick();
         laps.lap("tick.status");
         self.record_laps(laps);
     }

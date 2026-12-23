@@ -237,6 +237,25 @@ pub struct LocalHistorySettings {
     pub days: Option<u64>,
 }
 
+/// The `[code_font]` section of the user's settings file.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CodeFont {
+    /// Name of an installed font; the default one when missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    /// Its file, written by AIDE so that it need not be looked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+}
+
+/// The `[updates]` section of the user's settings file.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct UpdateSettings {
+    /// Look once a day whether a newer AIDE was released (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<bool>,
+}
+
 /// A `settings.toml`, used for both the user file and `.aide/settings.toml`.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct SettingsFile {
@@ -248,6 +267,13 @@ pub struct SettingsFile {
     /// Keymap preset: `default`, `vscode` or `emacs`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keymap: Option<String>,
+    /// Colour theme: `dark` or `light`. Only read from the user's file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+    #[serde(default)]
+    pub code_font: CodeFont,
+    #[serde(default)]
+    pub updates: UpdateSettings,
     #[serde(default)]
     pub debug: DebugSettings,
     #[serde(default)]

@@ -283,9 +283,11 @@ name = "aide-workspace"
 version = "0.8.0"
 dependencies = [
  "ignore",
+ "objc2 0.5.3",
  "serde",
  "thiserror 2.0.21",
  "toml",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

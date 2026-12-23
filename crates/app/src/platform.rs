@@ -72,6 +72,14 @@ impl System for RealSystem {
         started.map(|_| ()).map_err(|error| format!("cannot start another AIDE window: {error}"))
     }
 
+    fn code_fonts(&self) -> Vec<aide_ui::FontFile> {
+        aide_gfx::installed_code_fonts()
+    }
+
+    fn open_url(&self, url: &str) -> Result<(), String> {
+        open_url(url)
+    }
+
     fn pick(&self, what: &Pick) -> Result<Option<String>, String> {
         crate::os_dialog::pick(what)
     }
@@ -128,6 +136,32 @@ impl System for RealSystem {
     fn show_window(&self, pid: u32) -> bool {
         crate::taskbar_win::show_window(pid)
     }
+}
+
+/// Hands an address to the program that opens web pages.
+#[cfg(windows)]
+fn open_url(url: &str) -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (verb, url) = (wide("open"), wide(url));
+    // SAFETY: both texts end with a zero and live through the call; the
+    // other pointers may be null.
+    let code = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), url.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+
+    // Above 32 it worked.
+    match code as usize > 32 {
+        true => Ok(()),
+        false => Err("the browser did not open".to_string()),
+    }
+}
+
+#[cfg(not(windows))]
+fn open_url(url: &str) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let program = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let started = Command::new(program).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    started.map(|_| ()).map_err(|error| format!("the browser did not open: {error}"))
 }
 
 /// The working set: the memory of the process that is in RAM.

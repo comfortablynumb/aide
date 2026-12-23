@@ -15,6 +15,6 @@ pub use dock::{DockArea, DockLayout, DockRects, DockSide, STRIPE_WIDTH};
 pub use geometry::{Point, Rect};
 pub use input::{InputEvent, Key, KeyPress, Modifiers, MouseButton};
 pub use keymap::{mac_keys, Keymap, KeymapError, Resolution, Stroke};
-pub use measure::{FixedMeasurer, TextMeasurer};
+pub use measure::{FixedMeasurer, FontFile, TextMeasurer};
 pub use scene::{DrawRect, DrawText, DrawTextSpec, Font, Hit, Layer, Scene, SemanticNode, TextSpan};
 pub use theme::Theme;

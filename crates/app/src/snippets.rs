@@ -129,6 +129,8 @@ impl Ide {
             // After what the file and the language server have to offer.
             sort_text: format!("~{name}"),
             filter_text: name.clone(),
+            extra_edits: Vec::new(),
+            resolve: None,
         };
         self.snippet_library().of(&self.snippet_language()).map(item).collect()
     }

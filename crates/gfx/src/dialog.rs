@@ -80,6 +80,7 @@ impl DialogWindow {
     fn open(event_loop: &ActiveEventLoop, main: &WindowState, spec: DialogSpec) -> Result<Self, GfxError> {
         let size = LogicalSize::new(f64::from(spec.size.x), f64::from(spec.size.y));
         let attributes = Window::default_attributes().with_title(&spec.title).with_inner_size(size).with_resizable(false).with_visible(false);
+        let attributes = attributes.with_theme(main.window.theme());
         let attributes = owned_by(attributes.with_enabled_buttons(WindowButtons::CLOSE), &main.window);
         let window = Arc::new(event_loop.create_window(attributes).map_err(|error| GfxError::Window(error.to_string()))?);
         window.set_ime_allowed(true);
@@ -107,6 +108,12 @@ impl DialogWindow {
     /// something: a repaint is an event too. What the app changes inside
     /// the dialog is painted together with the main window.
     fn show(&mut self, main: &WindowState, spec: Option<DialogSpec>) {
+        let theme = main.window.theme();
+
+        if theme.is_some() && self.window.theme() != theme {
+            self.window.set_theme(theme);
+        }
+
         if let Some(spec) = spec.filter(|spec| *spec != self.spec) {
             self.window.set_title(&spec.title);
             let _ = self.window.request_inner_size(LogicalSize::new(f64::from(spec.size.x), f64::from(spec.size.y)));

@@ -63,6 +63,7 @@ pub struct LspState {
     /// Bumped whenever a server publishes diagnostics.
     pub diagnostics_generation: u64,
     pub completion: Option<Completion>,
+    pub(crate) imports: crate::imports::ImportState,
     pub hover: Option<HoverInfo>,
     pub symbols: Vec<SymbolInfo>,
     pub usages: Vec<Usage>,
@@ -102,6 +103,7 @@ impl Default for LspState {
             diagnostics: BTreeMap::new(),
             diagnostics_generation: 0,
             completion: None,
+            imports: Default::default(),
             hover: None,
             symbols: Vec::new(),
             usages: Vec::new(),
@@ -185,7 +187,7 @@ fn event_kind(event: &LspEvent) -> &'static str {
         LspEvent::Symbols { .. } => "lsp.event.symbols",
         LspEvent::Hints { .. } => "lsp.event.inlay_hints",
         LspEvent::Locations { .. } => "lsp.event.locations",
-        LspEvent::Completions { .. } => "lsp.event.completions",
+        LspEvent::Completions { .. } | LspEvent::Resolved { .. } => "lsp.event.completions",
         LspEvent::WorkDone => "lsp.event.work_done",
         _ => "lsp.event.other",
     }
@@ -390,7 +392,7 @@ impl Ide {
             LspEvent::Symbols { pending, .. } | LspEvent::Edits { pending, .. } | LspEvent::Failed { pending, .. } => Some(pending.id),
             LspEvent::Actions { pending, .. } | LspEvent::Signature { pending, .. } | LspEvent::Done { pending } => Some(pending.id),
             LspEvent::Hints { pending, .. } | LspEvent::Tokens { pending, .. } => Some(pending.id),
-            LspEvent::Highlights { pending, .. } | LspEvent::Calls { pending, .. } => Some(pending.id),
+            LspEvent::Highlights { pending, .. } | LspEvent::Calls { pending, .. } | LspEvent::Resolved { pending, .. } => Some(pending.id),
             _ => None,
         };
         let key = id.map(|id| (language.to_string(), id));
@@ -446,6 +448,7 @@ impl Ide {
             LspEvent::Failed { pending, message, .. } if matches!(pending.request, Request::IncomingCalls | Request::OutgoingCalls) => {
                 self.calls_failed(pending.id, message)
             }
+            LspEvent::Failed { pending, .. } if pending.request == Request::ResolveCompletion => self.import_failed(&pending),
             LspEvent::Message(text) => self.lsp.log(format!("[{language}] {text}")),
             LspEvent::Failed { message, .. } => self.set_status(message),
             other => self.assist_event(other),

@@ -1,4 +1,6 @@
-use crate::types::{CallItem, CodeAction, CompletionItem, Diagnostic, FileEdits, InlayHint, LspLocation, LspRange, SemanticToken, SignatureInfo, SymbolInfo};
+use crate::types::{
+    CallItem, CodeAction, CompletionItem, Diagnostic, FileEdits, InlayHint, LspLocation, LspRange, SemanticToken, SignatureInfo, SymbolInfo, TextEdit,
+};
 use crate::{params, parse};
 use aide_text::Change;
 use serde_json::{json, Value};
@@ -12,6 +14,8 @@ pub trait Outbox {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Request {
     Completion,
+    /// What else taking a completion changes: its import.
+    ResolveCompletion,
     Hover,
     Definition,
     References,
@@ -19,6 +23,7 @@ pub enum Request {
     Formatting,
     Rename,
     CodeAction,
+    OrganizeImports,
     SignatureHelp,
     WorkspaceSymbols,
     ExecuteCommand,
@@ -39,13 +44,14 @@ impl Request {
     fn method(self) -> &'static str {
         match self {
             Request::Completion => "textDocument/completion",
+            Request::ResolveCompletion => "completionItem/resolve",
             Request::Hover => "textDocument/hover",
             Request::Definition => "textDocument/definition",
             Request::References => "textDocument/references",
             Request::Symbols => "textDocument/documentSymbol",
             Request::Formatting => "textDocument/formatting",
             Request::Rename => "textDocument/rename",
-            Request::CodeAction => "textDocument/codeAction",
+            Request::CodeAction | Request::OrganizeImports => "textDocument/codeAction",
             Request::SignatureHelp => "textDocument/signatureHelp",
             Request::WorkspaceSymbols => "workspace/symbol",
             Request::ExecuteCommand => "workspace/executeCommand",
@@ -93,6 +99,13 @@ pub enum LspEvent {
     Completions {
         pending: Pending,
         items: Vec<CompletionItem>,
+        /// The server left some out that a longer word would show.
+        incomplete: bool,
+    },
+    /// The further edits of one completion.
+    Resolved {
+        pending: Pending,
+        edits: Vec<TextEdit>,
     },
     Hover {
         pending: Pending,
@@ -346,7 +359,8 @@ impl LanguageServer {
 
 fn answer(pending: Pending, result: &Value) -> LspEvent {
     match pending.request {
-        Request::Completion => LspEvent::Completions { items: parse::completions(result), pending },
+        Request::Completion => LspEvent::Completions { items: parse::completions(result), incomplete: parse::is_incomplete(result), pending },
+        Request::ResolveCompletion => LspEvent::Resolved { edits: result.get("additionalTextEdits").map(parse::text_edits).unwrap_or_default(), pending },
         Request::Hover => LspEvent::Hover { text: parse::hover(result), pending },
         Request::Highlights => LspEvent::Highlights { ranges: parse::highlights(result), pending },
         Request::PrepareCalls | Request::IncomingCalls | Request::OutgoingCalls => LspEvent::Calls { items: parse::calls(result), pending },
@@ -359,7 +373,7 @@ fn answer(pending: Pending, result: &Value) -> LspEvent {
             LspEvent::Edits { files, pending }
         }
         Request::Rename => LspEvent::Edits { files: parse::workspace_edit(result), pending },
-        Request::CodeAction => LspEvent::Actions { actions: parse::code_actions(result), pending },
+        Request::CodeAction | Request::OrganizeImports => LspEvent::Actions { actions: parse::code_actions(result), pending },
         Request::SignatureHelp => LspEvent::Signature { info: parse::signature(result), pending },
         Request::WorkspaceSymbols => LspEvent::Symbols { symbols: parse::symbols(result, ""), pending },
         Request::ExecuteCommand => LspEvent::Done { pending },

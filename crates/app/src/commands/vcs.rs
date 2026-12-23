@@ -151,9 +151,9 @@ fn register_changes(registry: &mut Registry<Ide>) {
         ("vcs.pull", "pull", "Fetches and merges the upstream branch."),
         ("vcs.push", "push", "Uploads the branch's commits to its upstream."),
     ] {
-        let spec = ToolSpec::new(name, Level::System, what).command(format!("Git: {}{}", verb[..1].to_uppercase(), &verb[1..]));
+        let spec = ToolSpec::new(name, Level::System, what).command(format!("Git: {}", crate::util::capitalized(verb)));
         registry.add_outcome(spec, move |ide: &mut Ide, _: NoArgs| {
-            let title = format!("{}{}", verb[..1].to_uppercase(), &verb[1..]);
+            let title = crate::util::capitalized(verb);
             super::git_change::wait_for_git(ide, |ide| ide.start_git(&title, text(&[verb])))
         });
     }

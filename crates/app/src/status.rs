@@ -22,6 +22,10 @@ pub struct OsState {
     pub taskbar: bool,
     /// The measurements of developer mode (`--dev`); idle otherwise.
     pub dev: crate::dev::Profiler,
+    /// The fonts to choose from.
+    pub fonts: crate::appearance::FontCatalog,
+    /// Whether a newer AIDE was released.
+    pub updates: crate::updates::Updates,
 }
 
 /// The last reading and when it was taken.

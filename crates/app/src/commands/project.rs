@@ -9,11 +9,12 @@ use aide_ui::{DockSide, Point};
 
 type Action = fn(&mut Ide) -> Result<(), String>;
 
-const COMMANDS: [(&str, &str, Action); 10] = [
+const COMMANDS: [(&str, &str, Action); 11] = [
     ("project.new_file", "Project: New File...", |ide| ide.prompt_tree(PopupMode::NewFile)),
     ("project.new_folder", "Project: New Folder...", |ide| ide.prompt_tree(PopupMode::NewFolder)),
     ("project.rename", "Project: Rename...", |ide| ide.prompt_tree(PopupMode::RenamePath)),
     ("project.delete", "Project: Delete...", |ide| ide.prompt_tree(PopupMode::DeletePath)),
+    ("project.delete_permanently", "Project: Delete Permanently...", |ide| ide.prompt_tree(PopupMode::DeleteForever)),
     ("project.find_in_folder", "Project: Find in Folder...", find_in_folder),
     ("project.copy", "Project: Copy", |ide| ide.copy_in_tree().map(|path| ide.set_status(format!("Copied {path}")))),
     ("project.paste", "Project: Paste", |ide| ide.paste_in_tree().map(|path| ide.set_status(format!("Pasted as {path}")))),

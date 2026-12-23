@@ -25,6 +25,12 @@ pub fn register(registry: &mut Registry<Ide>) {
     add(registry, "window.toggle_project", "Toggle Project Tool Window", |ide| toggle_tool_window(ide, "project"));
     add(registry, "window.show_project", "Select in Project Tree", show_project);
     add(registry, "settings.preferences", "Preferences...", Ide::open_preferences);
+    registry.toolset("help", "Newer versions of AIDE.");
+    add(registry, "help.check_updates", "Check for Updates", Ide::check_for_updates);
+    add(registry, "help.open_release", "Open the Release Page", Ide::open_release);
+    add(registry, "help.copy_install_command", "Copy the Install Command", Ide::copy_install_command);
+    add(registry, "help.skip_update", "Skip This Update", Ide::skip_update);
+    add(registry, "help.update_menu", "Update Actions", Ide::open_update_menu);
     add(registry, "window.quit", "Exit", Ide::request_exit);
     add(registry, "editor.context_menu", "Editor: Context Menu", Ide::open_menu_at_caret);
     add(registry, "project.up", "Project: Select Previous", |ide| move_tree(ide, -1));

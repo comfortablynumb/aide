@@ -4,12 +4,19 @@
 use crate::ide::{Focus, Ide};
 use crate::popup::{Popup, PopupMode};
 use crate::text_field::TextField;
-use aide_workspace::{copy_tree, file_name_of, free_path, parent_of, relative_to, FileKind, ScanEntry};
+use aide_workspace::{copy_tree, file_name_of, free_path, parent_of, relative_to, FileKind, ScanEntry, TRASH_NAME};
+
+/// Where a deleted file goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Deletion {
+    ToTrash,
+    Forever,
+}
 
 impl PopupMode {
     /// Prompts of the Project tree.
     pub fn is_tree_prompt(self) -> bool {
-        matches!(self, PopupMode::NewFile | PopupMode::NewFolder | PopupMode::RenamePath | PopupMode::DeletePath)
+        matches!(self, PopupMode::NewFile | PopupMode::NewFolder | PopupMode::RenamePath | PopupMode::DeletePath | PopupMode::DeleteForever)
     }
 }
 
@@ -53,7 +60,7 @@ impl Ide {
     pub(crate) fn prompt_tree(&mut self, mode: PopupMode) -> Result<(), String> {
         let mut popup = Popup::new(mode);
 
-        if matches!(mode, PopupMode::RenamePath | PopupMode::DeletePath) {
+        if matches!(mode, PopupMode::RenamePath | PopupMode::DeletePath | PopupMode::DeleteForever) {
             let entry = self.tree_entry()?;
             popup.query = if mode == PopupMode::RenamePath { file_name_of(&entry).into() } else { TextField::default() };
         } else {
@@ -72,7 +79,8 @@ impl Ide {
             PopupMode::NewFile => self.create_in_tree(text, false).map(|path| format!("Created {path}")),
             PopupMode::NewFolder => self.create_in_tree(text, true).map(|path| format!("Created {path}")),
             PopupMode::RenamePath => self.rename_in_tree(text).map(|path| format!("Renamed to {path}")),
-            PopupMode::DeletePath => self.delete_in_tree().map(|path| format!("Deleted {path}")),
+            PopupMode::DeletePath => self.delete_in_tree(Deletion::ToTrash).map(|path| format!("Moved {path} to the {TRASH_NAME}")),
+            PopupMode::DeleteForever => self.delete_in_tree(Deletion::Forever).map(|path| format!("Deleted {path}")),
             _ => return Ok(()),
         }?;
         self.focus = Focus::Tree;
@@ -145,10 +153,21 @@ impl Ide {
         Ok(to)
     }
 
-    /// Deletes the selected file or folder from disk and closes its tabs.
-    pub fn delete_in_tree(&mut self) -> Result<String, String> {
+    /// Takes a file or folder away from where it is on disk. Nothing is
+    /// deleted for good unless that was asked for.
+    pub(crate) fn delete_from_disk(&self, path: &str, how: Deletion) -> Result<(), String> {
+        let fs = &self.services.fs;
+
+        match how {
+            Deletion::ToTrash => fs.trash(path).map_err(|error| format!("Not deleted: {error}. Delete Permanently works without the {TRASH_NAME}")),
+            Deletion::Forever => fs.remove(path).map_err(|error| error.to_string()),
+        }
+    }
+
+    /// Deletes the selected file or folder and closes its tabs.
+    pub fn delete_in_tree(&mut self, how: Deletion) -> Result<String, String> {
         let path = self.tree_entry()?;
-        self.services.fs.remove(&path).map_err(|error| error.to_string())?;
+        self.delete_from_disk(&path, how)?;
         let inside = format!("{path}/");
         let gone = |ide: &Ide, index: usize| {
             ide.editors.document(index).and_then(|document| document.path.as_ref()).is_some_and(|open| open == &path || open.starts_with(&inside))
@@ -268,7 +287,7 @@ mod tests {
         let index = &ide.workspace.as_ref().unwrap().index;
         assert!(index.contains("/w/src/widgets/a.rs") && !index.contains("/w/src/ui") && !index.contains("/w/src/ui/a.rs"));
         select(&mut ide, "/w");
-        assert!(ide.rename_in_tree("x").is_err() && ide.delete_in_tree().is_err(), "not the project folder");
+        assert!(ide.rename_in_tree("x").is_err() && ide.delete_in_tree(Deletion::ToTrash).is_err(), "not the project folder");
     }
 
     #[test]
@@ -277,7 +296,7 @@ mod tests {
         ide.open_file("/w/src/ui/a.rs").unwrap();
         ide.open_file("/w/notes.md").unwrap();
         select(&mut ide, "/w/src");
-        assert_eq!(ide.delete_in_tree().unwrap(), "/w/src");
+        assert_eq!(ide.delete_in_tree(Deletion::ToTrash).unwrap(), "/w/src");
         assert!(!ide.services.fs.exists("/w/src/main.rs") && ide.editors.find_path("/w/src/ui/a.rs").is_none());
         assert_eq!((ide.editors.tabs.len(), ide.tree.selected.as_deref()), (1, Some("/w")));
     }
@@ -313,5 +332,17 @@ mod tests {
         assert_eq!((ide.status.as_str(), &ide.focus), ("Renamed to /w/todo.md", &Focus::Tree));
         ide.finish_tree_prompt(PopupMode::DeletePath, "").unwrap();
         assert!(!ide.services.fs.exists("/w/todo.md"));
+        assert_eq!(ide.status, format!("Moved /w/todo.md to the {TRASH_NAME}"));
+    }
+
+    #[test]
+    fn without_a_trash_a_file_is_only_deleted_when_that_is_asked_for() {
+        let mut ide = Ide::new(test_services(MemoryFs::new().with_file("/w/a.md", "a").without_trash()));
+        ide.open_folder("/w").unwrap();
+        select(&mut ide, "/w/a.md");
+        let refused = ide.finish_tree_prompt(PopupMode::DeletePath, "").unwrap_err();
+        assert!(refused.contains("Delete Permanently") && ide.services.fs.exists("/w/a.md"), "{refused}");
+        ide.finish_tree_prompt(PopupMode::DeleteForever, "").unwrap();
+        assert!(!ide.services.fs.exists("/w/a.md"));
     }
 }

@@ -23,7 +23,7 @@ mod window;
 
 pub use dialog::DialogSpec;
 pub use error::GfxError;
-pub use fonts::{FontMeasurer, Fonts, SharedFonts};
+pub use fonts::{installed_code_fonts, FontMeasurer, Fonts, SharedFonts};
 pub use gpu::Gpu;
 pub use offscreen::Offscreen;
 pub use readback::encode_png;

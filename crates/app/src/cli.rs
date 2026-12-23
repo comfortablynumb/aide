@@ -277,9 +277,12 @@ fn open_initial(ide: &mut Ide, options: &Options) -> Result<(), String> {
 
     match &options.folder {
         // The first path may be a file: it opens without a project.
-        Some(path) if !ide.is_folder(path) => files.insert(0, path.clone()),
+        Some(path) if !ide.is_folder(path) => {
+            ide.load_user_settings();
+            files.insert(0, path.clone());
+        }
         Some(folder) => ide.open_folder(folder).map_err(|error| error.to_string())?,
-        None => {}
+        None => ide.load_user_settings(),
     }
 
     for file in &files {

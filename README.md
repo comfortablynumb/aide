@@ -69,7 +69,7 @@ More screens: [the Open dialog](#several-projects), [Preferences](#preferences),
 |---|---|
 | Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line and block comments, move/duplicate/join/sort lines, folding, word wrap, snippets, column selection, extend selection, indent guides, files kept in their encoding, find and replace with every match marked, matching brackets, zoom, a context menu, a question before unsaved changes are lost, incremental tree-sitter highlighting for Rust, Go and C, built-in highlighting for some 35 more languages (JSON, YAML, XML, SQL with a choice of dialect, Makefile, Python, shell ...) without a language server, a rendered view of Markdown, split panes |
 | Navigation | Search Everywhere (Shift Shift), Go to File, Find Action, Go to Symbol (project-wide, through the language server), File Structure, Go to Line, Go Back / Forward, Recent Files, Find and Replace in file, Find and Replace in files (text or regex), bookmarks, TODO comments |
-| Code insight | Completion, quick documentation, parameter info, inlay hints (parameter names and inferred types), semantic highlighting (parameters, macros, type names, enum members), usage counts after function declarations, quick fixes (Alt+Enter), go to definition, implementation and type definition, find usages, call hierarchy, the other uses of the symbol under the caret marked, rename, reformat — through the language server (clangd, rust-analyzer, gopls) |
+| Code insight | Completion that adds missing imports, Organize Imports, quick documentation, parameter info, inlay hints (parameter names and inferred types), semantic highlighting (parameters, macros, type names, enum members), usage counts after function declarations, quick fixes (Alt+Enter), go to definition, implementation and type definition, find usages, call hierarchy, the other uses of the symbol under the caret marked, rename, reformat — through the language server (clangd, rust-analyzer, gopls) |
 | Validation | Three layers in one Problems window: tree-sitter syntax errors as you type, language server diagnostics, compiler output of the last build |
 | Build and run | Zero configuration: run configurations are detected from `Cargo.toml`, `go.mod`, `CMakeLists.txt`, or a single `.c`/`.rs`/`.go` file. Gutter ▶ next to `main` and tests. Your own configurations go in `.aide/run.toml` |
 | Tests | Run all tests or the one under the caret; per-test results parsed for cargo, `go test` and ctest |
@@ -81,6 +81,7 @@ More screens: [the Open dialog](#several-projects), [Preferences](#preferences),
 | Agents | Built-in MCP server exposing over 300 tools in 35 toolsets behind 5 meta-tools; an Agent tab the size of the editor that finds the coding agents installed (Claude, Codex, OpenCode, Gemini CLI, ...) and either runs the agent's own program in a terminal, with everything its interface offers, or hosts it through the Agent Client Protocol and shows its file changes as diffs to accept or reject |
 | Plugins | Sandboxed WebAssembly plugins with a capability manifest |
 | Keymaps | A default preset, plus VS Code and Emacs presets; every shortcut can be changed in Preferences |
+| Look | Dark and light theme, and any installed font of one width for the code |
 
 ## Install
 
@@ -112,6 +113,19 @@ AIDE_VERSION=v0.2.0 AIDE_DIR=/usr/local/bin ./install.sh
 ```
 
 Running the command again replaces the installed program with the latest release. Close AIDE first on Windows: a running program cannot be replaced.
+
+### Newer versions
+
+When a newer AIDE was released, the status bar says so (`AIDE 0.9.0 is available`). Click it to open the page of the release, copy the install command, or skip that version.
+
+- AIDE looks once a day while a window is open, by asking GitHub for the address of the latest release with `curl`. Nothing about you or your project is sent, and nothing is downloaded or installed.
+- **Check for Updates** in Find Action (tool `help.check_updates`) looks at once, says what it found, and offers a skipped version again.
+- Preferences ▸ Updates turns the daily look off, as does this in the user `settings.toml`:
+
+```toml
+[updates]
+check = false
+```
 
 ## Build and run
 
@@ -193,6 +207,7 @@ On a Mac press **Cmd** where a shortcut says Ctrl (Cmd+C, Cmd+V, Cmd+A, Cmd+S, C
 | Go to Definition / Find Usages / File Structure | Ctrl+B or Ctrl+Click / Alt+F7 / Ctrl+F12 |
 | Go to Implementation / Type Definition / Show Callers | Ctrl+Alt+B / Ctrl+Shift+B / Ctrl+Alt+H |
 | Rename / Reformat | Shift+F6 / Ctrl+Alt+L |
+| Organize Imports | Alt+Shift+O |
 | Run / Run Current File / Choose Configuration / Build / Stop | Shift+F10 / Ctrl+Shift+F10 / Alt+Shift+F10 / Ctrl+F9 / Ctrl+F2 |
 | Debug / Resume / Step Over / Into / Out / Toggle Breakpoint | Shift+F9 / F9 / F8 / F7 / Shift+F8 / Ctrl+F8 or click the line number |
 | Duplicate line / Delete line / Comment / Move line | Ctrl+D / Ctrl+Y / Ctrl+/ / Alt+Shift+Up, Down |
@@ -335,14 +350,16 @@ Agents: `nav.implementations`, `nav.type_definition`, `nav.callers` and `nav.cal
 
 Folders show a folder icon (open when expanded) and an arrow; files show a page icon, tinted for the languages AIDE knows best.
 
-Right-click a file or folder (or press Shift+F10) for its menu: New File, New Folder, Find in Folder, Copy, Paste, Copy Path, Copy Relative Path, Rename, Delete, Open in Terminal and Reload from Disk. Arrow keys and Enter work in the menu; Escape or a click elsewhere closes it.
+Right-click a file or folder (or press Shift+F10) for its menu: New File, New Folder, Find in Folder, Copy, Paste, Copy Path, Copy Relative Path, Compare With, Local History, Rename, Delete, Open in Terminal and Reload from Disk. Arrow keys and Enter work in the menu; Escape or a click elsewhere closes it.
 
 **Reload from Disk** (also **Reload All from Disk** in Find Action, tool `workspace.reload`) reads the project folder again after files were added or removed outside AIDE. The tree stays as it is: open folders stay open and the selection stays, new files appear and deleted ones go; only a folder that no longer exists is forgotten. Open tabs stay too, and the ones whose file changed ask what to do (see [Files changed outside AIDE](#files-changed-outside-aide)).
 
 - New File takes a name that may include folders (`util/text.rs`) and opens the file.
 - Paste copies the copied file or folder into the selected folder; when the name is taken the copy is named `notes copy.md`, `notes copy 2.md`, ...
-- Rename moves open editors along with the file. Delete asks first (Enter deletes, Escape keeps), removes the file or folder from disk for good and closes its tabs.
-- The same actions are tools for agents: `project.new_file`, `project.new_folder`, `project.rename`, `project.delete`, `project.copy`, `project.paste`, `project.copy_path`, `project.copy_relative_path`, `project.find_in_folder`, `project.open_in_terminal`, `project.context_menu`.
+- Rename moves open editors along with the file. Its tabs close when it is deleted.
+- **Delete** asks first (Enter deletes, Escape keeps) and moves the file or folder to the Recycle Bin of Windows or the Trash of macOS and Linux, where it can be restored from.
+- **Delete Permanently** (Shift+Delete in the tree) asks too, and deletes from disk for good. It is the way on drives without a Recycle Bin, such as network drives and most USB sticks: there Delete leaves the file and says so. On Linux the Trash is the one of your home folder, so files on another drive need it too.
+- The same actions are tools for agents: `project.new_file`, `project.new_folder`, `project.rename`, `project.delete`, `project.delete_permanently`, `project.copy`, `project.paste`, `project.copy_path`, `project.copy_relative_path`, `project.find_in_folder`, `project.open_in_terminal`, `project.context_menu`. `files.delete {"path": "old.txt"}` also uses the trash, unless it is given `"permanently": true`.
 
 Buttons, tabs, tree rows and menu rows are highlighted while the mouse is over them.
 
@@ -354,12 +371,22 @@ Functions, methods, types, fields, variables and keywords are offered while you 
 - Typing on narrows it: names that start with the typed letters first, then names that contain them, then names with the letters in order from their first letter (`tup` finds `ToUpper`).
 - Up/Down and Page Up/Down choose, **Enter** or **Tab** takes the entry, **Escape** closes the list.
 - Taking a function or method adds its parentheses and shows what it expects (parameter info, also on Ctrl+P); when it takes nothing the caret goes behind `()`. In an import or `use` line only the name is inserted.
+- **Imports.** Names that are not imported yet are offered too, and taking one adds its import (`use`, `import` or `#include`) in the same step, so one Undo takes both back.
 - Without a language server for a code file (not installed, still starting, or a language AIDE has none for) the words of the file are offered instead, nearest first, once two letters are typed; in other files Ctrl+Space lists them.
 
 ```
 strings.ToU        list: ToUpper  func(s string) string
 Enter              strings.ToUpper(|)     tip: ToUpper(s string) string
+                   and at the top:        import "strings"
 ```
+
+**Organize Imports** (Alt+Shift+O, or the context menu of the editor) puts the imports of the file in order:
+
+| Language | What it does |
+|---|---|
+| Go | Removes unused imports, adds missing ones and sorts them |
+| Rust | Removes unused imports; Reformat sorts them |
+| C / C++ | Nothing: clangd does not offer it |
 
 ### Snippets
 
@@ -475,6 +502,12 @@ The gear button in the top bar (or Ctrl+Alt+S, or **Preferences...** in Find Act
 | Editor ▸ Code Insight | Inlay hints, Semantic highlighting, Usage counts | On / Off |
 | Editor ▸ Saving | Format on save, Trim trailing spaces; End files with a newline, Save when leaving the window | Language default / On / Off; On / Off |
 | Tools ▸ Agent | Review agent edits | On / Off |
+| Appearance | Theme; Code font | Dark / Light; Default or an installed font |
+| Updates | Check for updates | On / Off |
+
+**Theme and font.** The light theme covers everything, the terminals and the title bar included; **Switch Dark and Light Theme** is in Find Action. The code font can be any installed font whose characters are all of one width. The fonts are looked for when Preferences opens, and only the chosen one is loaded. Agents use `settings.set_theme {"name": "light"}`, `settings.fonts` and `settings.set_font {"family": "Consolas"}`.
+
+![The light theme: a Go file above the Git window with its diff](docs/screens/light.png)
 
 **Shortcuts.** The Keymap category lists every command with its shortcut. Type to filter by name or shortcut, choose a row with Up/Down and press Enter (or click the row), then press the new shortcut:
 
@@ -1103,6 +1136,13 @@ Settings are TOML, layered lowest to highest: built-in language defaults → use
 
 ```toml
 keymap = "vscode"                      # default, vscode, emacs
+theme = "light"                        # dark, light (user file only)
+
+[code_font]                            # user file only
+family = "Consolas"                    # an installed font of one width; AIDE adds its file
+
+[updates]                              # user file only
+check = true                           # look once a day for a newer AIDE
 
 [editor]
 indent_style = "spaces"                # or "tabs"
@@ -1232,7 +1272,8 @@ git push origin v0.2.0
 - A minimap and breadcrumbs.
 - Editing in the page that compares two files, and merging in three columns; conflicts are resolved in the text.
 - Encodings other than UTF-8, UTF-16 and Windows-1252.
-- A recycle bin for files deleted from the Project tree: they are deleted from disk after the question.
+- Installing a newer AIDE by itself: it tells about it, and the install command is yours to run.
+- Themes of your own, and following the light or dark setting of the system.
 - Interactive rebase. The diffs of the Git window are unified text.
 - More than two editor panes, and horizontal splits.
 - A WASI component model for plugins: plugins are core WebAssembly modules with the ABI above.

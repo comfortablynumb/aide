@@ -27,7 +27,11 @@ pub trait FileSystem: Send + Sync {
     /// Names (not full paths) of the entries of a directory, sorted.
     fn read_dir(&self, path: &str) -> Result<Vec<String>, WorkspaceError>;
     fn create_dir_all(&self, path: &str) -> Result<(), WorkspaceError>;
+    /// Deletes a file or a folder for good.
     fn remove(&self, path: &str) -> Result<(), WorkspaceError>;
+    /// Moves a file or a folder to the system's trash; an error, and the
+    /// file stays, where there is none.
+    fn trash(&self, path: &str) -> Result<(), WorkspaceError>;
     fn rename(&self, from: &str, to: &str) -> Result<(), WorkspaceError>;
 
     /// Absolute, normalized form of `path`.
@@ -90,18 +94,30 @@ impl FileSystem for RealFs {
         result.map_err(|error| WorkspaceError::io(path, error))
     }
 
+    fn trash(&self, path: &str) -> Result<(), WorkspaceError> {
+        crate::trash::move_to_trash(path)
+    }
+
     fn rename(&self, from: &str, to: &str) -> Result<(), WorkspaceError> {
         std::fs::rename(from, to).map_err(|error| WorkspaceError::io(from, error))
     }
 }
 
 /// In-memory file system for tests and for headless experiments.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct MemoryFs {
     files: Mutex<BTreeMap<String, Vec<u8>>>,
     /// Counts writes; the count at its last write stands for the time
     /// a file was modified.
     written: Mutex<(u64, BTreeMap<String, u64>)>,
+    /// What was moved to the trash; `None` for a drive without one.
+    trashed: Mutex<Option<Vec<String>>>,
+}
+
+impl Default for MemoryFs {
+    fn default() -> Self {
+        Self { files: Mutex::default(), written: Mutex::default(), trashed: Mutex::new(Some(Vec::new())) }
+    }
 }
 
 impl MemoryFs {
@@ -112,6 +128,12 @@ impl MemoryFs {
     /// Builder-style helper: adds a file and returns the file system.
     pub fn with_file(self, path: &str, content: &str) -> Self {
         self.files.lock().unwrap().insert(normalize_path(path), content.as_bytes().to_vec());
+        self
+    }
+
+    /// Builder-style helper: a drive that has no trash.
+    pub fn without_trash(self) -> Self {
+        *self.trashed.lock().unwrap() = None;
         self
     }
 
@@ -184,6 +206,14 @@ impl FileSystem for MemoryFs {
             return Err(Self::missing(&path));
         }
 
+        Ok(())
+    }
+
+    fn trash(&self, path: &str) -> Result<(), WorkspaceError> {
+        let mut trashed = self.trashed.lock().unwrap();
+        let trashed = trashed.as_mut().ok_or_else(|| WorkspaceError::io(path, "this drive has no trash"))?;
+        self.remove(path)?;
+        trashed.push(normalize_path(path));
         Ok(())
     }
 

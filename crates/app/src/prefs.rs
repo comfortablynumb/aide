@@ -18,7 +18,7 @@ pub struct Category {
     pub sections: &'static [&'static str],
 }
 
-pub const CATEGORIES: [Category; 7] = [
+pub const CATEGORIES: [Category; 9] = [
     Category { label: "Keymap", depth: 0, sections: &["Keymap"] },
     Category { label: "Editor", depth: 0, sections: &["General", "Code Insight", "Saving"] },
     Category { label: "General", depth: 1, sections: &["General"] },
@@ -26,6 +26,8 @@ pub const CATEGORIES: [Category; 7] = [
     Category { label: "Saving", depth: 1, sections: &["Saving"] },
     Category { label: "Tools", depth: 0, sections: &["Agent"] },
     Category { label: "Agent", depth: 1, sections: &["Agent"] },
+    Category { label: "Appearance", depth: 0, sections: &["Appearance"] },
+    Category { label: "Updates", depth: 0, sections: &["Updates"] },
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,10 +46,13 @@ pub enum Pref {
     InsertFinalNewline,
     AutoSave,
     ReviewAgentEdits,
+    Theme,
+    CodeFont,
+    CheckUpdates,
 }
 
 impl Pref {
-    pub const ALL: [Pref; 14] = [
+    pub const ALL: [Pref; 17] = [
         Pref::Keymap,
         Pref::FontSize,
         Pref::LineNumbers,
@@ -62,6 +67,9 @@ impl Pref {
         Pref::InsertFinalNewline,
         Pref::AutoSave,
         Pref::ReviewAgentEdits,
+        Pref::Theme,
+        Pref::CodeFont,
+        Pref::CheckUpdates,
     ];
 
     /// Section, label and a line of help.
@@ -81,6 +89,9 @@ impl Pref {
             Pref::InsertFinalNewline => ("Saving", "End files with a newline", "Add a final line break when saving"),
             Pref::AutoSave => ("Saving", "Save when leaving the window", "Save changed files when you switch to another program"),
             Pref::ReviewAgentEdits => ("Agent", "Review agent edits", "Show an agent's file changes as diffs to accept or reject"),
+            Pref::Theme => ("Appearance", "Theme", "Colours of the whole window: dark or light"),
+            Pref::CodeFont => ("Appearance", "Code font", "One of the installed fonts whose characters are all of one width"),
+            Pref::CheckUpdates => ("Updates", "Check for updates", "Look once a day whether a newer AIDE was released; nothing is installed"),
         }
     }
 
@@ -96,7 +107,7 @@ impl Pref {
 
     /// Drawn as a value between two arrows instead of an on/off switch.
     pub fn is_stepped(self) -> bool {
-        self.follows_language() || matches!(self, Pref::Keymap | Pref::FontSize)
+        self.follows_language() || matches!(self, Pref::Keymap | Pref::FontSize | Pref::Theme | Pref::CodeFont)
     }
 }
 
@@ -160,12 +171,13 @@ fn flag_of(file: &mut SettingsFile, pref: Pref) -> Option<&mut Option<bool>> {
         Pref::TrimTrailingWhitespace => &mut file.editor.trim_trailing_whitespace,
         Pref::InsertFinalNewline => &mut file.editor.insert_final_newline,
         Pref::ReviewAgentEdits => &mut file.agent.review_edits,
-        Pref::Keymap | Pref::FontSize => return None,
+        Pref::CheckUpdates => &mut file.updates.check,
+        Pref::Keymap | Pref::FontSize | Pref::Theme | Pref::CodeFont => return None,
     })
 }
 
 /// The entry after (or before) `current`, wrapping around.
-fn cycle<T: PartialEq + Copy>(items: &[T], current: T, forward: bool) -> T {
+pub(crate) fn cycle<T: PartialEq + Copy>(items: &[T], current: T, forward: bool) -> T {
     let at = items.iter().position(|item| *item == current).unwrap_or(0) as isize;
     items[(at + if forward { 1 } else { -1 }).rem_euclid(items.len() as isize) as usize]
 }
@@ -175,6 +187,7 @@ impl Ide {
         self.close_popup();
         self.menu = None;
         self.prefs = Some(Preferences::default());
+        self.look_for_fonts();
         self.request_redraw();
     }
 
@@ -197,6 +210,8 @@ impl Ide {
         match (pref, flag) {
             (Pref::Keymap, _) => self.keymap_name(),
             (Pref::FontSize, _) => format!("{}", self.font_size()),
+            (Pref::Theme, _) => crate::util::capitalized(self.theme_name()),
+            (Pref::CodeFont, _) => self.font_label(),
             (_, None) if pref.follows_language() => "Language default".to_string(),
             _ if flag.unwrap_or(pref.starts_on()) => "On".to_string(),
             _ => "Off".to_string(),
@@ -211,9 +226,15 @@ impl Ide {
                 let current = self.keymap_name();
                 return self.set_keymap(cycle(crate::keymaps::PRESETS, current.as_str(), forward));
             }
+            Pref::Theme => return self.step_theme(forward),
+            Pref::CodeFont => return self.step_font(forward),
             Pref::FontSize => {
                 let size = self.font_size().round() as i32 + if forward { 1 } else { -1 };
                 self.settings.user.editor.font_size = Some(size.clamp(*FONT_SIZES.start(), *FONT_SIZES.end()) as f32);
+            }
+            Pref::CheckUpdates if !self.checks_updates() => {
+                self.settings.user.updates.check = Some(true);
+                self.os.updates = Default::default();
             }
             _ => {
                 let follows = pref.follows_language();

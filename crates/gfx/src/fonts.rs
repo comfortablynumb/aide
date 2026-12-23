@@ -1,8 +1,8 @@
-use aide_ui::{Font, TextMeasurer};
+use aide_ui::{Font, FontFile, TextMeasurer};
 use glyphon::cosmic_text::fontdb;
 use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 const MONO_FILES: &[&str] = &[
@@ -29,6 +29,11 @@ const MAX_WIDTH_ENTRIES: usize = 4096;
 pub struct Fonts {
     pub system: FontSystem,
     mono_family: Option<String>,
+    /// The font the user chose for code, and its faces in the database.
+    chosen: Option<(FontFile, Vec<fontdb::ID>)>,
+    /// Counts the changes of the code font: what was shaped with another
+    /// one is of no use.
+    pub(crate) generation: u64,
     ui_family: Option<String>,
     widths: HashMap<(String, Font, u32), f32>,
 }
@@ -47,7 +52,30 @@ impl Fonts {
 
         let system = if mono_family.is_some() && ui_family.is_some() { FontSystem::new_with_locale_and_db("en-US".to_string(), db) } else { FontSystem::new() };
 
-        Rc::new(RefCell::new(Self { system, mono_family, ui_family, widths: HashMap::new() }))
+        Rc::new(RefCell::new(Self { system, mono_family, chosen: None, generation: 0, ui_family, widths: HashMap::new() }))
+    }
+
+    /// Loads the font of the code; `None` is the default one. The faces of
+    /// the font used before are let go of.
+    fn set_code_font(&mut self, font: Option<&FontFile>) -> bool {
+        if self.chosen.as_ref().map(|(chosen, _)| chosen) == font {
+            return true;
+        }
+
+        let db = self.system.db_mut();
+        let ids: Vec<fontdb::ID> = font.map(|font| db.load_font_source(fontdb::Source::File(font.file.clone().into())).to_vec()).unwrap_or_default();
+        let named = |id: &fontdb::ID| db.face(*id).is_some_and(|face| face.families.iter().any(|(name, _)| Some(name) == font.map(|font| &font.family)));
+        let usable = font.is_none() || ids.iter().any(named);
+        let chosen = font.filter(|_| usable).map(|font| (font.clone(), ids.clone()));
+        let unused = if usable { std::mem::replace(&mut self.chosen, chosen).map(|(_, ids)| ids).unwrap_or_default() } else { ids };
+        unused.into_iter().for_each(|id| db.remove_face(id));
+
+        if usable {
+            self.generation += 1;
+            self.widths.clear();
+        }
+
+        usable
     }
 
     fn measure(&mut self, text: &str, font: Font, size: f32) -> f32 {
@@ -78,6 +106,10 @@ impl Fonts {
     }
 
     fn family_owned(&self, font: Font) -> OwnedFamily {
+        if let (Font::Mono, Some((chosen, _))) = (font, &self.chosen) {
+            return OwnedFamily::Name(chosen.family.clone());
+        }
+
         match (font, &self.mono_family, &self.ui_family) {
             (Font::Mono, Some(name), _) => OwnedFamily::Name(name.clone()),
             (Font::Mono, None, _) => OwnedFamily::Monospace,
@@ -161,6 +193,34 @@ fn load_first(db: &mut fontdb::Database, candidates: &[&str]) -> Option<String> 
     None
 }
 
+/// The installed fonts whose characters are all of one width, by name.
+/// Reads every font file of the system: not for the UI thread.
+pub fn installed_code_fonts() -> Vec<FontFile> {
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    code_fonts(db.faces())
+}
+
+/// The upright face of each family of one width, the one nearest to the
+/// regular weight.
+fn code_fonts<'a>(faces: impl Iterator<Item = &'a fontdb::FaceInfo>) -> Vec<FontFile> {
+    let mut best: BTreeMap<&str, (u16, &std::path::Path)> = BTreeMap::new();
+
+    for face in faces.filter(|face| face.monospaced && face.style == fontdb::Style::Normal) {
+        let (fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _), Some((family, _))) = (&face.source, face.families.first()) else {
+            continue;
+        };
+        let off = face.weight.0.abs_diff(fontdb::Weight::NORMAL.0);
+        let known = best.entry(family.as_str()).or_insert((u16::MAX, path));
+
+        if off < known.0 {
+            *known = (off, path);
+        }
+    }
+
+    best.into_iter().map(|(family, (_, path))| FontFile { family: family.to_string(), file: path.to_string_lossy().replace('\\', "/") }).collect()
+}
+
 /// [`TextMeasurer`] backed by real font shaping.
 pub struct FontMeasurer(pub SharedFonts);
 
@@ -175,5 +235,9 @@ impl TextMeasurer for FontMeasurer {
         }
 
         self.0.borrow_mut().measure(text, font, size)
+    }
+
+    fn set_code_font(&self, font: Option<&FontFile>) -> bool {
+        self.0.borrow_mut().set_code_font(font)
     }
 }

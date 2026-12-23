@@ -187,6 +187,20 @@ fn paint_memory(ide: &Ide, painter: &mut Painter, bar: Rect) -> f32 {
     meter.x - 12.0
 }
 
+/// The notice of a newer version, left of `right`; returns where the
+/// text left of it may end.
+fn paint_update(ide: &Ide, painter: &mut Painter, (bar, right): (Rect, f32)) -> f32 {
+    let Some(version) = &ide.os.updates.offered else {
+        return right;
+    };
+    let label = format!("AIDE {version} is available");
+    let width = painter.ui_width(&label) + 16.0;
+    let button = Rect::new(right - width, bar.y + 2.0, width, bar.h - 3.0);
+    painter.ui_text_centered(button, &label, painter.theme.accent);
+    painter.widget(button, Target::Command("help.update_menu".into()), "button", &label);
+    button.x - 12.0
+}
+
 /// Between the parts of the status bar.
 const GAP: &str = "    ";
 
@@ -194,6 +208,7 @@ fn paint_status(ide: &Ide, painter: &mut Painter, bar: Rect) {
     painter.ui_text(bar, bar.x + 12.0, &ide.status, painter.theme.text_dim);
     painter.scene.node("status", &ide.status, bar);
     let right = paint_memory(ide, painter, bar);
+    let right = paint_update(ide, painter, (bar, right));
     let Some((document, view)) = ide.editors.active_document().zip(ide.editors.active_view()) else {
         return;
     };

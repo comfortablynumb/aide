@@ -94,7 +94,7 @@ impl Ide {
     /// list, quick documentation and parameter info.
     pub(crate) fn dismiss_assist(&mut self) {
         self.lsp.hover = None;
-        self.lsp.completion = None;
+        self.close_completion();
         self.lsp.signature = None;
     }
 
@@ -105,8 +105,10 @@ impl Ide {
         let sent =
             params.and_then(|(index, path, position)| self.lsp_request(index, Request::Completion, aide_lsp::text_document_position(&path, position), false));
 
-        if sent.is_none() && !self.complete_from_words() {
-            self.set_status("Nothing to complete here");
+        match sent {
+            Some((_, id)) => self.expect_completions(id),
+            None if !self.complete_from_words() => self.set_status("Nothing to complete here"),
+            None => {}
         }
     }
 
@@ -177,11 +179,13 @@ impl Ide {
     /// Handles an answer to a request the user made in the editor.
     pub(crate) fn assist_event(&mut self, event: LspEvent) {
         match event {
-            LspEvent::Completions { pending, items } => self.show_completions(&pending, items),
+            LspEvent::Completions { pending, items, incomplete } => self.show_completions(&pending, items, incomplete),
+            LspEvent::Resolved { pending, edits } => self.import_resolved(&pending, edits),
             LspEvent::Hover { text, .. } => self.show_hover(text),
             LspEvent::Locations { pending, locations } => self.show_locations(&pending, &locations),
             LspEvent::Symbols { pending, symbols } if pending.request == Request::WorkspaceSymbols => self.show_workspace_symbols(symbols),
             LspEvent::Symbols { symbols, .. } => self.show_symbols(symbols),
+            LspEvent::Actions { pending, actions } if pending.request == Request::OrganizeImports => self.imports_organized(&pending, actions),
             LspEvent::Actions { pending, actions } => self.show_code_actions(&pending.path, actions),
             LspEvent::Signature { info, .. } => self.show_signature(info),
             LspEvent::ApplyEdit { files } => {
@@ -194,7 +198,11 @@ impl Ide {
         }
     }
 
-    fn show_completions(&mut self, pending: &Pending, mut items: Vec<CompletionItem>) {
+    fn show_completions(&mut self, pending: &Pending, mut items: Vec<CompletionItem>, incomplete: bool) {
+        if !self.takes_completions(pending.id) {
+            return;
+        }
+
         let Some((document, view)) = self.editors.active_document().zip(self.editors.active_view()) else {
             return;
         };
@@ -213,7 +221,11 @@ impl Ide {
         }
 
         let shown = filter_items(&items, &prefix);
-        self.lsp.completion = (!shown.is_empty()).then(|| Completion { path: pending.path.clone(), items, shown, selected: 0, anchor });
+        // A longer list for the same word keeps the row the user moved to.
+        let kept = self.lsp.completion.as_ref().filter(|open| open.selected > 0).and_then(Completion::chosen);
+        let selected = kept.and_then(|kept| shown.iter().position(|at| items[*at].label == kept.label)).unwrap_or(0);
+        self.lsp.completion = (!shown.is_empty()).then(|| Completion { path: pending.path.clone(), items, shown, selected, anchor });
+        self.completions_shown(anchor, incomplete);
     }
 
     /// Re-filters the open completion list after the text changed, or asks
@@ -229,10 +241,17 @@ impl Ide {
         let prefix = rope.slice(anchor..caret).to_string();
         let is_trigger = typed.is_some_and(|text| self.lsp.trigger_characters(&language).iter().any(|trigger| trigger == text));
 
+        let single = view.selections.len() == 1;
+
+        // The word ended: an answer still on its way is for nothing.
+        if prefix.is_empty() && !is_trigger {
+            self.close_completion();
+        }
+
         if let Some(completion) = &mut self.lsp.completion {
             let shown = if completion.anchor == anchor { filter_items(&completion.items, &prefix) } else { Vec::new() };
 
-            if shown.is_empty() || (prefix.is_empty() && !is_trigger) {
+            if shown.is_empty() {
                 self.lsp.completion = None;
             } else {
                 completion.shown = shown;
@@ -241,13 +260,16 @@ impl Ide {
         }
 
         let starts_word = typed.is_some() && prefix.chars().count() == 1;
-        let (single, ready) = (view.selections.len() == 1, self.lsp.is_ready(&language));
+        let longer = typed.is_some() && !prefix.is_empty() && self.needs_longer_list(anchor);
+        let ready = self.lsp.is_ready(&language);
 
-        if single && ready && (is_trigger || (starts_word && self.lsp.completion.is_none())) {
+        if single && ready && (is_trigger || longer || (starts_word && self.lsp.completion.is_none())) {
             self.request_completion();
         } else if single && !ready && typed.is_some() {
             self.words_after_edit(&prefix);
         }
+
+        self.ask_for_import();
     }
 
     /// Keys the completion list takes before the keymap sees them.
@@ -258,7 +280,7 @@ impl Ide {
         let last = completion.shown.len().saturating_sub(1);
 
         match press.key {
-            Key::Escape => self.lsp.completion = None,
+            Key::Escape => drop(self.close_completion()),
             Key::Up => completion.selected = completion.selected.saturating_sub(1),
             Key::Down => completion.selected = (completion.selected + 1).min(last),
             Key::PageUp => completion.selected = completion.selected.saturating_sub(COMPLETION_ROWS),
@@ -267,12 +289,13 @@ impl Ide {
             _ => return false,
         }
 
+        self.ask_for_import();
         true
     }
 
     /// Replaces the typed prefix with the selected completion.
     pub(crate) fn accept_completion(&mut self) {
-        let Some(completion) = self.lsp.completion.take() else {
+        let Some(completion) = self.close_completion() else {
             return;
         };
         let (Some(item), Some(index)) = (completion.chosen(), self.editors.active) else {
@@ -298,7 +321,10 @@ impl Ide {
             crate::complete::call_of(item, &before, rope.char_at(caret))
         });
 
-        match self.apply_edits_to_tab(index, vec![Edit::new(start, caret, text)]) {
+        let mut edits = self.import_edits(index, &completion, start);
+        edits.push(Edit::new(start, caret, text));
+
+        match self.apply_edits_to_tab(index, edits) {
             Ok(_) => self.edit(EditorAction::CollapseSelections),
             Err(error) => return self.set_status(error.to_string()),
         };
@@ -410,6 +436,8 @@ mod tests {
             edit: None,
             sort_text: label.into(),
             filter_text: label.into(),
+            extra_edits: Vec::new(),
+            resolve: None,
         }
     }
 

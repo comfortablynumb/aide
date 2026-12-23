@@ -53,6 +53,7 @@ fn register_commands(registry: &mut Registry<Ide>) {
     command(registry, "editor.complete", "Basic Code Completion", Ide::request_completion);
     command(registry, "editor.quick_documentation", "Quick Documentation", Ide::request_hover);
     command(registry, "editor.reformat", "Reformat Code", Ide::reformat);
+    command(registry, "refactor.organize_imports", "Organize Imports", Ide::organize_imports);
     command(registry, "nav.go_to_definition", "Go to Declaration or Usages", Ide::go_to_definition);
     command(registry, "nav.go_to_implementation", "Go to Implementation", Ide::go_to_implementation);
     command(registry, "nav.go_to_type_definition", "Go to Type Definition", Ide::go_to_type_definition);

@@ -102,6 +102,10 @@ pub trait WindowApp {
     /// Called when a frame of the main window reached the screen.
     fn frame_presented(&mut self, _times: FrameTimes) {}
     fn title(&self) -> String;
+    /// Whether the app is drawn dark on light: the title bar follows.
+    fn is_light(&self) -> bool {
+        false
+    }
     /// The window's close button was pressed; [`WindowApp::should_exit`]
     /// says when the window may go.
     fn close_requested(&mut self);
@@ -121,6 +125,14 @@ pub trait WindowApp {
 }
 
 impl WindowState {
+    /// Gives the title bar the brightness of what is below it.
+    fn show_theme(&mut self, light: bool) {
+        if self.light != Some(light) {
+            self.light = Some(light);
+            self.window.set_theme(Some(if light { winit::window::Theme::Light } else { winit::window::Theme::Dark }));
+        }
+    }
+
     /// Gives the mouse pointer the shape the app asks for.
     fn show_pointer(&mut self, pointer: Pointer) {
         use winit::window::CursorIcon;
@@ -161,6 +173,7 @@ pub(crate) struct WindowState {
     clicks: ClickTracker,
     shift_alone: bool,
     title: String,
+    light: Option<bool>,
     /// When frames are painted.
     pacer: FramePacer,
     pub(crate) window: Arc<Window>,
@@ -209,6 +222,7 @@ impl WindowState {
             clicks: ClickTracker::default(),
             shift_alone: false,
             title: config.title.clone(),
+            light: None,
             pacer: FramePacer::new(Instant::now()),
             window,
         })
@@ -322,6 +336,7 @@ impl<A: WindowApp> Runner<A> {
             state.title = title;
         }
 
+        state.show_theme(self.app.is_light());
         state.show_pointer(self.app.pointer());
 
         // A change is painted right away, or (when a frame was shown a

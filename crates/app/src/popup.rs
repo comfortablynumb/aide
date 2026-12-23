@@ -75,6 +75,8 @@ pub enum PopupMode {
     RenamePath,
     /// Asks before deleting; what is typed is ignored.
     DeletePath,
+    /// The same, for deleting without the trash.
+    DeleteForever,
     /// Asks before discarding uncommitted changes; what is typed is ignored.
     Rollback,
     /// Asks before giving up a merge or rebase, or deleting a stash; what
@@ -156,7 +158,11 @@ impl PopupMode {
             PopupMode::NewFile => ("File name, e.g. util/text.rs", "Enter creates the file in the selected folder and opens it"),
             PopupMode::NewFolder => ("Folder name", "Enter creates the folder in the selected folder"),
             PopupMode::RenamePath => ("New name", "Enter renames the file or folder on disk"),
-            PopupMode::DeletePath => ("Press Enter to delete, Escape to keep", "Enter deletes it from disk for good; this cannot be undone"),
+            PopupMode::DeletePath => match cfg!(windows) {
+                true => ("Press Enter to delete, Escape to keep", "Enter moves it to the Recycle Bin, where it can be restored from"),
+                false => ("Press Enter to delete, Escape to keep", "Enter moves it to the Trash, where it can be put back from"),
+            },
+            PopupMode::DeleteForever => ("Press Enter to delete for good, Escape to keep", "Enter deletes it from disk; this cannot be undone"),
             PopupMode::Rollback => {
                 ("Press Enter to roll back, Escape to keep the changes", "Enter restores the files from the last commit; their changes are lost")
             }
@@ -226,6 +232,7 @@ impl Popup {
             PopupMode::NewFolder => "New Folder",
             PopupMode::RenamePath => "Rename",
             PopupMode::DeletePath => "Delete",
+            PopupMode::DeleteForever => "Delete Permanently",
             PopupMode::Rollback => "Rollback Changes",
             PopupMode::AbortGit => "Abort Merge or Rebase",
             PopupMode::DropStash => "Drop Stash",
