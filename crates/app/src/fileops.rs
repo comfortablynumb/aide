@@ -186,14 +186,14 @@ impl Ide {
     pub fn copy_in_tree(&mut self) -> Result<String, String> {
         let path = self.tree_selection()?;
         self.services.clipboard.set(&path);
-        self.file_clip = Some(path.clone());
+        self.tree.copied = Some(path.clone());
         Ok(path)
     }
 
     /// Copies the remembered file or folder into the selected folder,
     /// under a new name when one of that name is already there.
     pub fn paste_in_tree(&mut self) -> Result<String, String> {
-        let from = self.file_clip.clone().ok_or("nothing was copied in the Project tree")?;
+        let from = self.tree.copied.clone().ok_or("nothing was copied in the Project tree")?;
         let folder = self.tree_folder()?;
 
         if format!("{folder}/").starts_with(&format!("{from}/")) {

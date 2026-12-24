@@ -7,16 +7,18 @@ use std::sync::Arc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Layer {
     Base = 0,
+    /// Lines kept at the top of the editor, over the text.
+    Pinned = 1,
     /// Undocked tool windows, drawn over the editor.
-    Floating = 1,
-    Popup = 2,
-    Overlay = 3,
+    Floating = 2,
+    Popup = 3,
+    Overlay = 4,
     /// Tooltips, above dialogs and menus.
-    Tooltip = 4,
+    Tooltip = 5,
 }
 
 impl Layer {
-    pub const ALL: [Layer; 5] = [Layer::Base, Layer::Floating, Layer::Popup, Layer::Overlay, Layer::Tooltip];
+    pub const ALL: [Layer; 6] = [Layer::Base, Layer::Pinned, Layer::Floating, Layer::Popup, Layer::Overlay, Layer::Tooltip];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -11,6 +11,7 @@ mod expand;
 mod folds;
 mod lines;
 mod multicursor;
+mod outline;
 mod reparse;
 mod search;
 mod snippet;
@@ -25,8 +26,9 @@ pub use display::{display_line, display_line_prefix, offset_for_visual_column, v
 pub use document::{Document, DocumentConfig, LARGE_FILE_BYTES, SYNTAX_SIZE_LIMIT};
 pub use expand::Corner;
 pub use folds::{can_fold, guides_of, Fold, Folds};
+pub use outline::{Outline, Scope, MOST_PINNED};
 pub use reparse::{ParseJob, ParsedTree, BACKGROUND_PARSE_BYTES};
 pub use search::{find_all, find_next, SearchOptions};
 pub use snippet::Snippet;
-pub use view::{RowAt, View};
+pub use view::{RowAt, View, SCROLL_MARGIN};
 pub use wrap::{LineRows, Row, Wrap};

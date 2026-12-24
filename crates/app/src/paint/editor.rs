@@ -37,7 +37,7 @@ pub(super) struct EditorFrame<'a> {
     pub doc: crate::tabs::DocId,
     pub document: &'a Document,
     pub view: &'a View,
-    area: Rect,
+    pub area: Rect,
     pub text: Rect,
     pub focused: bool,
     /// The pane with keyboard focus; only it takes clicks on text and gutter.
@@ -245,12 +245,12 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
         return;
     };
 
-    match ide.markdown_previewed() {
-        Some(doc) => super::markdown::paint(ide, painter, frame.area, (doc, &frame.document.rope().to_string())),
-        None => paint_frame(ide, &frame, painter),
+    if ide.markdown_previewed().is_none() {
+        paint_frame(ide, &frame, painter);
     }
 
-    super::markdown::paint_switch(ide, painter, frame.area);
+    super::markdown::paint(ide, painter);
+    super::markdown::paint_switch(ide, painter, ide.geometry.markdown.unwrap_or(frame.area));
     paint_other_pane(ide, painter);
 }
 
@@ -284,6 +284,9 @@ fn paint_frame(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
         painter.scene.hit(track, Target::Scrollbar);
         paint_minimap(ide, painter);
     }
+
+    let outlines = &ide.editors.outlines;
+    super::outline::paint_pinned(if frame.primary { &outlines.active } else { &outlines.other }, frame, painter);
 
     painter.scene.node(if frame.primary { "editor" } else { "editor-split" }, name, frame.text);
 }
@@ -346,6 +349,11 @@ fn paint_selections(frame: &EditorFrame, painter: &mut Painter) {
     }
 }
 
+/// Where a line number begins in the gutter that ends at `right`.
+pub(super) fn number_x(right: f32, number: &str, metrics: &Metrics) -> f32 {
+    right - GUTTER_PADDING / 2.0 - gutter::FOLD_WIDTH - number.len() as f32 * metrics.cell
+}
+
 fn paint_lines(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
     let metrics = painter.metrics;
     let caret_line = frame.document.rope().offset_to_point(frame.view.selections.primary().head).line;
@@ -361,7 +369,7 @@ fn paint_lines(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
         let number = (line + 1).to_string();
         let bright = line == caret_line || gutter::is_bookmarked(ide, frame, line);
         let color = if bright { painter.theme.text } else { painter.theme.gutter_text };
-        let x = gutter.right() - GUTTER_PADDING / 2.0 - gutter::FOLD_WIDTH - number.len() as f32 * metrics.cell;
+        let x = number_x(gutter.right(), &number, &metrics);
 
         gutter::paint_bookmark(ide, frame, painter, (line, rows));
 
@@ -498,7 +506,7 @@ fn paint_breakpoint(ide: &Ide, frame: &EditorFrame, painter: &mut Painter, line:
         return true;
     }
 
-    let color = match (ide.debug.muted, breakpoint.condition.is_some() || breakpoint.log_message.is_some()) {
+    let color = match (ide.debug.muted, breakpoint.is_special()) {
         (true, _) => painter.theme.gutter_text,
         (false, true) => painter.theme.warning,
         (false, false) => painter.theme.error,
@@ -583,7 +591,7 @@ fn paint_problems(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
 
 /// Keeps only the cells that are horizontally visible, so very long lines
 /// cost no more to shape than short ones.
-fn line_pieces(runs: &[StyledRun], painter: &Painter) -> Vec<TextSpan> {
+pub(super) fn line_pieces(runs: &[StyledRun], painter: &Painter) -> Vec<TextSpan> {
     runs.iter().map(|run| TextSpan { text: run.text.clone(), color: painter.theme.syntax_color(&run.scope) }).collect()
 }
 

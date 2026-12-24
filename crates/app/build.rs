@@ -1,6 +1,9 @@
 //! Gives `aide.exe` its icon: writes the icon file as a Windows resource
 //! file and hands it to the linker. Other targets need nothing here; the
 //! window icon is set when the window is made.
+//!
+//! Also has the library that reads debug information loaded only when a
+//! program is profiled, not at every start.
 
 use std::path::Path;
 
@@ -73,6 +76,8 @@ fn main() {
         return;
     }
 
+    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:dbghelp.dll");
+    println!("cargo:rustc-link-arg-bins=delayimp.lib");
     let ico = std::fs::read(ICON).expect("the icon file assets/aide.ico is part of the repository");
     let out = Path::new(&std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("aide.res");
     std::fs::write(&out, resource_file(&ico)).expect("the build folder can be written");

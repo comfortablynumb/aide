@@ -15,6 +15,7 @@ pub fn register(registry: &mut Registry<Ide>) {
     register_tree_tools(registry);
     register_thread_tools(registry);
     register_attach(registry);
+    super::debug_low::register(registry);
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -56,7 +57,7 @@ fn register_attach(registry: &mut Registry<Ide>) {
     });
 }
 
-fn command(registry: &mut Registry<Ide>, name: &str, title: &str, run: fn(&mut Ide) -> Result<(), String>) {
+pub(super) fn command(registry: &mut Registry<Ide>, name: &str, title: &str, run: fn(&mut Ide) -> Result<(), String>) {
     let spec = ToolSpec::new(name, Level::Execute, format!("{title} (the Debug tool window's action; does not wait).")).command(title);
     registry.add(spec, move |ide: &mut Ide, _: NoArgs| {
         ide.request_redraw();
@@ -80,7 +81,7 @@ struct MuteArgs {
 
 #[derive(Deserialize, JsonSchema)]
 struct ViewArgs {
-    /// `variables` (frames and variables) or `console`.
+    /// `variables` (frames and variables), `console`, `memory` or `disassembly` (with registers).
     view: String,
 }
 
@@ -104,12 +105,18 @@ fn register_toolbar(registry: &mut Registry<Ide>) {
         ide.mute_breakpoints(args.muted.unwrap_or(!ide.debug.muted));
         Ok(ide.debug.muted)
     });
-    let view = ToolSpec::new("debug.view", Level::Edit, "Shows a view of the Debug tool window: `variables` (frames and variables) or `console`.");
+    let view = ToolSpec::new(
+        "debug.view",
+        Level::Edit,
+        "Shows a view of the Debug tool window: `variables` (frames and variables), `console`, `memory` or `disassembly` (with registers).",
+    );
     registry.add(view, |ide: &mut Ide, args: ViewArgs| {
         let view = match args.view.as_str() {
             "variables" => DebugView::Variables,
             "console" => DebugView::Console,
-            other => return Err(ToolError::failed(format!("unknown view `{other}`; it is `variables` or `console`"))),
+            "memory" => DebugView::Memory,
+            "disassembly" => DebugView::Code,
+            other => return Err(ToolError::failed(format!("unknown view `{other}`; it is `variables`, `console`, `memory` or `disassembly`"))),
         };
         ide.dock.show("debug");
         ide.show_debug_view(view);
@@ -149,6 +156,14 @@ fn register_tree_commands(registry: &mut Registry<Ide>) {
     });
     command(registry, "debug.edit_breakpoint", "Edit Breakpoint Condition...", |ide| {
         ide.edit_breakpoint_condition(ide.caret_line() + 1);
+        Ok(())
+    });
+    command(registry, "debug.edit_breakpoint_hits", "Edit Breakpoint Hit Count...", |ide| {
+        ide.edit_breakpoint(ide.caret_line() + 1, PopupMode::BreakpointHits);
+        Ok(())
+    });
+    command(registry, "debug.edit_breakpoint_log", "Edit Breakpoint Log Message...", |ide| {
+        ide.edit_breakpoint(ide.caret_line() + 1, PopupMode::BreakpointLog);
         Ok(())
     });
     command(registry, "debug.evaluate_expression", "Evaluate Expression...", |ide| {

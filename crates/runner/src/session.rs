@@ -35,6 +35,10 @@ struct Shared {
     stdin: Mutex<Option<Box<dyn Write + Send>>>,
 }
 
+/// Told the id of the process once the program itself was started, after
+/// the steps that build it.
+pub type OnProgram = Box<dyn FnOnce(u32) + Send>;
+
 /// A running configuration.
 pub struct Session {
     shared: Arc<Shared>,
@@ -66,18 +70,24 @@ impl Session {
 /// Runs the steps of `config` in order on a background thread, reporting
 /// output and completion through `sink`.
 pub fn start(config: &RunConfig, host: Arc<dyn ProcessHost>, sink: EventSink) -> Session {
+    start_watched(config, host, sink, None)
+}
+
+/// Like [`start`]; `on_program` hears of the process of the last step.
+pub fn start_watched(config: &RunConfig, host: Arc<dyn ProcessHost>, sink: EventSink, mut on_program: Option<OnProgram>) -> Session {
     let shared = Arc::new(Shared::default());
     let (steps, worker) = (config.steps.clone(), shared.clone());
 
     std::thread::spawn(move || {
         let mut code = Some(0);
 
-        for step in &steps {
+        for (index, step) in steps.iter().enumerate() {
             if worker.stopped.load(Ordering::SeqCst) {
                 break;
             }
 
-            code = run_step(step, host.as_ref(), &worker, &sink);
+            let told = on_program.take_if(|_| index + 1 == steps.len());
+            code = run_step((step, told), host.as_ref(), &worker, &sink);
 
             if code != Some(0) {
                 break;
@@ -90,7 +100,7 @@ pub fn start(config: &RunConfig, host: Arc<dyn ProcessHost>, sink: EventSink) ->
     Session { shared }
 }
 
-fn run_step(step: &CommandSpec, host: &dyn ProcessHost, shared: &Shared, sink: &EventSink) -> Option<i32> {
+fn run_step((step, on_program): (&CommandSpec, Option<OnProgram>), host: &dyn ProcessHost, shared: &Shared, sink: &EventSink) -> Option<i32> {
     sink(RunEvent::Output { stream: Stream::Info, line: format!("> {}", step.display()) });
     let child = match host.spawn(step) {
         Ok(child) => child,
@@ -99,6 +109,11 @@ fn run_step(step: &CommandSpec, host: &dyn ProcessHost, shared: &Shared, sink: &
             return None;
         }
     };
+
+    if let Some(on_program) = on_program {
+        on_program(child.id());
+    }
+
     set(&shared.stdin, child.take_stdin());
     set(&shared.child, Some(child.clone()));
     let readers = [(child.take_stdout(), Stream::Stdout), (child.take_stderr(), Stream::Stderr)].map(|(pipe, stream)| {

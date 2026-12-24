@@ -81,6 +81,7 @@ dependencies = [
  "aide-lsp",
  "aide-plugin",
  "aide-process",
+ "aide-profile",
  "aide-runner",
  "aide-syntax",
  "aide-term",
@@ -207,6 +208,18 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "aide-profile"
+version = "0.9.0"
+dependencies = [
+ "aide-process",
+ "aide-runner",
+ "aide-workspace",
+ "serde",
+ "serde_json",
  "windows-sys 0.59.0",
 ]
 

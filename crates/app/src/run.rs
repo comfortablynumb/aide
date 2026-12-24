@@ -4,8 +4,8 @@
 use crate::ide::Ide;
 use aide_lang::{EntryKind, EntryPoint};
 use aide_runner::{
-    discover, failed_config, single_file_config, start, test_config, Action, Discovery, Problem, ProblemParser, RunConfig, RunEvent, Session, Stream,
-    TestOutcome, TestParser, TestResult, Toolchain,
+    discover, failed_config, single_file_config, start_watched, test_config, Action, Discovery, OnProgram, Problem, ProblemParser, RunConfig, RunEvent,
+    Session, Stream, TestOutcome, TestParser, TestResult, Toolchain,
 };
 use aide_text::{Selection, SelectionSet};
 use aide_workspace::{normalize_path, parent_of};
@@ -181,7 +181,13 @@ impl Ide {
     }
 
     pub fn start_config(&mut self, config: RunConfig) {
+        self.start_watched(config, None);
+    }
+
+    /// Runs a configuration; `on_program` hears when its program starts.
+    pub(crate) fn start_watched(&mut self, config: RunConfig, on_program: Option<OnProgram>) {
         self.stop_run();
+        self.abandon_profile();
         self.debug.pending = None;
 
         if let Err(error) = crate::commands::save_all_tabs(self) {
@@ -210,7 +216,7 @@ impl Ide {
 
             waker();
         });
-        run.session = Some(start(&config, self.services.processes.clone(), sink));
+        run.session = Some(start_watched(&config, self.services.processes.clone(), sink, on_program));
         self.set_status(format!("Running {}", config.name));
         self.run.running = Some(config);
         self.panels.entry("run".into()).or_default().detached = false;
@@ -273,6 +279,7 @@ impl Ide {
             self.discover_run_configs();
         }
 
+        self.profile_after_run(exit);
         self.debug_after_build(exit.code == Some(0) && !exit.stopped);
     }
 

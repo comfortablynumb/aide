@@ -76,6 +76,8 @@ bindings = [
   { keys = "ctrl+j", command = "window.toggle_run" },
   { keys = "ctrl+shift+m", command = "window.toggle_problems" },
   { keys = "ctrl+shift+v", command = "markdown.toggle_preview" },
+  { keys = "ctrl+k v", command = "markdown.toggle_side_by_side" },
+  { keys = "alt+v", command = "editor.paste_from_history", when = "editor" },
   { keys = "ctrl+f5", command = "run.run" },
   { keys = "ctrl+shift+b", command = "run.build" },
   { keys = "shift+f5", command = "run.stop" },

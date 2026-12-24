@@ -156,7 +156,7 @@ fn run_current_file(ide: &mut Ide) -> Result<(), ToolError> {
 
 /// Configuration for the entry point nearest above the caret, or for the
 /// active file on its own.
-pub(super) fn current_file_config(ide: &mut Ide) -> Result<RunConfig, String> {
+pub(crate) fn current_file_config(ide: &mut Ide) -> Result<RunConfig, String> {
     let document = ide.editors.active_document().ok_or("no file is open")?;
     let path = document.path.clone().ok_or("the buffer has no file name")?;
     let caret_line = ide.caret_line();

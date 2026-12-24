@@ -31,8 +31,13 @@ pub(crate) fn event(ide: &mut Ide, name: &str, body: Value) {
 
 /// Runs the handshake and a breakpoint stop with one frame and one local.
 pub(crate) fn paused() -> Ide {
+    paused_with(json!({}))
+}
+
+/// The same with an adapter that has these capabilities.
+pub(crate) fn paused_with(capabilities: Value) -> Ide {
     let mut ide = ide();
-    respond(&mut ide, 1, json!({}));
+    respond(&mut ide, 1, capabilities);
     event(&mut ide, "initialized", Value::Null);
     respond(&mut ide, 3, json!({ "breakpoints": [{ "verified": false, "line": 2, "message": "pending" }] }));
     respond(&mut ide, 2, json!({}));

@@ -1,0 +1,66 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"runtime/pprof"
+	"sync"
+	"time"
+)
+
+func main() {
+	defer aideProfile(os.Getenv("AIDE_PROFILE"))()
+	aideProfiledMain()
+}
+
+// aideProfile writes one profile after another, so that a program that
+// ends without returning from main leaves those before the last.
+func aideProfile(folder string) func() {
+	var lock sync.Mutex
+	var file *os.File
+	number, ended := 0, false
+	next := func() {
+		if created, err := os.Create(fmt.Sprintf("%s/%03d.pprof", folder, number)); err == nil {
+			file, number = created, number+1
+			_ = pprof.StartCPUProfile(file)
+		}
+	}
+	finish := func() {
+		pprof.StopCPUProfile()
+
+		if file != nil {
+			_ = file.Close()
+		}
+	}
+	next()
+
+	go func() {
+		began, window := time.Now(), time.Second
+
+		for {
+			time.Sleep(window)
+			lock.Lock()
+
+			if ended {
+				lock.Unlock()
+				return
+			}
+
+			finish()
+			next()
+			lock.Unlock()
+
+			// What is lost of a program that is stopped stays a small part.
+			if longer := time.Since(began) / 8; longer > window && longer < 5*time.Second {
+				window = longer
+			}
+		}
+	}()
+
+	return func() {
+		lock.Lock()
+		defer lock.Unlock()
+		ended = true
+		finish()
+	}
+}

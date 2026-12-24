@@ -5,6 +5,7 @@ mod assist;
 mod compare;
 mod conflicts;
 mod debug;
+mod debug_low;
 mod disk_bar;
 mod editor;
 mod form;
@@ -17,11 +18,13 @@ mod icons;
 mod markdown;
 mod menu;
 mod merge;
+mod outline;
 mod painter;
 mod panel;
 mod pictures;
 mod popup;
 mod prefs;
+mod profile;
 mod search;
 mod shell;
 mod shell_tabs;
@@ -107,6 +110,10 @@ impl Ide {
     /// The room of the tabs: the Agent page, two compared texts, a merge,
     /// or the editors.
     fn paint_center(&self, painter: &mut Painter) {
+        if self.profile.page.shown {
+            return profile::paint(self, painter);
+        }
+
         match (self.agent.page.shown, self.editors.compare.shown, self.merge_shown()) {
             (true, ..) => agent::paint(self, painter),
             (_, true, _) => compare::paint(self, painter),
@@ -116,6 +123,7 @@ impl Ide {
 
         disk_bar::paint(self, painter);
         conflicts::paint_bar(self, painter);
+        outline::paint_bar(self, painter);
     }
 
     /// What floats over the window: completion, popup, menu, dialog, tip.
@@ -221,15 +229,19 @@ impl Ide {
         self.sync_agent_page();
         self.layout_agent(area);
         self.layout_compare(area);
+        self.layout_profile(area);
         let asks = self.changed_on_disk().is_some() && !self.editors_covered();
         self.geometry.disk_bar = asks.then(|| area.take_top(crate::disk::BAR_HEIGHT));
         self.refresh_conflicts();
         self.layout_merge(area);
         let conflicts = self.conflict_state().is_some() && !self.editors_covered() && self.merge_shown().is_none();
         self.geometry.conflict_bar = conflicts.then(|| area.take_top(crate::disk::BAR_HEIGHT));
+        self.geometry.crumbs = self.has_breadcrumbs().then(|| area.take_top(crate::outline::BAR_HEIGHT));
         self.editors.clamp_views();
         let split = self.editors.split;
         let (focused, other) = split_areas(area, split);
+        let (focused, rendered) = self.split_markdown(focused);
+        self.geometry.markdown = rendered;
         self.geometry.editor_area = focused;
         self.geometry.editor_text = {
             let strip = self.minimap_strip(focused);
@@ -237,6 +249,8 @@ impl Ide {
             self.layout_pane(self.editors.active, focused, strip.map_or(0.0, |strip| strip.w))
         };
         self.geometry.other = split.zip(other).map(|(split, area)| crate::ide::OtherPane { area, text: self.layout_pane(Some(split.other), area, 0.0) });
+        self.sync_outlines();
+        self.layout_markdown();
         self.update_minimap();
         let (row, other) = (self.metrics.row, self.geometry.other.map(|pane| pane.area));
         let room = |tab: Option<usize>, area: Option<Rect>| tab.zip(area.map(|area| pictures::split(area, row).1));

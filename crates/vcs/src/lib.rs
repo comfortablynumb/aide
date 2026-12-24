@@ -12,6 +12,7 @@ mod rebase;
 mod rows;
 mod stash;
 mod status;
+mod tags;
 mod tree;
 
 pub use change::{changes, take_lines, touches, Change, Versions};
@@ -26,4 +27,5 @@ pub use rebase::{PlannedCommit, RebasePlan, Step};
 pub use rows::{changed_part, diff_rows, side_by_side, side_starts, DiffRow, SideRow};
 pub use stash::{parse_stashes, stash_args, stash_use_args, Operation, Stash, StashUse, STASH_LIST};
 pub use status::{parse_status, FileState, Status, StatusEntry};
+pub use tags::{parse_tags, tag_args, tag_use_args, Tag, TagUse, TAG_LIST};
 pub use tree::{change_tree, paths_of, ChangeNode, ChangeRow, Check};

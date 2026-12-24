@@ -40,6 +40,8 @@ pub enum Pref {
     ShowWhitespace,
     WordWrap,
     Minimap,
+    StickyScroll,
+    Breadcrumbs,
     InlayHints,
     SemanticHighlighting,
     CodeVision,
@@ -55,7 +57,7 @@ pub enum Pref {
 }
 
 impl Pref {
-    pub const ALL: [Pref; 19] = [
+    pub const ALL: [Pref; 21] = [
         Pref::Keymap,
         Pref::FontSize,
         Pref::LineNumbers,
@@ -63,6 +65,8 @@ impl Pref {
         Pref::ShowWhitespace,
         Pref::WordWrap,
         Pref::Minimap,
+        Pref::StickyScroll,
+        Pref::Breadcrumbs,
         Pref::InlayHints,
         Pref::SemanticHighlighting,
         Pref::CodeVision,
@@ -87,6 +91,8 @@ impl Pref {
             Pref::ShowWhitespace => ("General", "Show white space", "Dots for spaces and arrows for tabs"),
             Pref::WordWrap => ("General", "Word wrap", "Show lines wider than the window on several rows"),
             Pref::Minimap => ("General", "Minimap", "The whole file in small beside the scroll bar; click or drag there to scroll"),
+            Pref::StickyScroll => ("General", "Sticky scroll", "Keep the first lines of the functions and types in view at the top"),
+            Pref::Breadcrumbs => ("General", "Breadcrumbs", "Show the path of the file and the blocks around the caret over the code"),
             Pref::InlayHints => ("Code Insight", "Inlay hints", "Parameter names and inferred types from the language server"),
             Pref::SemanticHighlighting => ("Code Insight", "Semantic highlighting", "Colour names by what the language server says they are"),
             Pref::CodeVision => ("Code Insight", "Usage counts", "Show how often a function is used after its declaration"),
@@ -171,6 +177,8 @@ fn flag_of(file: &mut SettingsFile, pref: Pref) -> Option<&mut Option<bool>> {
         Pref::ShowWhitespace => &mut file.editor.show_whitespace,
         Pref::WordWrap => &mut file.editor.word_wrap,
         Pref::Minimap => &mut file.editor.minimap,
+        Pref::StickyScroll => &mut file.editor.sticky_scroll,
+        Pref::Breadcrumbs => &mut file.editor.breadcrumbs,
         Pref::AutoSave => &mut file.editor.auto_save,
         Pref::InlayHints => &mut file.editor.inlay_hints,
         Pref::SemanticHighlighting => &mut file.editor.semantic_highlighting,
@@ -409,7 +417,7 @@ mod tests {
         let mut prefs = Preferences::default();
         assert_eq!(prefs.shown(), [Pref::Keymap]);
         prefs.step(1);
-        assert_eq!((prefs.category, prefs.shown().len()), (1, 13), "Editor shows its three sections");
+        assert_eq!((prefs.category, prefs.shown().len()), (1, 15), "Editor shows its three sections");
         prefs.choose(4);
         assert_eq!(prefs.shown(), [Pref::FormatOnSave, Pref::TrimTrailingWhitespace, Pref::InsertFinalNewline, Pref::AutoSave]);
         prefs.in_tree = false;

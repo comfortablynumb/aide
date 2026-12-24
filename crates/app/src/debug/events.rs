@@ -72,6 +72,10 @@ impl Ide {
             DapEvent::Variables { reference, variables } => self.debug_variables(reference, variables),
             DapEvent::Evaluated { expression, result } => self.debug_evaluated(expression, result),
             DapEvent::VariableSet { container, variable } => self.variable_was_set(container, variable),
+            DapEvent::DataFound { label, id } => self.data_found(label, id),
+            DapEvent::DataBreakpoints(verdicts) => self.data_verdict(&verdicts),
+            DapEvent::Memory(result) => self.memory_arrived(result),
+            DapEvent::Code(result) => self.code_arrived(result),
             DapEvent::Failed { command, message } => self.debug_failed(&command, &message),
         }
     }
@@ -186,6 +190,7 @@ impl Ide {
 
         self.with_session(|session| session.scopes(frame.id));
         self.evaluate_watches();
+        self.refresh_low();
     }
 
     fn debug_scopes(&mut self, scopes: Vec<Scope>) {
@@ -194,7 +199,7 @@ impl Ide {
             depth: 0,
             expanded: false,
             changed: false,
-            variable: Variable { name: scope.name, value: String::new(), type_name: String::new(), reference: scope.reference },
+            variable: Variable { name: scope.name, reference: scope.reference, ..Default::default() },
         };
         self.debug.rows = scopes.into_iter().map(row).collect();
         self.debug.loading.scopes = false;
@@ -203,6 +208,8 @@ impl Ide {
         if let Some(index) = first {
             self.toggle_variable(index);
         }
+
+        self.load_registers();
     }
 
     /// Expands or collapses a row of the variables tree.
@@ -227,6 +234,10 @@ impl Ide {
     }
 
     fn debug_variables(&mut self, reference: i64, variables: Vec<Variable>) {
+        if self.registers_arrived(reference, &variables) {
+            return;
+        }
+
         let debug = &mut self.debug;
         debug.loading.locals = false;
         let variables = tree::merge_repeated(variables);

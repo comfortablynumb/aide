@@ -1,4 +1,5 @@
-//! The call hierarchy: who calls a function, or what it calls, as a tree
+//! The call hierarchy (who calls a function, or what it calls) and the
+//! type hierarchy (what a type builds on, or what builds on it), as a tree
 //! in the Usages tool window. Each level is asked for when it is opened.
 
 use crate::ide::Ide;
@@ -11,10 +12,54 @@ const MAX_CHILDREN: usize = 500;
 /// Characters a level is indented by.
 pub(crate) const INDENT: usize = 3;
 
+/// What a row of the tree has below it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Relation {
+    #[default]
+    Callers,
+    Callees,
+    Supertypes,
+    Subtypes,
+}
+
+impl Relation {
+    /// The request for what the tree starts from.
+    pub(crate) fn prepare(self) -> Request {
+        match self {
+            Relation::Callers | Relation::Callees => Request::PrepareCalls,
+            Relation::Supertypes | Relation::Subtypes => Request::PrepareTypes,
+        }
+    }
+
+    /// The request for one more level.
+    pub(crate) fn level(self) -> Request {
+        match self {
+            Relation::Callers => Request::IncomingCalls,
+            Relation::Callees => Request::OutgoingCalls,
+            Relation::Supertypes => Request::Supertypes,
+            Relation::Subtypes => Request::Subtypes,
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Relation::Callers => "Callers",
+            Relation::Callees => "Calls made",
+            Relation::Supertypes => "Supertypes",
+            Relation::Subtypes => "Subtypes",
+        }
+    }
+}
+
+/// Whether a request asks for one more level of a tree.
+pub(crate) fn is_level(request: Request) -> bool {
+    matches!(request, Request::IncomingCalls | Request::OutgoingCalls | Request::Supertypes | Request::Subtypes)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Branch {
     Closed,
-    /// Its calls were asked for.
+    /// What is below it was asked for.
     Waiting,
     Open,
     /// It has none.
@@ -32,8 +77,7 @@ pub struct CallRow {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CallTree {
-    /// Whether it goes from a function to its callers.
-    pub incoming: bool,
+    pub relation: Relation,
     language: String,
     pub rows: Vec<CallRow>,
     next: u64,
@@ -42,8 +86,8 @@ pub struct CallTree {
 }
 
 impl CallTree {
-    fn new(incoming: bool, language: &str, roots: Vec<CallItem>) -> Self {
-        let mut tree = Self { incoming, language: language.to_string(), rows: Vec::new(), next: 0, asked: Vec::new() };
+    fn new(relation: Relation, language: &str, roots: Vec<CallItem>) -> Self {
+        let mut tree = Self { relation, language: language.to_string(), rows: Vec::new(), next: 0, asked: Vec::new() };
         tree.insert(0, 0, roots);
         tree
     }
@@ -79,20 +123,47 @@ impl CallTree {
 }
 
 impl Ide {
+    fn show_hierarchy(&mut self, relation: Relation) {
+        self.lsp.relation = relation;
+        self.request_at_caret(relation.prepare(), aide_lsp::text_document_position);
+    }
+
     pub fn show_callers(&mut self) {
-        self.lsp.calls_incoming = true;
-        self.request_at_caret(Request::PrepareCalls, aide_lsp::text_document_position);
+        self.show_hierarchy(Relation::Callers);
     }
 
     pub fn show_callees(&mut self) {
-        self.lsp.calls_incoming = false;
-        self.request_at_caret(Request::PrepareCalls, aide_lsp::text_document_position);
+        self.show_hierarchy(Relation::Callees);
+    }
+
+    pub fn show_supertypes(&mut self) {
+        self.show_hierarchy(Relation::Supertypes);
+    }
+
+    pub fn show_subtypes(&mut self) {
+        self.show_hierarchy(Relation::Subtypes);
+    }
+
+    fn show_tree(&mut self, tree: CallTree) {
+        self.set_status(format!("{}; Right opens a level", tree.relation.title()));
+        self.lsp.calls = Some(tree);
+        self.panels.remove("usages");
+        self.show_panel("usages");
+    }
+
+    /// Shows a tree of one level that is known already.
+    pub(crate) fn show_known_tree(&mut self, language: &str, (root, items): (CallItem, Vec<CallItem>)) {
+        let mut tree = CallTree::new(self.lsp.relation, language, vec![root]);
+        tree.insert(1, 1, items);
+        tree.rows.iter_mut().for_each(|row| row.branch = Branch::Empty);
+        self.show_tree(tree);
+        self.set_status(self.lsp.relation.title());
     }
 
     /// Takes an answer about calls: the function at the caret, which
     /// starts a tree, or the calls of a row of it.
     pub(crate) fn calls_event(&mut self, language: &str, pending: &Pending, items: Vec<CallItem>) {
-        if pending.request != Request::PrepareCalls {
+        if is_level(pending.request) {
             if let Some(tree) = self.lsp.calls.as_mut().filter(|tree| tree.language == language) {
                 tree.answer(pending.id, items);
             }
@@ -101,14 +172,11 @@ impl Ide {
         }
 
         if items.is_empty() {
-            return self.set_status("There is no function at the caret");
+            let what = if pending.request == Request::PrepareCalls { "function" } else { "type" };
+            return self.set_status(format!("There is no {what} at the caret"));
         }
 
-        let incoming = self.lsp.calls_incoming;
-        self.set_status(if incoming { "Callers; Right opens a level" } else { "Calls made; Right opens a level" });
-        self.lsp.calls = Some(CallTree::new(incoming, language, items));
-        self.panels.remove("usages");
-        self.show_panel("usages");
+        self.show_tree(CallTree::new(self.lsp.relation, language, items));
         self.open_call_row(0);
     }
 
@@ -122,7 +190,7 @@ impl Ide {
             return;
         }
 
-        let (request, params) = (if tree.incoming { Request::IncomingCalls } else { Request::OutgoingCalls }, call_item(&row.item));
+        let (request, params) = (tree.relation.level(), call_item(&row.item));
         let language = tree.language.clone();
         let mut speaks = (0..self.editors.tabs.len()).filter(|index| self.editors.document(*index).is_some_and(|doc| doc.language.as_ref() == Some(&language)));
         let sent = speaks.next().and_then(|index| self.lsp_request(index, request, params, false));
@@ -200,7 +268,7 @@ mod tests {
 
     #[test]
     fn levels_open_below_their_row_and_close_again() {
-        let mut tree = CallTree::new(true, "rust", vec![item("a")]);
+        let mut tree = CallTree::new(Relation::Callers, "rust", vec![item("a")]);
         tree.rows[0].branch = Branch::Waiting;
         tree.asked.push((7, 0));
         tree.answer(9, vec![item("other")]);

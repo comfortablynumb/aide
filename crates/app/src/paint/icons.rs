@@ -11,6 +11,7 @@ pub const ICON_SIZE: usize = 16;
 pub enum Icon {
     Run,
     Debug,
+    Profile,
     Build,
     Stop,
     Search,
@@ -72,6 +73,26 @@ const DEBUG: Rows = [
     "..#.###..###.#..",
     ".#...######...#.",
     "......####......",
+    "................",
+];
+
+/// A flame.
+const PROFILE: Rows = [
+    "................",
+    ".......#........",
+    ".......##.......",
+    ".......###......",
+    "......####......",
+    "..#..######.....",
+    "..##.######.#...",
+    "..#########.##..",
+    "..############..",
+    "..#####.######..",
+    "..####...#####..",
+    "..####...#####..",
+    "...###...####...",
+    "....##...###....",
+    "................",
     "................",
 ];
 
@@ -392,6 +413,7 @@ impl Icon {
         match self {
             Icon::Run => &RUN,
             Icon::Debug => &DEBUG,
+            Icon::Profile => &PROFILE,
             Icon::Build => &BUILD,
             Icon::Stop => &STOP,
             Icon::Search => &SEARCH,
@@ -450,7 +472,7 @@ impl Painter<'_> {
 mod tests {
     use super::*;
 
-    const ALL_ICONS: [Icon; 18] = [
+    const ALL_ICONS: [Icon; 19] = [
         Icon::ChevronUp,
         Icon::Pin,
         Icon::File,
@@ -459,6 +481,7 @@ mod tests {
         Icon::Check,
         Icon::Run,
         Icon::Debug,
+        Icon::Profile,
         Icon::Build,
         Icon::Stop,
         Icon::Search,

@@ -18,6 +18,9 @@ pub struct View {
     pub wrap: Option<Wrap>,
     /// Whether this view wraps lines, when that was chosen for it.
     pub wrap_choice: Option<bool>,
+    /// Lines kept between the caret and the top of the view, which may
+    /// have headers pinned over it.
+    pub top_margin: usize,
     /// The blocks that are folded.
     pub folds: Folds,
     /// The places of the snippet being filled in.
@@ -37,6 +40,7 @@ impl Default for View {
             scroll_column: 0,
             visible_lines: 40,
             visible_columns: 120,
+            top_margin: SCROLL_MARGIN,
             folds: Folds::default(),
             tour: None,
             grown: Vec::new(),
@@ -44,7 +48,7 @@ impl Default for View {
     }
 }
 
-const SCROLL_MARGIN: usize = 3;
+pub const SCROLL_MARGIN: usize = 3;
 
 /// A row of the view: row number `row` of a line, which has one row
 /// unless it is wrapped.
@@ -168,12 +172,13 @@ impl View {
         self.unfold_carets(rope);
         self.clamp_scroll(rope);
         let head = self.selections.primary().head;
-        let margin = SCROLL_MARGIN.min(self.visible_lines.saturating_sub(1) / 2) as isize;
+        let fitting = |margin: usize| margin.min(self.visible_lines.saturating_sub(1) / 2) as isize;
+        let (margin, above) = (fitting(SCROLL_MARGIN), fitting(self.top_margin));
         let below = self.visible_lines as isize - margin - 1;
         let caret = self.row_at(rope, head);
 
-        if caret < self.walk(rope, self.top(), margin) {
-            self.set_top(self.walk(rope, caret, -margin));
+        if caret < self.walk(rope, self.top(), above) {
+            self.set_top(self.walk(rope, caret, -above));
         } else if caret > self.walk(rope, self.top(), below) {
             self.set_top(self.walk(rope, caret, -below));
         }

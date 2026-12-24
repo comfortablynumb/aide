@@ -31,6 +31,10 @@ pub struct EditorSettings {
     pub word_wrap: bool,
     /// Show the file in small beside the scroll bar.
     pub minimap: bool,
+    /// Keep the first lines of the blocks in view at the top.
+    pub sticky_scroll: bool,
+    /// Show the path of the file and the blocks around the caret.
+    pub breadcrumbs: bool,
     /// Save when the window loses the keyboard.
     pub auto_save: bool,
 }
@@ -55,6 +59,8 @@ impl Default for EditorSettings {
             show_whitespace: false,
             word_wrap: false,
             minimap: true,
+            sticky_scroll: true,
+            breadcrumbs: true,
             auto_save: false,
         }
     }
@@ -90,6 +96,8 @@ pub struct SettingsPatch {
     pub show_whitespace: Option<bool>,
     pub word_wrap: Option<bool>,
     pub minimap: Option<bool>,
+    pub sticky_scroll: Option<bool>,
+    pub breadcrumbs: Option<bool>,
     pub auto_save: Option<bool>,
 }
 
@@ -129,6 +137,8 @@ impl SettingsPatch {
                 show_whitespace,
                 word_wrap,
                 minimap,
+                sticky_scroll,
+                breadcrumbs,
                 auto_save
             ]
         );
@@ -155,6 +165,8 @@ impl SettingsPatch {
                 show_whitespace,
                 word_wrap,
                 minimap,
+                sticky_scroll,
+                breadcrumbs,
                 auto_save
             ]
         );

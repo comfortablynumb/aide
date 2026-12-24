@@ -7,8 +7,14 @@ pub enum Target {
     EditorText,
     /// The scroll bar of the active editor.
     Scrollbar,
+    /// A line kept at the top of the text: the header of a block in view.
+    Pinned(usize),
+    /// The file, or a block around the caret, in the breadcrumb bar.
+    Crumb(Option<usize>),
     /// The rendered view of a Markdown file.
     MarkdownView,
+    /// A link in it, by its number.
+    MarkdownLink(usize),
     /// The editor pane without keyboard focus, when the editor is split.
     OtherPane,
     /// Gutter of the active editor at a buffer line.
@@ -21,6 +27,12 @@ pub enum Target {
     TabPin(usize),
     /// The tab of the Compare page, and its background.
     CompareTab,
+    /// The tab of the Profile page, the page, a call in its flame graph
+    /// and a row of its list.
+    ProfileTab,
+    ProfilePage,
+    ProfileFrame(usize),
+    ProfileRow(usize),
     ComparePage,
     /// The merge view: its background, an arrow that takes a version into
     /// the result, and the cross that takes neither.
@@ -102,6 +114,8 @@ pub enum Target {
     DebugInput,
     DebugSplitter,
     DebugThread,
+    /// A machine instruction.
+    DebugInstruction(usize),
     DebugPane(crate::debug::DebugPane),
     /// The Git tool window: a tab, a row of the tree with its arrow and
     /// its checkbox, a commit, the message field, the edge between the
@@ -177,6 +191,7 @@ impl Target {
                 | Target::DebugInput
                 | Target::DebugSplitter
                 | Target::DebugThread
+                | Target::DebugInstruction(_)
                 | Target::DebugPane(_)
         )
     }
@@ -209,6 +224,7 @@ impl Target {
                 | Target::Scrollbar
                 | Target::OtherPane
                 | Target::ComparePage
+                | Target::ProfilePage
                 | Target::MergePage
                 | Target::PictureArea
                 | Target::Minimap

@@ -22,7 +22,7 @@ pub use fs::{FileKind, FileStat, FileSystem, MemoryFs, RealFs};
 pub use fuzzy::{fuzzy_score, FuzzyMatch};
 pub use index::{FileIndex, FileMatch, Paths};
 pub use language::{IndentStyle, LanguageConfig, LanguageRegistry};
-pub use paths::{extension_of, file_name_of, glob_match, normalize_path, parent_of, relative_to};
+pub use paths::{extension_of, file_name_of, glob_match, is_markdown, normalize_path, parent_of, relative_to};
 pub use scan::{IgnoreScanner, ScanEntry, WorkspaceScanner, PROJECT_MARKERS};
 pub use settings::{AgentSettings, CodeFont, DebugSettings, EditorSettings, SettingsFile, SettingsLayers, SettingsPatch, SqlSettings, TerminalSettings};
 pub use trash::TRASH_NAME;

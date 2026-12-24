@@ -7,7 +7,7 @@ use super::{GitTab, LogOf};
 use crate::ide::{Focus, Ide};
 use crate::popup::{Popup, PopupAction, PopupItem, PopupMode};
 use aide_process::{CommandSpec, ProcessHost};
-use aide_vcs::{parse_branches, parse_stashes, stash_args, stash_use_args, Stash, StashUse, STASH_LIST};
+use aide_vcs::{parse_branches, parse_stashes, stash_args, stash_use_args, Stash, StashUse, TagUse, STASH_LIST};
 
 /// What the commands of a stash are called.
 const STASH: &str = "Stash";
@@ -22,6 +22,7 @@ pub enum GitPick {
     Stash(StashUse),
     /// The branch whose commits the Log tab shows.
     Log,
+    Tag(TagUse),
 }
 
 impl GitPick {
@@ -30,6 +31,10 @@ impl GitPick {
             GitPick::Merge => "Merge into the Current Branch",
             GitPick::Rebase => "Rebase the Current Branch onto",
             GitPick::Log => "Show the Log of",
+            GitPick::Tag(TagUse::Show) => "Show the Log of Tag",
+            GitPick::Tag(TagUse::Push) => "Push Tag",
+            GitPick::Tag(TagUse::Delete) => "Delete Tag",
+            GitPick::Tag(TagUse::DeleteRemote) => "Delete Tag on the Remote",
             GitPick::Stash(StashUse::Pop) => "Unstash: Bring Changes Back",
             GitPick::Stash(StashUse::Apply) => "Apply Stash and Keep It",
             GitPick::Stash(StashUse::Drop) => "Drop Stash for Good",
@@ -177,6 +182,7 @@ impl Ide {
         let item = |label: String, detail: String, value: String| PopupItem { label, detail, action: PopupAction::Git(pick, value) };
         let items: Vec<PopupItem> = match pick {
             GitPick::Stash(_) => self.stashes()?.into_iter().map(|stash| item(stash.message, stash.age, stash.index.to_string())).collect(),
+            GitPick::Tag(how) => self.tag_items(how)?,
             _ => {
                 let listed = self.git(&["branch".to_string(), "-a".to_string()])?;
                 let log = pick == GitPick::Log;
@@ -192,7 +198,12 @@ impl Ide {
         };
 
         if items.is_empty() {
-            return Err(if matches!(pick, GitPick::Stash(_)) { "nothing is stashed" } else { "there is no other branch" }.to_string());
+            let none = match pick {
+                GitPick::Stash(_) => "nothing is stashed",
+                GitPick::Tag(_) => "there is no tag",
+                _ => "there is no other branch",
+            };
+            return Err(none.to_string());
         }
 
         self.vcs.ui.choices = items;
@@ -213,6 +224,7 @@ impl Ide {
                 self.choose_log(value);
                 Ok(())
             }
+            GitPick::Tag(how) => self.choose_tag(how, value),
             GitPick::Stash(StashUse::Drop) => {
                 self.vcs.ui.dropping = value.parse().map_err(|_| "no such stash")?;
                 self.open_git_popup(PopupMode::DropStash);

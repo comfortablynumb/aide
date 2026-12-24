@@ -89,16 +89,29 @@ const TAB_MENU: [(&str, &str, bool); 14] = [
 
 /// Rows of the menu of a variable, of a watch and of a frame in the
 /// Debug tool window; the commands act on the selected line.
-const VARIABLE_MENU: [(&str, &str, bool); 5] = [
+/// What the right button offers on a line number; the commands act on
+/// the line of the caret, which is put there.
+const BREAKPOINT_MENU: [(&str, &str, bool); 5] = [
+    ("Set or Remove Breakpoint", "debug.toggle_breakpoint", false),
+    ("Stop on a Condition...", "debug.edit_breakpoint", true),
+    ("Stop after a Number of Hits...", "debug.edit_breakpoint_hits", false),
+    ("Log a Message Instead...", "debug.edit_breakpoint_log", false),
+    ("View Breakpoints...", "debug.view_breakpoints", true),
+];
+const VARIABLE_MENU: [(&str, &str, bool); 7] = [
     ("Set Value...", "debug.set_value", false),
     ("Copy Value", "debug.copy_value", true),
     ("Copy Name", "debug.copy_name", false),
     ("Add to Watches", "debug.watch_selected", true),
+    ("Break When It Changes", "debug.break_on_change", false),
+    ("Show in Memory", "debug.show_memory", false),
     ("Evaluate Expression...", "debug.evaluate_expression", false),
 ];
-const WATCH_MENU: [(&str, &str, bool); 4] = [
+const WATCH_MENU: [(&str, &str, bool); 6] = [
     ("Copy Value", "debug.copy_value", false),
     ("Copy Name", "debug.copy_name", false),
+    ("Break When It Changes", "debug.break_on_change", true),
+    ("Show in Memory", "debug.show_memory", false),
     ("Remove Watch", "debug.remove_selected_watch", true),
     ("Evaluate Expression...", "debug.evaluate_expression", false),
 ];
@@ -118,10 +131,11 @@ const CHANGE_MENU: [(&str, &str, bool); 7] = [
 
 /// What the right button offers on a commit, and on one of the plan of an
 /// interactive rebase.
-const COMMIT_MENU: [(&str, &str, bool); 6] = [
+const COMMIT_MENU: [(&str, &str, bool); 7] = [
     ("Cherry-Pick", "vcs.cherry_pick", false),
     ("Revert Commit", "vcs.revert", false),
     ("New Branch from Here...", "vcs.branch_from_commit", true),
+    ("New Tag Here...", "vcs.new_tag", false),
     ("Interactive Rebase from Here...", "vcs.rebase_plan", false),
     ("Copy Hash", "vcs.copy_hash", true),
     ("Refresh", "vcs.refresh", false),
@@ -148,16 +162,18 @@ const MARK_MENU: [(&str, &str, bool); 6] = [
 ];
 
 /// What the right button offers over the text of the editor.
-const EDITOR_MENU: [(&str, &str, bool); 18] = [
+const EDITOR_MENU: [(&str, &str, bool); 20] = [
     ("Cut", "editor.cut", false),
     ("Copy", "editor.copy", false),
     ("Paste", "editor.paste", false),
+    ("Paste from History...", "editor.paste_from_history", false),
     ("Select All", "editor.select_all", false),
     ("Go to Declaration or Usages", "nav.go_to_definition", true),
     ("Go to Implementation", "nav.go_to_implementation", false),
     ("Go to Type Definition", "nav.go_to_type_definition", false),
     ("Find Usages", "nav.find_usages", false),
     ("Call Hierarchy", "nav.show_callers", false),
+    ("Type Hierarchy", "nav.show_subtypes", false),
     ("Quick Documentation", "editor.quick_documentation", false),
     ("Rename...", "refactor.rename_symbol", true),
     ("Quick Fixes", "editor.show_quick_fixes", false),
@@ -279,6 +295,14 @@ impl Ide {
         }
 
         self.open_menu(origin, &PANEL_MENU);
+    }
+
+    /// Opens the menu of a line number (`line` is 1-based); the caret goes
+    /// to that line.
+    pub(crate) fn open_breakpoint_menu(&mut self, origin: Point, line: usize) {
+        self.caret_to_line(line - 1);
+        self.focus = Focus::Editor;
+        self.open_menu(origin, &BREAKPOINT_MENU);
     }
 
     /// The menu of the editor's text, opened with the keyboard.

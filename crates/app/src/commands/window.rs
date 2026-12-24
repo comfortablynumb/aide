@@ -111,7 +111,7 @@ pub(crate) fn toggle_tool_window(ide: &mut Ide, id: &str) {
     ide.focus = match (ide.dock.is_visible(id), id) {
         (true, "project") => Focus::Tree,
         (true, other) => Focus::Panel(other.to_string()),
-        (false, _) => Focus::Editor,
+        (false, _) => ide.main_focus(),
     };
 
     if id == "terminal" {

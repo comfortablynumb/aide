@@ -13,6 +13,8 @@ pub struct LaunchSpec {
     pub mode: Option<String>,
     /// Attach to this running process instead of starting `program`.
     pub attach: Option<u32>,
+    /// Commands LLDB runs before anything else.
+    pub init_commands: Vec<String>,
 }
 
 /// Where to stop although no line has a breakpoint; each adapter gets
@@ -26,6 +28,11 @@ pub struct ExceptionStops {
 }
 
 impl LaunchSpec {
+    /// Whether Delve is the adapter.
+    pub(crate) fn is_delve(&self) -> bool {
+        self.adapter_id == "dlv"
+    }
+
     /// The request that starts debugging.
     pub(crate) fn command(&self) -> &'static str {
         if self.attach.is_some() {
@@ -36,8 +43,18 @@ impl LaunchSpec {
     }
 
     pub(crate) fn arguments(&self) -> Value {
+        let mut arguments = self.start_arguments();
+
+        if !self.init_commands.is_empty() {
+            arguments["initCommands"] = json!(self.init_commands);
+        }
+
+        arguments
+    }
+
+    fn start_arguments(&self) -> Value {
         match (self.attach, &self.mode) {
-            (Some(pid), Some(mode)) => return json!({ "mode": mode, "processId": pid, "stopOnEntry": false }),
+            (Some(pid), Some(mode)) => return json!({ "mode": mode, "processId": pid, "stopOnEntry": false, "showRegisters": true }),
             (Some(pid), None) => return json!({ "pid": pid, "stopOnEntry": false }),
             (None, _) => {}
         }
@@ -46,6 +63,7 @@ impl LaunchSpec {
 
         if let Some(mode) = &self.mode {
             arguments["mode"] = json!(mode);
+            arguments["showRegisters"] = json!(true);
         }
 
         arguments
@@ -60,14 +78,23 @@ pub struct SourceBreakpoint {
     pub condition: Option<String>,
     /// Log this message instead of stopping (`{expr}` is interpolated).
     pub log_message: Option<String>,
+    /// Stop only from this many passes over the line on.
+    pub hits: Option<u32>,
 }
 
 impl SourceBreakpoint {
     pub fn at(line: usize) -> Self {
-        Self { line, condition: None, log_message: None }
+        Self { line, condition: None, log_message: None, hits: None }
     }
 
-    pub(crate) fn to_json(&self) -> Value {
+    /// Whether it stops only sometimes, or only logs.
+    pub fn is_special(&self) -> bool {
+        self.condition.is_some() || self.log_message.is_some() || self.hits.is_some()
+    }
+
+    /// `compares`: a plain count means "exactly" to this adapter, which
+    /// wants an operator for "from then on".
+    pub(crate) fn to_json(&self, compares: bool) -> Value {
         let mut value = json!({ "line": self.line });
 
         if let Some(condition) = &self.condition {
@@ -76,6 +103,10 @@ impl SourceBreakpoint {
 
         if let Some(message) = &self.log_message {
             value["logMessage"] = json!(message);
+        }
+
+        if let Some(hits) = self.hits {
+            value["hitCondition"] = json!(if compares { format!(">= {hits}") } else { hits.to_string() });
         }
 
         value
@@ -105,6 +136,8 @@ pub struct Frame {
     /// 1-based line.
     pub line: usize,
     pub column: usize,
+    /// Where in the machine code it is, when the adapter tells.
+    pub instruction: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -115,13 +148,15 @@ pub struct Scope {
     pub expensive: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 pub struct Variable {
     pub name: String,
     pub value: String,
     pub type_name: String,
     /// Non-zero when the value has children to fetch.
     pub reference: i64,
+    /// Where in memory it is, or what it points to.
+    pub memory: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,15 +180,15 @@ impl StepKind {
     }
 }
 
-fn text(value: &Value, key: &str) -> String {
+pub(crate) fn text(value: &Value, key: &str) -> String {
     value.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
-fn int(value: &Value, key: &str) -> i64 {
+pub(crate) fn int(value: &Value, key: &str) -> i64 {
     value.get(key).and_then(Value::as_i64).unwrap_or(0)
 }
 
-fn list<'a>(body: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+pub(crate) fn list<'a>(body: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
     body.get(key).and_then(Value::as_array).into_iter().flatten()
 }
 
@@ -161,9 +196,14 @@ pub(crate) fn threads(body: &Value) -> Vec<Thread> {
     list(body, "threads").map(|thread| Thread { id: int(thread, "id"), name: text(thread, "name") }).collect()
 }
 
+/// What the adapter calls a place in memory.
+pub(crate) fn reference(value: &Value, key: &str) -> Option<String> {
+    value.get(key).and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_string)
+}
+
 /// Path of a frame's source file; none for disassembly-only frames, which
 /// adapters mark with a `sourceReference`.
-fn source_path(source: Option<&Value>) -> Option<String> {
+pub(crate) fn source_path(source: Option<&Value>) -> Option<String> {
     let source = source?;
 
     if int(source, "sourceReference") != 0 {
@@ -181,6 +221,7 @@ pub(crate) fn frames(body: &Value) -> Vec<Frame> {
             path: source_path(frame.get("source")),
             line: int(frame, "line").max(0) as usize,
             column: int(frame, "column").max(0) as usize,
+            instruction: reference(frame, "instructionPointerReference"),
         })
         .collect()
 }
@@ -202,6 +243,7 @@ pub(crate) fn variables(body: &Value) -> Vec<Variable> {
             value: text(variable, "value"),
             type_name: text(variable, "type"),
             reference: int(variable, "variablesReference"),
+            memory: reference(variable, "memoryReference"),
         })
         .collect()
 }
@@ -222,7 +264,18 @@ mod launch_tests {
 
     #[test]
     fn delve_mode_is_sent_only_when_set() {
-        let mut spec = LaunchSpec { adapter_id: "dlv".into(), program: "/w/cmd".into(), args: Vec::new(), cwd: None, attach: None, mode: Some("debug".into()) };
+        let mut spec = LaunchSpec {
+            adapter_id: "dlv".into(),
+            program: "/w/cmd".into(),
+            args: Vec::new(),
+            cwd: None,
+            attach: None,
+            mode: Some("debug".into()),
+            init_commands: Vec::new(),
+        };
+        assert!(spec.arguments().get("initCommands").is_none());
+        spec.init_commands = vec!["settings list".into()];
+        assert_eq!(spec.arguments()["initCommands"], json!(["settings list"]));
         assert_eq!(spec.arguments()["mode"], "debug");
         spec.mode = None;
         assert!(spec.arguments().get("mode").is_none());

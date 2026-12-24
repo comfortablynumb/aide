@@ -19,6 +19,7 @@ aide my-project
   - [Several projects](#several-projects) · [Large projects and large files](#large-projects-and-large-files) · [The Debug tool window](#the-debug-tool-window)
 - [Agents: the MCP server](#agents-the-mcp-server)
 - [Developer mode](#developer-mode)
+- [Profiler](#profiler)
 - [Problems and coverage](#problems-and-coverage)
 - [Version control](#version-control)
 - [Terminal](#terminal)
@@ -67,17 +68,18 @@ More screens: [the Open dialog](#several-projects), [Preferences](#preferences),
 
 | Area | What you get |
 |---|---|
-| Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line and block comments, move/duplicate/join/sort lines, folding, word wrap, snippets, column selection, extend selection, indent guides, a minimap, Surround With, files kept in their encoding, find and replace with every match marked, matching brackets, zoom, a context menu, a question before unsaved changes are lost, incremental tree-sitter highlighting for Rust, Go and C, built-in highlighting for some 35 more languages (JSON, YAML, XML, SQL with a choice of dialect, Makefile, Python, shell ...) without a language server, a rendered view of Markdown, a view of images, split panes |
-| Navigation | Search Everywhere (Shift Shift), Go to File, Find Action, Go to Symbol (project-wide, through the language server), File Structure, Go to Line, Go Back / Forward, Recent Files, Find and Replace in file, Find and Replace in files (text or regex), bookmarks, TODO comments |
-| Code insight | Completion that adds missing imports, Organize Imports, quick documentation, parameter info, inlay hints (parameter names and inferred types), semantic highlighting (parameters, macros, type names, enum members), usage counts after function declarations, quick fixes (Alt+Enter), go to definition, implementation and type definition, find usages, call hierarchy, the other uses of the symbol under the caret marked, rename, reformat — through the language server (clangd, rust-analyzer, gopls) |
+| Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line and block comments, move/duplicate/join/sort lines, folding, word wrap, snippets, column selection, extend selection, indent guides, a minimap, Surround With, files kept in their encoding, find and replace with every match marked, matching brackets, zoom, a context menu, a question before unsaved changes are lost, incremental tree-sitter highlighting for Rust, Go and C, built-in highlighting for some 35 more languages (JSON, YAML, XML, SQL with a choice of dialect, Makefile, Python, shell ...) without a language server, a rendered view of Markdown with images and links, also beside the text, sticky scroll, a list of what was copied, a view of images, split panes |
+| Navigation | Search Everywhere (Shift Shift), Go to File, Find Action, Go to Symbol (project-wide, through the language server), File Structure, Go to Line, Go Back / Forward, Recent Files, Find and Replace in file, Find and Replace in files (text or regex), bookmarks, TODO comments, breadcrumbs |
+| Code insight | Completion that adds missing imports, Organize Imports, quick documentation, parameter info, inlay hints (parameter names and inferred types), semantic highlighting (parameters, macros, type names, enum members), usage counts after function declarations, quick fixes (Alt+Enter), go to definition, implementation and type definition, find usages, call hierarchy, type hierarchy, the other uses of the symbol under the caret marked, rename, reformat — through the language server (clangd, rust-analyzer, gopls) |
 | Validation | Three layers in one Problems window: tree-sitter syntax errors as you type, language server diagnostics, compiler output of the last build |
 | Build and run | Zero configuration: run configurations are detected from `Cargo.toml`, `go.mod`, `CMakeLists.txt`, or a single `.c`/`.rs`/`.go` file. Gutter ▶ next to `main` and tests. Your own configurations go in `.aide/run.toml` |
 | Tests | Run all tests, the one under the caret, or only those that failed; per-test results parsed for cargo, `go test` and ctest |
 | Coverage | Run Rust, Go and C tests with coverage, or load an lcov report; covered and missed lines are marked in the gutter |
-| Version control | Git: a tree of changes with staging checkboxes beside a diff of the selected file (one text or side by side), commit from the window, log of any branch with cherry-pick, revert and new branch, gutter change marks, branch in the status bar, history, annotate, rollback, staging and rolling back single changes, amend, stash, branches, merge, rebase and interactive rebase, merge conflicts resolved in the editor or in three columns; any two files side by side |
+| Version control | Git: a tree of changes with staging checkboxes beside a diff of the selected file (one text or side by side), commit from the window, log of any branch with cherry-pick, revert and new branch, gutter change marks, branch in the status bar, history, annotate, rollback, staging and rolling back single changes, amend, stash, branches, merge, rebase and interactive rebase, merge conflicts resolved in the editor or in three columns, tags; any two files side by side |
 | Local history | Earlier versions of every file you or an agent changed, kept without Git |
 | Terminal | Your shell in a real terminal, in as many tabs as you like; full-screen programs such as vim, htop and lazygit work |
-| Debugger | Debug Adapter Protocol client (lldb-dap, gdb, Delve for Go): gutter breakpoints that follow edits, conditional and log breakpoints, stops at panics and exceptions, attaching to a running program, stepping, run to cursor, threads and frames, a variables tree with changed values marked, watches, expression evaluation, set value, values shown in the code, program console |
+| Debugger | Debug Adapter Protocol client (lldb-dap, gdb, Delve for Go): gutter breakpoints that follow edits, conditional and log breakpoints, hit counts, a stop when a variable changes, stops at panics and exceptions, attaching to a running program, stepping, run to cursor, threads and frames, a variables tree with changed values marked, watches, expression evaluation, set value, values shown in the code, program console, memory, disassembly and registers |
+| Profiler | Runs Rust, Go and C programs and shows where the time goes as a flame graph and a list of functions |
 | Agents | Built-in MCP server exposing about 500 tools in 35 toolsets behind 5 meta-tools; an Agent tab the size of the editor that finds the coding agents installed (Claude, Codex, OpenCode, Gemini CLI, ...) and either runs the agent's own program in a terminal, with everything its interface offers, or hosts it through the Agent Client Protocol and shows its file changes as diffs to accept or reject |
 | Plugins | Sandboxed WebAssembly plugins with a capability manifest |
 | Keymaps | A default preset, plus VS Code and Emacs presets; every shortcut can be changed in Preferences |
@@ -266,8 +268,12 @@ A Markdown file (`.md`, `.markdown`) has a **Preview** button at the top right o
 - Rendered: headings, bold, italics, inline code, links, bulleted and numbered lists with nesting and task boxes, quotes, fenced code blocks, rules and tables, wrapped to the width of the editor.
 - The view is read only and follows the file: edit the text, switch back, and it shows the change. Scroll with the wheel, the arrow keys, Page Up / Page Down, Space, Home and End.
 - Each open file remembers whether it is rendered and how far it is scrolled.
-- Links are shown but cannot be clicked, images show as `[image: description]`, and HTML inside Markdown is shown as text.
-- Agents: `markdown.toggle_preview` returns `{"rendered": true}`.
+- **Links** can be clicked: one to a heading scrolls there, one to a file opens it (`notes.md#setup`, `src/main.rs`), and a web address opens in your browser.
+- **Images** of the project are drawn (PNG, JPEG, GIF and WebP), also from `<img src="logo.png" width="96">`. Images on the web are not loaded: AIDE shows their description. Other HTML is shown as text.
+- **Side by side**: **Markdown: Toggle Side by Side** (Alt+Shift+V; Ctrl+K V in the VS Code preset) shows the text on the left and the rendered view, which follows what you type and where you scroll, on the right.
+- Agents: `markdown.toggle_preview` returns `{"rendered": true}`, `markdown.toggle_side_by_side`, `markdown.open_link {"target": "#install"}`.
+
+![The text of a Markdown file on the left and its rendered view with an image and links on the right](docs/screens/markdown-side.png)
 
 ```
 { "name": "aide", "size": 3, "ok": true }      key  string  number  constant
@@ -280,6 +286,7 @@ The icons of the buttons are drawn by AIDE itself, so they look the same on ever
 ### Editing
 
 - **Clipboard.** Cut, Copy and Paste work in the editor, in every text field, on the rows of the tool windows and in the agent's terminal. In the editor, Cut and Copy take the whole line when nothing is selected.
+- **Paste from History** (Alt+V; Alt+Y in the Emacs preset) lists the last 30 things copied in AIDE; type to search them, Enter pastes. They are kept in memory only, up to 1 MB, and are gone when AIDE closes. **Clear Clipboard History** in Find Action clears them at once.
 - **Text fields** (search, forms, commit message, agent message, terminal command line, ...) have a caret and a selection: arrows, Home/End, Ctrl+arrows by word, Shift to select, Ctrl+A, and click, double-click or drag with the mouse. In the message to an agent Shift+Enter starts a new line.
 - **Tool windows.** Click a row and Shift+click another, drag, or press Shift+Up/Down to select rows; Ctrl+A selects all, Ctrl+C copies. Without a selection Ctrl+C copies everything. In the Git window it copies the diff shown, with `+` and `-`.
 - **Agent's terminal.** Drag to select, double-click for a word, triple-click for a line. Ctrl+C copies while something is selected and goes to the program otherwise.
@@ -288,6 +295,8 @@ The icons of the buttons are drawn by AIDE itself, so they look the same on ever
 - **Columns.** Drag with Alt held to select a rectangle: every line gets a caret, so typing changes all of them. Alt+Shift+click adds a single caret.
 - **Folding.** A line followed by deeper indented ones has an arrow in the gutter; a click (or Ctrl+.) hides them behind `...`. It goes by indentation, so it works in every language. Going to a hidden place (a search, an error, a definition) opens its block.
 - **Word wrap** (Alt+Z, for the file in view; Preferences ▸ Editor ▸ General for all) shows a long line on several rows, broken between words and indented like the line. Up, Down and the page keys move by rows, Home and End go to the ends of the line. The text in the file stays as it is. Parameter hints are left out of lines that wrap.
+- **Sticky scroll.** The lines that begin the blocks you are in (a type, a function, a loop) stay at the top while their text scrolls; click one to go there.
+- **Breadcrumbs** over the text show the folders, the file and the function around the caret. Click one, or press Alt+Home, to choose a neighbour. Both can be turned off in Preferences ▸ Editor ▸ General.
 - **Indent guides** are on, and dots and arrows for spaces and tabs off, until changed in Preferences ▸ Editor ▸ General.
 - **Encodings.** A file is saved the way it was stored: UTF-8 with or without a byte order mark, UTF-16 (LE, BE), and anything that is not valid UTF-8 as Windows-1252. The status bar shows which; click it to choose another. A character that Windows-1252 lacks turns the file into UTF-8 when saving, and the status bar says so. Agents: `file.set_encoding {"encoding": "UTF-8"}`.
 - **Bookmarks.** F11 marks the line of the caret (its number is highlighted) and Shift+F11 lists the marks; Next and Previous Bookmark are in Find Action. They move with the text and are kept with the project.
@@ -346,7 +355,9 @@ v twice   src/main.rs:13
   > main  src/main.rs:19
 ```
 
-Agents: `nav.implementations`, `nav.type_definition`, `nav.callers` and `nav.callees`, each with `{"path": "src/main.rs", "line": 13, "column": 5}`.
+- **Type Hierarchy** (Ctrl+H, or Subtypes and Supertypes in Find Action) shows, as the same kind of tree, what implements a trait or interface or derives from a type, and what a type builds on.
+
+Agents: `nav.implementations`, `nav.type_definition`, `nav.callers`, `nav.callees`, `nav.subtypes` and `nav.supertypes`, each with `{"path": "src/main.rs", "line": 13, "column": 5}`.
 
 ### Project tree
 
@@ -539,7 +550,7 @@ The gear button in the top bar (or Ctrl+Alt+S, or **Preferences...** in Find Act
 | Category | Settings | Values |
 |---|---|---|
 | Keymap | Keymap | default, vscode, emacs |
-| Editor ▸ General | Font size; Line numbers, Word wrap, Minimap, Indent guides, Show white space | 8 to 40; On / Off |
+| Editor ▸ General | Font size; Line numbers, Word wrap, Minimap, Sticky scroll, Breadcrumbs, Indent guides, Show white space | 8 to 40; On / Off |
 | Editor ▸ Code Insight | Inlay hints, Semantic highlighting, Usage counts | On / Off |
 | Editor ▸ Saving | Format on save, Trim trailing spaces; End files with a newline, Save when leaving the window | Language default / On / Off; On / Off |
 | Tools ▸ Agent | Review agent edits | On / Off |
@@ -772,6 +783,10 @@ Debugging: click a line number to set a breakpoint (a red disc the size of the g
 - **Right-click** a variable: Set Value... (changes it in the paused program), Copy Value, Copy Name, Add to Watches, Evaluate Expression. Right-click a frame: Copy Stack.
 - **In the editor**, while paused: the values of the variables a line mentions are shown after it, resting the mouse on a name shows its value and type, and **Run to Cursor** resumes until the caret's line.
 - **Breakpoints**: click a line number to set or remove one; right-click it to give it a condition (the disc turns orange). **View Breakpoints** lists them all, Enter goes to one. **Mute Breakpoints** keeps them but stops the program at none (the discs turn grey).
+- **Hit counts**: *Stop after a Number of Hits...* in the menu of a line number skips the first passes. With `100` the program stops at the hundredth.
+- **Break When It Changes**, in the menu of a variable, stops the program where that value is written, and shows which line did it. Asking again for the same variable ends it; these stops last for the session. It needs a debugger that can do it: lldb can, Delve through DAP cannot.
+- **Memory** view: bytes and characters at an address or at a variable (**Show in Memory** in its menu). Type an address or an expression above it; the wheel goes on in both directions. Delve needs an address there.
+- **Disassembly** view: the machine code around the current instruction with its source lines, and the registers, those that changed marked. While it is shown, Step Over and Step Into go one instruction further.
 - **Panics and exceptions** stop the program where they happen, at the line of your code, with the message in the status of the window. Preferences ▸ Tools ▸ Debugger chooses which: **uncaught** (every Rust panic, Go panics nothing recovers from), **all** (also recovered Go panics and C++ exceptions that are caught), or **off**. lldb cannot tell whether a C++ exception will be caught, so only **all** stops at those.
 - **Attach to Process...** in Find Action lists the running programs; type a part of the name or the id, and Enter debugs it. Set breakpoints or Pause as usual. Stop lets go of the program, which runs on. Programs of other users, and on Linux and macOS often your own too, need rights the system may not give.
 - **Step Into** a function that is reached through code without source (a linker's jump table) goes on into the function itself.
@@ -910,6 +925,34 @@ dev.memory {}
 
 Run a benchmark in a real window to include the GPU and the display's refresh; with `--headless` it measures building the frames only.
 
+## Profiler
+
+![A flame graph: functions of the project in orange, those of libraries in blue, each as wide as the time it took](docs/screens/profile.png)
+
+**Profile** (the flame in the top bar, or Find Action) runs the selected configuration and measures which functions use the processor. When the program ends, or you press Stop, a page opens over the editor:
+
+- **Flame Graph.** Every function is as wide as the time it took together with what it calls, and stands under its caller. Click one to make it as wide as the page, Backspace or **Zoom Out** goes back, a double click or F4 opens its code. The mouse on a function shows its times, its share and its file. The arrow keys walk through callers and calls, Enter zooms.
+- **Functions** (Tab) lists them by the time spent in the function itself, beside the time with its calls.
+- Orange functions are in your project, blue ones are not. **Run Again** measures once more.
+- **Profile Current File** in Find Action takes the program around the caret, or a single `.c`, `.rs` or `.go` file.
+
+| Program | How it is built | What measures it |
+|---|---|---|
+| Go | as `go build` does, with a starter added in memory; your files stay as they are | Go's own profiler, read with `go tool pprof` |
+| Rust | with optimizations and line numbers, into `target/profiling` | Windows: AIDE itself. Linux: `perf`, which must be installed. macOS: `sample`, part of the system |
+| C, one file | with `-O2 -g` | the same |
+| CMake, Make, your own | as the configuration says; build with debug information to see names | the same |
+
+Only time on the processor counts, not waiting. A Go program that leaves through `os.Exit` or is stopped loses its last second or so, up to five in a long run. Profiles of Go, `perf` and `sample` are written to `.aide/profile`, which Git ignores. Tests cannot be profiled.
+
+```json
+{ "tool": "profile.run", "arguments": { "configuration": "cpu", "stop_after_ms": 10000 } }
+{ "configuration": "cpu", "total_ms": 937.5, "functions": [
+  { "name": "cpu::collatz", "file": ".../src/main.rs", "line": 7, "own_ms": 517.5, "total_ms": 517.5 } ] }
+```
+
+`profile.report {"limit": 10}` returns the functions again, `profile.zoom {"function": "cpu::words"}` moves the flame graph.
+
 ## Problems and coverage
 
 The Problems window (Alt+6) groups problems by file, in line order, and merges a compiler error with the same error from the language server. Two filters are in Find Action: **Problems: Show Errors Only** and **Problems: Show Current File Only** (tools `diagnostics.toggle_errors_only`, `diagnostics.toggle_current_file`).
@@ -960,6 +1003,15 @@ The **Log** tab lists the last 300 commits; the selected one is shown on the rig
 - **Revert** adds a commit that undoes it.
 - **New Branch...** starts a branch at it and switches there.
 - **Rebase from Here...** plans an interactive rebase; see below. The menu also copies the hash.
+- **New Tag Here...** names the commit. `v1.2.0` makes a plain tag, `v1.2.0 The second release` one with a message. Tags stand before the text of their commits.
+
+**Git: Push Tag...**, **Delete Tag...**, **Delete Tag on the Remote...** and **Show Log of Tag...** are in Find Action; deleting asks first. Agents:
+
+```json
+{ "tool": "vcs.create_tag", "arguments": { "name": "v1.2.0", "message": "The second release", "commit": "HEAD" } }
+{ "tool": "vcs.push_tag", "arguments": { "name": "v1.2.0" } }
+{ "tool": "vcs.delete_tag", "arguments": { "name": "v1.2.0", "remote": true } }
+```
 
 | Key in the window | Effect |
 |---|---|
@@ -1266,6 +1318,8 @@ indent_guides = true         # thin lines at every level of indentation
 show_whitespace = false      # dots for spaces, arrows for tabs
 word_wrap = false            # show long lines on several rows
 minimap = true               # the file in small beside the scroll bar
+sticky_scroll = true         # keep the lines that begin the blocks in view at the top
+breadcrumbs = true           # folders, file and function over the text
 auto_save = false            # save when you switch to another program
 
 [language.go]
@@ -1318,6 +1372,7 @@ A Cargo workspace; each crate has one job and depends on traits, so everything i
 | `term` | Terminal emulation: screen, colours, history, key encoding (no I/O) |
 | `runner` | Run configuration discovery, build/test output parsers |
 | `lsp`, `dap`, `acp` | Protocol clients as transport-free state machines |
+| `profile` | Running a program under a profiler, reading what it says, AIDE's own sampler for Windows |
 | `vcs` | Git output parsers and command lines |
 | `plugin` | WebAssembly plugin host |
 | `tools` | Typed tool registry with JSON schemas and levels |
@@ -1360,6 +1415,7 @@ AIDE keeps per-project state in `.aide/` inside the opened folder:
 | `snippets.toml` | Snippets of the project (see Snippets) |
 | `breakpoints.json` | Breakpoints with their conditions |
 | `run.toml` | Your own run configurations (see Run configurations of your own) |
+| `profile/` | What the last profiler run wrote (see Profiler) |
 
 A language server that exits unexpectedly is started again at once and told about the open files, up to three times; **Restart Language Servers** in Find Action (tool `lsp.restart`) resets that and starts fresh servers for the open files.
 
@@ -1378,7 +1434,8 @@ git push origin v0.2.0
 ## What is not included
 
 - Mouse reports to the programs in a terminal: the mouse selects text there.
-- Breadcrumbs.
+- Profiling of tests, of memory, and of a program that already runs.
+- Images from the web in rendered Markdown.
 - Typing in the page that compares two files and in the three columns of a merge; **Edit as Text** goes to the editor.
 - Editing images, and drawing SVG files.
 - Encodings other than UTF-8, UTF-16 and Windows-1252.
@@ -1391,7 +1448,7 @@ git push origin v0.2.0
 - Tool windows in their own operating system window; undocked ones float inside the main window.
 - Coverage of C built with the Microsoft compiler, which has no report AIDE can read.
 - A built-in downloader: missing tools are installed by their own installers (`rustup`, `go install`); LLVM, Go, Rust, CMake and Git themselves come from your package manager.
-- Clickable links, images and embedded HTML in the rendered view of Markdown, and a side-by-side text and rendered view.
+- Embedded HTML other than `<img>` in the rendered view of Markdown.
 - Grammars for the languages highlighted line by line: no syntax errors or structure for them.
 - Server-sent event streams in the MCP server: responses are plain JSON.
 

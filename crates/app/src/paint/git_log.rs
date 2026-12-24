@@ -12,6 +12,8 @@ use aide_vcs::{PlannedCommit, Step};
 const PADDING: f32 = 10.0;
 /// Room for what becomes of a commit.
 const STEP_WIDTH: f32 = 74.0;
+/// Tags of a commit that are shown.
+const MOST_TAGS: usize = 3;
 
 pub(super) fn paint(ide: &Ide, painter: &mut Painter) {
     let rects = ide.vcs.ui.rects;
@@ -57,9 +59,26 @@ fn paint_commits(ide: &Ide, painter: &mut Painter, area: Rect) {
             select(painter, place, is_focused(ide));
         }
 
-        paint_text(painter, (place, PADDING), (&commit.subject, painter.theme.text), &format!("{}  {}", commit.author, commit.date));
+        let indent = PADDING + paint_tags(painter, place, &commit.tags);
+        paint_text(painter, (place, indent), (&commit.subject, painter.theme.text), &format!("{}  {}", commit.author, commit.date));
         painter.widget(place, Target::GitCommitRow(index), "commit", &commit.hash);
     }
+}
+
+/// The names of a commit before its subject; returns the room they take.
+fn paint_tags(painter: &mut Painter, place: Rect, tags: &[String]) -> f32 {
+    let mut taken = 0.0;
+
+    for tag in tags.iter().take(MOST_TAGS) {
+        let width = painter.ui_width(tag) + 10.0;
+        let badge = Rect::new(place.x + PADDING + taken, place.y + 3.0, width, place.h - 6.0).intersect(&place);
+        painter.fill(badge, painter.theme.popup_bg);
+        painter.ui_text_centered(badge, tag, painter.theme.warning);
+        painter.scene.node("tag", tag, badge);
+        taken += width + 6.0;
+    }
+
+    taken
 }
 
 /// The subject from `indent` on and the detail at the right end.

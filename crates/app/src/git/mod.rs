@@ -9,6 +9,7 @@ mod load;
 mod operation;
 mod partial;
 mod rollback;
+mod tags;
 #[cfg(test)]
 mod tests;
 
@@ -175,6 +176,7 @@ pub struct GitUi {
     pub planning: Option<Planning>,
     /// The commit a new branch is asked for.
     pub branch_at: Option<String>,
+    pub(crate) tag: tags::TagPrompt,
     /// Files a question about rolling back is open for.
     pub rollback: Vec<String>,
     /// The message of the last commit while Commit changes that one.
@@ -207,6 +209,7 @@ impl Default for GitUi {
             log: LogView::default(),
             planning: None,
             branch_at: None,
+            tag: Default::default(),
             rollback: Vec::new(),
             amend: None,
             choices: Vec::new(),

@@ -2,6 +2,7 @@
 //! rendered view of Markdown.
 
 use crate::ide::Ide;
+use crate::prefs::Pref;
 use aide_syntax::SqlDialect;
 use aide_tools::{JsonSchema, Level, NoArgs, Registry, ToolError, ToolSpec};
 use aide_workspace::Encoding;
@@ -41,6 +42,40 @@ fn register_wrap(registry: &mut Registry<Ide>) {
     });
 }
 
+fn register_outline(registry: &mut Registry<Ide>) {
+    let toggles = [
+        (
+            "view.toggle_sticky_scroll",
+            "Toggle Sticky Scroll",
+            "Keeps the first lines of the blocks in view at the top of the editor, or no longer.",
+            Pref::StickyScroll,
+        ),
+        (
+            "view.toggle_breadcrumbs",
+            "Toggle Breadcrumbs",
+            "Shows the path of the file and the blocks around the caret over the text, or hides them.",
+            Pref::Breadcrumbs,
+        ),
+    ];
+
+    for (name, title, what, pref) in toggles {
+        let spec = ToolSpec::new(name, Level::Edit, format!("{what} The choice is saved in the user settings.")).command(title);
+        registry.add(spec, move |ide: &mut Ide, _: NoArgs| ide.change_pref(pref, true).map_err(ToolError::failed));
+    }
+
+    let list = "Lists the functions and types beside the one around the caret, to go to one of them (interactive).";
+    registry.add(ToolSpec::new("nav.show_breadcrumbs", Level::Read, list).command("Show Breadcrumbs"), |ide: &mut Ide, _: NoArgs| {
+        ide.show_breadcrumbs().map_err(ToolError::failed)
+    });
+    let around = "The blocks around the caret of the active file, the outermost first: name, kind and line (from 1). Needs no language server.";
+    registry.add(ToolSpec::new("nav.breadcrumbs", Level::Read, around), |ide: &mut Ide, _: NoArgs| {
+        ide.sync_outlines();
+        let path = ide.editors.active_document().ok_or_else(|| ToolError::failed("no file is open"))?.path.clone();
+        let scope = |scope: &aide_editor::Scope| json!({ "name": scope.label, "kind": scope.kind, "line": scope.line + 1 });
+        Ok(json!({ "path": path, "scopes": ide.editors.outlines.active.around.iter().map(scope).collect::<Vec<_>>() }))
+    });
+}
+
 fn register_pictures(registry: &mut Registry<Ide>) {
     let minimap = "Shows the file in small beside the scroll bar, or hides it, and saves the choice in the user settings.";
     registry.add(ToolSpec::new("view.toggle_minimap", Level::Edit, minimap).command("Toggle Minimap"), |ide: &mut Ide, _: NoArgs| {
@@ -52,11 +87,18 @@ fn register_pictures(registry: &mut Registry<Ide>) {
     });
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct LinkArgs {
+    /// What stands between the round brackets of the link.
+    target: String,
+}
+
 pub fn register(registry: &mut Registry<Ide>) {
     registry.toolset("view", "How the active tab shows its file.");
     register_encoding(registry);
     register_wrap(registry);
     register_pictures(registry);
+    register_outline(registry);
     registry.toolset("sql", "SQL files: the dialect they are coloured as.");
     registry.toolset("markdown", "Markdown files: their rendered view.");
     let menu = "Opens the list of SQL dialects (Standard SQL, PostgreSQL, MySQL / MariaDB, SQLite, SQL Server); choosing one colours SQL files as it.";
@@ -75,5 +117,14 @@ pub fn register(registry: &mut Registry<Ide>) {
         "Switches the active Markdown file between its text and its rendered view (headings, lists, code, tables). Returns whether the rendered view is shown.";
     registry.add(ToolSpec::new("markdown.toggle_preview", Level::Edit, preview).command("Markdown: Toggle Rendered View"), |ide: &mut Ide, _: NoArgs| {
         ide.toggle_markdown_preview().map(|shown| json!({ "rendered": shown })).map_err(ToolError::failed)
+    });
+    let beside =
+        "Shows the rendered view of the active Markdown file beside its text, which it follows, or only the text again. Returns whether both are shown.";
+    registry.add(ToolSpec::new("markdown.toggle_side_by_side", Level::Edit, beside).command("Markdown: Toggle Side by Side"), |ide: &mut Ide, _: NoArgs| {
+        ide.toggle_markdown_beside().map(|shown| json!({ "side_by_side": shown })).map_err(ToolError::failed)
+    });
+    let open = "Follows a link of the active Markdown file: a web address (opened in the user's browser), `#heading`, or the path of a file relative to it.";
+    registry.add(ToolSpec::new("markdown.open_link", Level::Execute, open), |ide: &mut Ide, args: LinkArgs| {
+        ide.open_markdown_link(&args.target).map_err(ToolError::failed)
     });
 }

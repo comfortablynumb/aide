@@ -78,6 +78,9 @@ impl Ide {
             Target::ChangeMark(_) => Some("Changed since the last commit\nClick to see what stood here, to roll it back or to stage it".to_string()),
             Target::CallArrow(_) => Some("Open or close this level\nRight and Left do so with the keyboard".to_string()),
             Target::Fold(_) => self.command_tip("editor.toggle_fold"),
+            Target::Pinned(_) => Some("Go to this line".to_string()),
+            Target::Crumb(_) => Some("List what is here, to go to it".to_string()),
+            Target::MarkdownLink(index) => self.editors.previews.laid.as_ref().and_then(|laid| laid.links.get(*index)).cloned(),
             Target::Lens(_) => Some("List the usages of this function in the Usages tool window".to_string()),
             Target::MenuRow(index) => self.menu.as_ref().and_then(|menu| menu.items.get(*index)).and_then(|item| self.command_tip(item.command()?)),
             Target::SearchOption(option) => Some(option_tip(*option)),
@@ -99,6 +102,8 @@ impl Ide {
             Target::MemoryMeter => Some("Memory used by AIDE right now".to_string()),
             Target::Conflict { keep, .. } => Some(keep_tip(*keep).to_string()),
             Target::CompareTab => self.compared_titles(),
+            Target::ProfileTab => self.command_tip("profile.focus"),
+            Target::ProfileFrame(node) => self.profile_tip(*node),
             Target::AgentTab => self.command_tip("agent.focus").map(|tip| format!("{tip}\nThe conversation with the coding agent, over the whole editor area")),
             Target::AgentChoice(index) => {
                 self.agent_choices().get(*index).map(|choice| format!("Work with {}\nRuns: {}", choice.name, choice.command.join(" ")))

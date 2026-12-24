@@ -23,7 +23,7 @@ mod starter;
 mod text;
 mod window;
 
-pub use decode::{decode_image, DecodedImage};
+pub use decode::{decode_image, narrowed, DecodedImage};
 pub use dialog::DialogSpec;
 pub use error::GfxError;
 pub use fonts::{installed_code_fonts, FontMeasurer, Fonts, SharedFonts};

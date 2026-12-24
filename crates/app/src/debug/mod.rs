@@ -3,10 +3,12 @@
 mod adapter;
 mod attach;
 mod control;
+mod data;
 mod events;
 mod exceptions;
 mod hover;
 mod inline;
+mod low;
 mod offer;
 mod remedy;
 mod rows;
@@ -21,6 +23,7 @@ mod watches;
 pub use adapter::choose_adapter;
 pub use exceptions::Exceptions;
 pub use inline::InlineValue;
+pub use low::{letter_of, memory_row, LowLevel, ROW_BYTES};
 pub use offer::{Offer, OfferInfo};
 pub use remedy::Remedy;
 pub use rows::{frame_place, row_text, short_frame_name, RowText};
@@ -62,6 +65,14 @@ struct Active {
     answered: bool,
 }
 
+/// LLDB's adapter on Windows dies of the words "Watchpoint hit", which
+/// LLDB prints to an output the adapter does not have: they go nowhere.
+const LLDB_QUIET: &str = "?script import os; lldb.debugger.SetOutputFileHandle(open(os.devnull, 'w'), True)";
+
+fn init_commands(adapter: &adapter::Adapter) -> Vec<String> {
+    (cfg!(windows) && adapter.id.starts_with("lldb")).then(|| LLDB_QUIET.to_string()).into_iter().collect()
+}
+
 /// What the adapter should launch. Delve gets the package directory and
 /// builds it itself without optimizations; other adapters get the program
 /// the build produced.
@@ -73,7 +84,7 @@ fn launch_spec(adapter: &adapter::Adapter, config: &RunConfig) -> LaunchSpec {
         (true, None) => (built, Some("exec".to_string())),
         (false, _) => (built, None),
     };
-    LaunchSpec { adapter_id: adapter.id.clone(), program, args: step.args, cwd: step.cwd, mode, attach: None }
+    LaunchSpec { adapter_id: adapter.id.clone(), program, args: step.args, cwd: step.cwd, mode, attach: None, init_commands: init_commands(adapter) }
 }
 
 /// Folder to start the adapter in. Delve builds the package itself and
@@ -137,6 +148,12 @@ pub struct DebugState {
     pub watches: Vec<Watch>,
     /// The trees of the watches: one root row per watch, in their order.
     pub watch_rows: Vec<VarRow>,
+    /// Breakpoints on data of the running session.
+    pub data: Vec<aide_dap::DataBreakpoint>,
+    /// What became of the last request for one, until a tool takes it.
+    pub(crate) data_said: Option<Result<String, String>>,
+    /// Memory, machine code and registers.
+    pub low: LowLevel,
     /// Breakpoints are kept but not sent: the program does not stop at them.
     pub muted: bool,
     /// The line "Run to Cursor" stops at once.
@@ -146,7 +163,7 @@ pub struct DebugState {
     pub(crate) step_through: u8,
     /// The name under the mouse whose value is wanted.
     pub(crate) hover: Option<hover::HoverProbe>,
-    /// The breakpoint whose condition is being edited.
+    /// The breakpoint of which something is being edited.
     pub(crate) editing: Option<(String, usize)>,
     pub(crate) memory: tree::Memory,
     /// Values of the selected frame's variables, shown after their lines.
@@ -187,6 +204,9 @@ impl Default for DebugState {
             rows: Vec::new(),
             watches: Vec::new(),
             watch_rows: Vec::new(),
+            data: Vec::new(),
+            data_said: None,
+            low: LowLevel::default(),
             muted: false,
             run_to: None,
             step_through: 0,
@@ -225,6 +245,11 @@ impl DebugState {
             Some(Phase::Running) => "running",
             Some(Phase::Stopped) => "stopped",
         }
+    }
+
+    /// What the adapter of the session can do.
+    pub(crate) fn abilities(&self) -> aide_dap::Abilities {
+        self.active.as_ref().map(|active| active.session.abilities()).unwrap_or_default()
     }
 
     /// Name of the configuration being debugged.
@@ -296,6 +321,7 @@ impl DebugState {
     fn clear_stop(&mut self) {
         self.forget_rows();
         self.fold_watches();
+        self.low.clear();
         self.stop = None;
         self.frames.clear();
         self.frame = 0;
@@ -437,6 +463,8 @@ impl Ide {
         active.stream.kill();
         self.debug.clear_stop();
         self.debug.threads.clear();
+        self.debug.data.clear();
+        self.debug.low = LowLevel::default();
         self.debug.hover = None;
         self.debug.stops += 1;
         let code = self.debug.exit_code.map(|code| format!(" (exit code {code})")).unwrap_or_default();
@@ -454,8 +482,12 @@ impl Ide {
         }
 
         let thread = self.debug.stop.as_ref().map_or(self.debug.last_thread, |stop| stop.thread_id);
-        self.debug.step_through = if kind == StepKind::Into { STEPS_THROUGH } else { 0 };
-        self.with_session(|session| session.step(kind, thread));
+        let instruction = self.steps_instructions(kind);
+        self.debug.step_through = if kind == StepKind::Into && !instruction { STEPS_THROUGH } else { 0 };
+        self.with_session(|session| match instruction {
+            true => session.step_instruction(kind, thread),
+            false => session.step(kind, thread),
+        });
         Ok(())
     }
 

@@ -159,7 +159,7 @@ mod tests {
     use super::*;
 
     fn variable(name: &str, value: &str, reference: i64) -> Variable {
-        Variable { name: name.into(), value: value.into(), type_name: String::new(), reference }
+        Variable { name: name.into(), value: value.into(), reference, ..Default::default() }
     }
 
     fn row(depth: usize, name: &str, value: &str, reference: i64) -> VarRow {

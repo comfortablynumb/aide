@@ -94,7 +94,8 @@ impl Ide {
             || self.terminal_key(&press)
             || self.debug_key(&press)
             || self.git_key(&press)
-            || self.compare_key(&press);
+            || self.compare_key(&press)
+            || self.profile_key(&press);
 
         if handled || self.markdown_key(&press) || self.merge_key(&press) || self.picture_key(&press) {
             return;
@@ -186,10 +187,13 @@ impl Ide {
             PopupMode::AbortGit => self.abort_git(),
             PopupMode::Stash => self.stash_changes(text),
             PopupMode::NewBranch => self.finish_branch_at(text),
+            PopupMode::NewTag => self.finish_tag(text),
+            PopupMode::DeleteTag => self.finish_delete_tag(),
             PopupMode::Reword => self.finish_reword(text),
             PopupMode::DropStash => self.use_stash(aide_vcs::StashUse::Drop, self.vcs.ui.dropping),
             PopupMode::SetValue => self.set_selected_value(text),
             PopupMode::BreakpointCondition => self.finish_breakpoint_condition(text),
+            PopupMode::BreakpointHits | PopupMode::BreakpointLog => self.finish_breakpoint(mode, text),
             PopupMode::Checkout => {
                 let name = text.trim();
                 self.git_change(&aide_vcs::checkout_args(name.trim_start_matches('+'), name.starts_with('+'))).map(|_| ())
@@ -245,12 +249,18 @@ impl Ide {
     pub(crate) fn close_popup(&mut self) {
         self.popup = None;
         (self.search.editing_mask, self.search.editing_replacement) = (false, false);
-        // A popup opened from the Agent page gives the keyboard back to it.
-        self.focus = match (self.agent.page.shown, self.editors.compare.shown) {
-            (true, _) => Focus::Panel("agent".into()),
-            (_, true) => Focus::Panel("compare".into()),
+        self.focus = self.main_focus();
+    }
+
+    /// Who gets the keyboard back when a popup or tool window closes: the
+    /// page that covers the editors, or the editor.
+    pub(crate) fn main_focus(&self) -> Focus {
+        match (self.agent.page.shown, self.editors.compare.shown, self.profile.page.shown) {
+            (true, ..) => Focus::Panel("agent".into()),
+            (_, true, _) => Focus::Panel("compare".into()),
+            (.., true) => Focus::Panel("profile".into()),
             _ => Focus::Editor,
-        };
+        }
     }
 
     fn cycle_popup_mode(&mut self) {
@@ -285,6 +295,8 @@ impl Ide {
                 Ok(())
             }
             PopupAction::Thread(id) => self.select_thread(id),
+            PopupAction::Clip(index) => self.paste_clip(index),
+            PopupAction::DropData(index) => self.drop_data_breakpoint(index),
             PopupAction::Attach(pid) => self.attach_to(pid),
             PopupAction::Agent(id) => self.select_agent(&id),
             PopupAction::Git(pick, value) => self.choose_git_pick(pick, &value),
@@ -388,6 +400,8 @@ impl Ide {
             Some(Target::EditorText) => self.click_editor(down),
             Some(Target::Scrollbar) => self.press_scrollbar(down.position),
             Some(Target::Minimap) => self.press_minimap(down.position),
+            Some(Target::Pinned(_) | Target::Crumb(_)) => self.click_outline(target),
+            Some(Target::MarkdownLink(index)) => self.click_markdown_link(index),
             Some(Target::PictureArea | Target::MarkdownView) => self.focus = Focus::Editor,
             Some(Target::OtherPane) => {
                 self.focus_other_pane();
@@ -400,11 +414,12 @@ impl Ide {
             Some(Target::Fold(line)) => self.click_fold(line),
             Some(Target::Conflict { index, keep }) => self.click_conflict(index, keep),
             Some(Target::Lens(offset)) => self.activate_lens(offset),
+            Some(Target::ProfileFrame(_) | Target::ProfileRow(_) | Target::ProfilePage) => self.click_profile(target, down.clicks),
             Some(Target::ComparePage) => self.click_compare(down.position, down.clicks),
             Some(Target::MergePage | Target::MergeTake { .. } | Target::MergeNeither(_)) => self.click_merge(target),
             Some(Target::PanelTab(window)) => self.show_panel(&window),
             Some(Target::TermTab(_) | Target::TermTabClose(_) | Target::TermArea) => self.click_shell(target, down),
-            Some(Target::Tab(_) | Target::TabPin(_) | Target::TabClose(_) | Target::CompareTab) => self.click_tab(target),
+            Some(Target::Tab(_) | Target::TabPin(_) | Target::TabClose(_) | Target::CompareTab | Target::ProfileTab) => self.click_tab(target),
             Some(Target::TreeRow(path)) => self.click_tree(&path),
             Some(Target::TreeArea) => self.focus = Focus::Tree,
             Some(Target::Stripe(id)) => crate::commands::toggle_tool_window(self, &id),
@@ -416,11 +431,18 @@ impl Ide {
             Some(Target::CallArrow(index)) => self.toggle_call_row(index),
             Some(Target::PanelArea(window)) => self.focus = Focus::Panel(window),
             Some(Target::SearchOption(_) | Target::SearchField { .. } | Target::SearchReplacement | Target::ReplaceButton { .. }) => self.click_search(target),
-            Some(Target::PopupArea | Target::MenuRow(_) | Target::MenuArea) | None => {}
+            Some(Target::PopupArea | Target::MenuRow(_) | Target::MenuArea | Target::ModalTitle(_) | Target::MemoryMeter | Target::DiskBar) | None => {}
             Some(Target::PrefRow(_) | Target::PrefStep { .. } | Target::PrefClose | Target::PrefArea | Target::PrefBackdrop) => {}
             Some(Target::PrefCategory(_) | Target::ShortcutRow(_) | Target::ShortcutFilter) => {}
-            Some(Target::ModalTitle(_) | Target::MemoryMeter | Target::DiskBar) => {}
             Some(target) => debug_assert!(target.is_debug() || target.is_git() || target.is_agent() || target.is_form(), "a click on {target:?} does nothing"),
+        }
+    }
+
+    fn click_outline(&mut self, target: Option<Target>) {
+        match target {
+            Some(Target::Pinned(index)) => self.click_pinned(index),
+            Some(Target::Crumb(index)) => self.open_crumb(index),
+            _ => {}
         }
     }
 
@@ -449,6 +471,7 @@ impl Ide {
     fn click_tab(&mut self, target: Option<Target>) {
         match target {
             Some(Target::CompareTab) => self.show_compare(),
+            Some(Target::ProfileTab) => self.focus_profile(),
             Some(Target::Tab(index)) => {
                 self.activate_tab(index);
                 self.input.dragging = Some(Target::Tab(index));
@@ -508,7 +531,7 @@ impl Ide {
             Some(Target::GitRow(index) | Target::GitArrow(index) | Target::GitCheck(index)) => self.open_git_menu(position, index),
             Some(Target::GitCommitRow(index) | Target::GitPlanStep(index)) => self.open_commit_menu(position, index),
             Some(Target::ChangeMark(line)) => self.open_change_menu(position, line),
-            Some(Target::Gutter(line)) => self.edit_breakpoint_condition(line + 1),
+            Some(Target::Gutter(line)) => self.open_breakpoint_menu(position, line + 1),
             Some(Target::EditorText) => self.open_editor_menu(position),
             Some(Target::PanelRow { window, index }) => self.open_panel_menu(position, (window, Some(index))),
             Some(Target::PanelArea(window)) => self.open_panel_menu(position, (window, None)),
@@ -658,6 +681,7 @@ impl Ide {
             Some(Target::Splitter(_) | Target::DebugSplitter | Target::GitSplitter) => Pointer::ResizeColumns,
             None if self.input.over_text => Pointer::Text,
             Some(Target::EditorText) => Pointer::Text,
+            Some(Target::MarkdownLink(_)) => Pointer::Hand,
             _ => Pointer::Arrow,
         }
     }
@@ -687,6 +711,7 @@ impl Ide {
             Some(Target::DebugFrame(_) | Target::DebugThread | Target::DebugPane(crate::debug::DebugPane::Frames)) => {
                 self.scroll_debug(crate::debug::DebugPane::Frames, delta)
             }
+            Some(Target::DebugPane(pane)) => self.scroll_debug(pane, delta),
             Some(target) if target.is_debug() => self.scroll_debug(crate::debug::DebugPane::Tree, delta),
             Some(Target::TermArea) => {
                 self.scroll_term(TermPlace::Shell, delta);
@@ -700,9 +725,10 @@ impl Ide {
                 }
             }
             Some(Target::ComparePage) => self.scroll_compare(delta),
+            Some(Target::ProfilePage | Target::ProfileFrame(_) | Target::ProfileRow(_)) => self.scroll_profile(delta),
             Some(Target::PictureArea) => self.pan_picture(0, delta),
             Some(Target::MergePage | Target::MergeTake { .. } | Target::MergeNeither(_)) => self.scroll_merge(delta),
-            Some(Target::MarkdownView) => self.scroll_markdown(delta as f32 * 20.0),
+            Some(Target::MarkdownView | Target::MarkdownLink(_)) => self.scroll_markdown(delta as f32 * 20.0),
             _ => {
                 if let Some((document, view)) = self.editors.active_pair_mut() {
                     view.scroll_by(delta, document.rope());

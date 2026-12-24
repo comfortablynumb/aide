@@ -82,12 +82,7 @@ mod tests {
     use serde_json::json;
 
     fn row(depth: usize, name: &str, value: &str) -> VarRow {
-        VarRow {
-            depth,
-            variable: Variable { name: name.into(), value: value.into(), type_name: String::new(), reference: 0 },
-            expanded: depth == 0,
-            changed: false,
-        }
+        VarRow { depth, variable: Variable { name: name.into(), value: value.into(), ..Default::default() }, expanded: depth == 0, changed: false }
     }
 
     #[test]

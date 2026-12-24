@@ -94,6 +94,11 @@ pub fn extension_of(path: &str) -> String {
     }
 }
 
+/// Whether `path` is a Markdown file.
+pub fn is_markdown(path: &str) -> bool {
+    matches!(extension_of(path).as_str(), "md" | "markdown" | "mdown")
+}
+
 /// `path` relative to `root`, or `path` itself when it is outside `root`.
 pub fn relative_to<'a>(path: &'a str, root: &str) -> &'a str {
     match path.strip_prefix(root) {

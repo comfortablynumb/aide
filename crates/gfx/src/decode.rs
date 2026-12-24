@@ -58,6 +58,18 @@ pub fn decode_image(bytes: &[u8]) -> Result<DecodedImage, String> {
     Ok(DecodedImage { picture, width, height, format: format.to_uppercase() })
 }
 
+/// The picture made no wider than `width`.
+pub fn narrowed(picture: Picture, width: u32) -> Picture {
+    if picture.width <= width {
+        return picture;
+    }
+
+    let height = (u64::from(picture.height) * u64::from(width) / u64::from(picture.width)).max(1) as u32;
+    let Picture { width: before, height: tall, rgba, .. } = picture;
+    let small = image::RgbaImage::from_raw(before, tall, rgba).map(|image| image::imageops::thumbnail(&image, width, height));
+    small.and_then(|image| Picture::new(width, height, image.into_raw())).expect("a picture has all of its pixels")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,6 +92,14 @@ mod tests {
         }
 
         assert!(decode_image(b"no image").is_err() && decode_image(&encoded((3, 2), ImageFormat::Png)[..40]).is_err());
+    }
+
+    #[test]
+    fn a_wide_picture_is_narrowed() {
+        let picture = |width, height| Picture::new(width, height, vec![7; (width * height * 4) as usize]).unwrap();
+        let small = narrowed(picture(100, 40), 50);
+        assert_eq!((small.width, small.height, small.rgba[0]), (50, 20, 7));
+        assert_eq!(narrowed(picture(30, 40), 50).height, 40);
     }
 
     #[test]

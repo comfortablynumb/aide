@@ -13,6 +13,8 @@ use aide_ui::{Key, KeyPress, Rect};
 pub const TOOLBAR: f32 = 30.0;
 const MIN_FRAMES: f32 = 150.0;
 const MIN_TREE: f32 = 220.0;
+/// Width of the registers beside the machine code.
+const REGISTERS: f32 = 320.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DebugView {
@@ -20,6 +22,9 @@ pub enum DebugView {
     #[default]
     Variables,
     Console,
+    Memory,
+    /// Machine code and registers.
+    Code,
 }
 
 /// The list that Up and Down move in.
@@ -28,6 +33,9 @@ pub enum DebugPane {
     Frames,
     #[default]
     Tree,
+    Memory,
+    Code,
+    Registers,
 }
 
 /// Where the parts of the Debug tool window are in the last frame.
@@ -42,6 +50,8 @@ pub struct DebugRects {
     pub input: Rect,
     pub tree: Rect,
     pub console: Rect,
+    pub code: Rect,
+    pub registers: Rect,
 }
 
 impl DebugRects {
@@ -54,7 +64,9 @@ impl DebugRects {
         let splitter = Rect::new(frames.right() - 3.0, frames.y, 6.0, frames.h);
         let thread = frames.take_top(row);
         let input = body.take_top(row + 4.0);
-        Self { toolbar, thread, frames, splitter, input, tree: body, console }
+        let mut code = console;
+        let registers = code.take_right((console.w * 0.4).min(REGISTERS));
+        Self { code, registers, toolbar, thread, frames, splitter, input, tree: body, console }
     }
 }
 
@@ -181,6 +193,7 @@ impl Ide {
         self.debug.ui.view = view;
         self.debug.ui.typing = false;
         self.focus = Focus::Panel("debug".into());
+        self.refresh_low();
     }
 
     pub(crate) fn click_debug_frame(&mut self, index: usize) {
@@ -215,6 +228,13 @@ impl Ide {
             Some(Target::DebugFrame(index)) => self.click_debug_frame(*index),
             Some(Target::DebugLine(line)) => self.click_debug_tree(*line, clicks >= 2),
             Some(Target::DebugArrow(line)) => self.click_debug_tree(*line, true),
+            Some(Target::DebugInstruction(index)) => {
+                self.focus = Focus::Panel("debug".into());
+
+                if clicks >= 2 {
+                    self.open_instruction(*index);
+                }
+            }
             Some(Target::DebugInput) => self.focus_debug_input(),
             Some(Target::DebugSplitter) => self.input.dragging = target.clone(),
             Some(Target::DebugThread) => crate::commands::open_popup(self, crate::popup::PopupMode::Threads),
@@ -231,7 +251,11 @@ impl Ide {
 
     pub(crate) fn focus_debug_input(&mut self) {
         self.focus = Focus::Panel("debug".into());
-        self.debug.ui.view = DebugView::Variables;
+
+        if self.debug.ui.view != DebugView::Memory {
+            self.debug.ui.view = DebugView::Variables;
+        }
+
         self.debug.ui.typing = true;
     }
 
@@ -262,6 +286,12 @@ impl Ide {
     }
 
     pub(crate) fn scroll_debug(&mut self, pane: DebugPane, delta: isize) {
+        match self.debug.ui.view {
+            DebugView::Memory => return self.scroll_memory(delta),
+            DebugView::Code if pane != DebugPane::Registers => return self.scroll_code(delta),
+            _ => {}
+        }
+
         let ui = &mut self.debug.ui;
         let moved = |scroll: usize| (scroll as isize + delta).max(0) as usize;
 
@@ -271,7 +301,11 @@ impl Ide {
                 ui.console_detached = true;
             }
             (_, DebugPane::Frames) => ui.frames_scroll = moved(ui.frames_scroll),
-            (_, DebugPane::Tree) => ui.tree_scroll = moved(ui.tree_scroll),
+            (_, DebugPane::Registers) => {
+                let low = &mut self.debug.low;
+                low.registers_scroll = moved(low.registers_scroll).min(low.registers.len().saturating_sub(1));
+            }
+            _ => ui.tree_scroll = moved(ui.tree_scroll),
         }
     }
 
@@ -305,6 +339,16 @@ impl Ide {
     /// Enter in the expression field: evaluates it, or with `watch`
     /// keeps it as a watch.
     pub(crate) fn submit_debug_input(&mut self, watch: bool) {
+        if self.debug.ui.view == DebugView::Memory {
+            let place = self.debug.ui.input.to_string();
+
+            if let Err(error) = self.show_memory(&place) {
+                self.set_status(error);
+            }
+
+            return;
+        }
+
         let expression = self.debug.ui.input.take();
 
         match watch {
@@ -319,7 +363,7 @@ impl Ide {
         match (press.key, press.modifiers.is_command()) {
             (Key::Enter, _) => self.submit_debug_input(press.modifiers.ctrl),
             (Key::Escape, _) => self.debug.ui.typing = false,
-            (Key::Down, false) => {
+            (Key::Down, false) if self.debug.ui.view == DebugView::Variables => {
                 self.debug.ui.typing = false;
                 self.move_debug_selection(1);
             }
@@ -361,7 +405,8 @@ impl Ide {
         }
 
         let used = match (self.debug.ui.view, self.debug.ui.typing) {
-            (DebugView::Console, _) => match press.key {
+            (DebugView::Memory, true) => self.debug_input_key(press),
+            (DebugView::Console | DebugView::Memory | DebugView::Code, _) => match press.key {
                 Key::Up | Key::PageUp => self.scroll_debug_keys(-1, press.key),
                 Key::Down | Key::PageDown => self.scroll_debug_keys(1, press.key),
                 _ => false,

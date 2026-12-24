@@ -1,7 +1,8 @@
 use serde::Serialize;
 
-/// `git log --pretty` format producing one tab-separated commit per line.
-pub const LOG_FORMAT: &str = "--pretty=format:%h%x09%an%x09%ad%x09%s";
+/// `git log --pretty` format producing one tab-separated commit per line;
+/// after the subject and a control character stand the names it has.
+pub const LOG_FORMAT: &str = "--pretty=format:%h%x09%an%x09%ad%x09%s%x1f%D";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Commit {
@@ -9,6 +10,7 @@ pub struct Commit {
     pub author: String,
     pub date: String,
     pub subject: String,
+    pub tags: Vec<String>,
 }
 
 /// Parses the output of `git log` with [`LOG_FORMAT`].
@@ -18,7 +20,10 @@ pub fn parse_log(text: &str) -> Vec<Commit> {
 
 fn parse_commit(line: &str) -> Option<Commit> {
     let mut fields = line.splitn(4, '\t').map(str::to_string);
-    Some(Commit { hash: fields.next()?, author: fields.next()?, date: fields.next()?, subject: fields.next()? })
+    let (hash, author, date, rest) = (fields.next()?, fields.next()?, fields.next()?, fields.next()?);
+    let (subject, names) = rest.split_once('\u{1f}').unwrap_or((&rest, ""));
+    let tags = names.split(", ").filter_map(|name| name.strip_prefix("tag: ")).map(str::to_string).collect();
+    Some(Commit { hash, author, date, subject: subject.to_string(), tags })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -84,6 +89,12 @@ mod tests {
         let commits = parse_log("a1b2c3d\tAda\t2026-01-02\tFix the\tparser\nbad line\n");
         assert_eq!(commits.len(), 1);
         assert_eq!((commits[0].hash.as_str(), commits[0].author.as_str(), commits[0].subject.as_str()), ("a1b2c3d", "Ada", "Fix the\tparser"));
+    }
+
+    #[test]
+    fn a_commit_knows_its_tags() {
+        let commits = parse_log("a1\tAda\t2026-01-02\tRelease\u{1f}HEAD -> main, tag: v1.0, tag: stable, origin/main\nb2\tAda\t2026-01-01\tFix\u{1f}\n");
+        assert_eq!((commits[0].subject.as_str(), commits[0].tags.join(" "), commits[1].tags.len()), ("Release", "v1.0 stable".to_string(), 0));
     }
 
     #[test]

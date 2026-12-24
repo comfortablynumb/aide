@@ -1,3 +1,4 @@
+use crate::low::{self, Abilities, DataBreakpoint, Instruction, Memory};
 use crate::types::{self, ExceptionStops, Frame, LaunchSpec, Scope, SourceBreakpoint, StepKind, Thread, Variable, VerifiedBreakpoint};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -62,6 +63,15 @@ pub enum DapEvent {
         container: i64,
         variable: Variable,
     },
+    /// The adapter's id for the data `label` names, or why it has none.
+    DataFound {
+        label: String,
+        id: Result<String, String>,
+    },
+    /// The verdict on the data breakpoints, in the order they were sent.
+    DataBreakpoints(Vec<VerifiedBreakpoint>),
+    Memory(Result<Memory, String>),
+    Code(Result<Vec<Instruction>, String>),
     /// A request failed; `command` names it.
     Failed {
         command: String,
@@ -80,6 +90,10 @@ enum Sent {
     Variables(i64),
     Evaluate(String),
     SetVariable { container: i64, name: String },
+    DataInfo(String),
+    DataBreakpoints,
+    Memory(u64),
+    Code,
     Other(&'static str),
 }
 
@@ -94,12 +108,22 @@ pub struct DebugSession {
     /// functions by name.
     filters: Vec<String>,
     stops_at_functions: bool,
+    abilities: Abilities,
 }
 
 impl DebugSession {
     /// Starts the handshake by sending `initialize`.
     pub fn new(outbox: Box<dyn DapOutbox>, launch: LaunchSpec) -> Self {
-        let mut session = Self { outbox, seq: 0, pending: BTreeMap::new(), launch, phase: Phase::Starting, filters: Vec::new(), stops_at_functions: false };
+        let mut session = Self {
+            outbox,
+            seq: 0,
+            pending: BTreeMap::new(),
+            launch,
+            phase: Phase::Starting,
+            filters: Vec::new(),
+            stops_at_functions: false,
+            abilities: Abilities::default(),
+        };
         let arguments = json!({
             "clientID": "aide",
             "clientName": "AIDE",
@@ -109,6 +133,7 @@ impl DebugSession {
             "pathFormat": "path",
             "supportsRunInTerminalRequest": false,
             "supportsVariableType": true,
+            "supportsMemoryReferences": true,
         });
         session.request(Sent::Initialize, "initialize", arguments);
         session
@@ -116,6 +141,10 @@ impl DebugSession {
 
     pub fn phase(&self) -> Phase {
         self.phase
+    }
+
+    pub fn abilities(&self) -> Abilities {
+        self.abilities
     }
 
     /// Records that the owner asked for the end of the session.
@@ -131,7 +160,7 @@ impl DebugSession {
 
     /// Replaces the breakpoints of one source file.
     pub fn set_breakpoints(&mut self, path: &str, breakpoints: &[SourceBreakpoint]) {
-        let list: Vec<Value> = breakpoints.iter().map(SourceBreakpoint::to_json).collect();
+        let list: Vec<Value> = breakpoints.iter().map(|breakpoint| breakpoint.to_json(self.launch.is_delve())).collect();
         let arguments = json!({ "source": { "path": path }, "breakpoints": list, "sourceModified": false });
         self.request(Sent::SetBreakpoints(path.to_string()), "setBreakpoints", arguments);
     }
@@ -157,6 +186,43 @@ impl DebugSession {
 
     pub fn step(&mut self, kind: StepKind, thread_id: i64) {
         self.request(Sent::Other(kind.command()), kind.command(), json!({ "threadId": thread_id }));
+    }
+
+    /// Steps over or into one machine instruction.
+    pub fn step_instruction(&mut self, kind: StepKind, thread_id: i64) {
+        self.request(Sent::Other(kind.command()), kind.command(), json!({ "threadId": thread_id, "granularity": "instruction" }));
+    }
+
+    /// Asks what a data breakpoint on a value needs: on the variable
+    /// `name` of `container`, or on an expression in the frame.
+    pub fn find_data(&mut self, label: &str, (container, name): (Option<i64>, &str), frame_id: Option<i64>) {
+        let arguments = match container {
+            Some(container) => json!({ "variablesReference": container, "name": name }),
+            // LLDB takes the value of an expression for the address.
+            None if self.launch.adapter_id.starts_with("lldb") => json!({ "name": format!("&({name})"), "frameId": frame_id }),
+            None => json!({ "name": name, "frameId": frame_id }),
+        };
+        self.request(Sent::DataInfo(label.to_string()), "dataBreakpointInfo", arguments);
+    }
+
+    /// Replaces the breakpoints on data.
+    pub fn set_data_breakpoints(&mut self, breakpoints: &[DataBreakpoint]) {
+        let list: Vec<Value> = breakpoints.iter().map(DataBreakpoint::to_json).collect();
+        self.request(Sent::DataBreakpoints, "setDataBreakpoints", json!({ "breakpoints": list }));
+    }
+
+    /// Reads memory `offset` bytes from what the adapter calls `reference`,
+    /// an address or a name of its own.
+    pub fn read_memory(&mut self, reference: &str, (offset, count): (i64, usize)) {
+        let address = low::parse_address(reference).unwrap_or(0).saturating_add_signed(offset);
+        self.request(Sent::Memory(address), "readMemory", json!({ "memoryReference": reference, "offset": offset, "count": count }));
+    }
+
+    /// The machine code around `reference`: `before` instructions above
+    /// it, `count` in all.
+    pub fn disassemble(&mut self, reference: &str, (before, count): (usize, usize)) {
+        let arguments = json!({ "memoryReference": reference, "instructionOffset": -(before as i64), "instructionCount": count, "resolveSymbols": true });
+        self.request(Sent::Code, "disassemble", arguments);
     }
 
     pub fn threads(&mut self) {
@@ -268,17 +334,20 @@ impl DebugSession {
             Sent::StackTrace(thread_id) => vec![DapEvent::Stack { thread_id, frames: types::frames(body) }],
             Sent::Scopes(frame_id) => vec![DapEvent::Scopes { frame_id, scopes: types::scopes(body) }],
             Sent::Variables(reference) => vec![DapEvent::Variables { reference, variables: types::variables(body) }],
-            Sent::Evaluate(expression) => vec![DapEvent::Evaluated { result: Ok(evaluated(&expression, body)), expression }],
+            Sent::Evaluate(expression) => vec![DapEvent::Evaluated { result: Ok(result_of(expression.clone(), body, "result")), expression }],
             Sent::SetVariable { container, name } => {
-                let text = |key: &str| body.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
-                let reference = body.get("variablesReference").and_then(Value::as_i64).unwrap_or(0);
-                vec![DapEvent::VariableSet { container, variable: Variable { name, value: text("value"), type_name: text("type"), reference } }]
+                vec![DapEvent::VariableSet { container, variable: result_of(name, body, "value") }]
             }
+            Sent::DataInfo(label) => vec![DapEvent::DataFound { label, id: low::data_id(body) }],
+            Sent::DataBreakpoints => vec![DapEvent::DataBreakpoints(types::verified(body))],
+            Sent::Memory(asked) => vec![DapEvent::Memory(Ok(low::memory(body, asked)))],
+            Sent::Code => vec![DapEvent::Code(Ok(low::instructions(body)))],
             Sent::Other(command) => self.acknowledged(command),
         }
     }
 
     fn read_capabilities(&mut self, body: &Value) {
+        self.abilities = Abilities::read(body);
         let filters = body.get("exceptionBreakpointFilters").and_then(Value::as_array).into_iter().flatten();
         self.filters = filters.filter_map(|filter| filter.get("filter").and_then(Value::as_str)).map(str::to_string).collect();
         self.stops_at_functions = body.get("supportsFunctionBreakpoints").and_then(Value::as_bool) == Some(true);
@@ -299,6 +368,9 @@ impl DebugSession {
 
         match sent {
             Sent::Evaluate(expression) => vec![DapEvent::Evaluated { expression, result: Err(text) }],
+            Sent::DataInfo(label) => vec![DapEvent::DataFound { label, id: Err(text) }],
+            Sent::Memory(_) => vec![DapEvent::Memory(Err(text))],
+            Sent::Code => vec![DapEvent::Code(Err(text))],
             Sent::Initialize | Sent::Launch => {
                 self.phase = Phase::Ended;
                 vec![DapEvent::Failed { command: "launch".into(), message: text }, DapEvent::Terminated]
@@ -319,13 +391,14 @@ fn described(description: &str, text: &str) -> String {
     }
 }
 
-fn evaluated(expression: &str, body: &Value) -> Variable {
-    let text = |key: &str| body.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+/// The value an answer carries under `key`.
+fn result_of(name: String, body: &Value, key: &str) -> Variable {
     Variable {
-        name: expression.to_string(),
-        value: text("result"),
-        type_name: text("type"),
-        reference: body.get("variablesReference").and_then(Value::as_i64).unwrap_or(0),
+        name,
+        value: types::text(body, key),
+        type_name: types::text(body, "type"),
+        reference: types::int(body, "variablesReference"),
+        memory: types::reference(body, "memoryReference"),
     }
 }
 
@@ -365,8 +438,15 @@ mod tests {
 
     fn started() -> (DebugSession, Sent2) {
         let sent = Sent2::default();
-        let launch =
-            LaunchSpec { adapter_id: "lldb-dap".into(), program: "/w/app".into(), args: vec!["x".into()], cwd: Some("/w".into()), mode: None, attach: None };
+        let launch = LaunchSpec {
+            adapter_id: "lldb-dap".into(),
+            program: "/w/app".into(),
+            args: vec!["x".into()],
+            cwd: Some("/w".into()),
+            mode: None,
+            attach: None,
+            init_commands: Vec::new(),
+        };
         let mut session = DebugSession::new(Box::new(sent.clone()), launch);
         assert!(ok(&mut session, &sent, json!({ "supportsConfigurationDoneRequest": true })).is_empty());
         assert_eq!(sent.last()["arguments"]["program"], "/w/app");
@@ -377,7 +457,10 @@ mod tests {
     #[test]
     fn handshake_launches_then_configures() {
         let (mut session, sent) = started();
-        session.set_breakpoints("/w/main.c", &[SourceBreakpoint::at(5), SourceBreakpoint { line: 9, condition: Some("i > 2".into()), log_message: None }]);
+        session.set_breakpoints(
+            "/w/main.c",
+            &[SourceBreakpoint::at(5), SourceBreakpoint { line: 9, condition: Some("i > 2".into()), log_message: None, hits: None }],
+        );
         assert_eq!(sent.last()["arguments"]["breakpoints"], json!([{ "line": 5 }, { "line": 9, "condition": "i > 2" }]));
         let events =
             ok(&mut session, &sent, json!({ "breakpoints": [{ "verified": true, "line": 5 }, { "verified": false, "line": 9, "message": "no code" }] }));
@@ -416,7 +499,7 @@ mod tests {
             (json!("setVariable"), json!({ "variablesReference": 40, "name": "limit", "value": "25" }))
         );
         let events = ok(&mut session, &sent, json!({ "value": "25", "type": "int" }));
-        let variable = Variable { name: "limit".into(), value: "25".into(), type_name: "int".into(), reference: 0 };
+        let variable = Variable { name: "limit".into(), value: "25".into(), type_name: "int".into(), ..Default::default() };
         assert_eq!(events, [DapEvent::VariableSet { container: 40, variable }]);
     }
 
@@ -444,6 +527,30 @@ mod tests {
     }
 
     #[test]
+    fn asks_for_data_breakpoints_memory_and_machine_code() {
+        let sent = Sent2::default();
+        let mut session = DebugSession::new(Box::new(sent.clone()), LaunchSpec { adapter_id: "dlv".into(), ..Default::default() });
+        ok(&mut session, &sent, json!({ "supportsDataBreakpoints": true, "supportsDisassembleRequest": true }));
+        assert_eq!(session.abilities(), Abilities { data_breakpoints: true, disassemble: true, ..Default::default() });
+        session.set_breakpoints("/w/a.go", &[SourceBreakpoint { hits: Some(3), ..SourceBreakpoint::at(1) }]);
+        assert_eq!(sent.last()["arguments"]["breakpoints"][0]["hitCondition"], ">= 3");
+        assert_eq!(SourceBreakpoint { hits: Some(3), ..SourceBreakpoint::at(1) }.to_json(false)["hitCondition"], "3");
+        session.find_data("point.x", (Some(9), "x"), Some(1));
+        assert_eq!(sent.last()["arguments"], json!({ "variablesReference": 9, "name": "x" }));
+        let found = ok(&mut session, &sent, json!({ "dataId": "a/4", "description": "4 bytes" }));
+        assert_eq!(found, [DapEvent::DataFound { label: "point.x".into(), id: Ok("a/4".into()) }]);
+        session.set_data_breakpoints(&[DataBreakpoint { id: "a/4".into(), label: "point.x".into() }]);
+        assert_eq!(sent.last()["arguments"]["breakpoints"], json!([{ "dataId": "a/4", "accessType": "write" }]));
+        session.read_memory("0xf0", (15, 2));
+        assert_eq!(sent.last()["arguments"], json!({ "memoryReference": "0xf0", "offset": 15, "count": 2 }));
+        assert_eq!(ok(&mut session, &sent, json!({ "data": "AQI=" })), [DapEvent::Memory(Ok(Memory { address: 255, bytes: vec![1, 2] }))]);
+        session.disassemble("0x40", (8, 20));
+        assert_eq!((sent.last()["arguments"]["instructionOffset"].clone(), sent.last()["arguments"]["instructionCount"].clone()), (json!(-8), json!(20)));
+        session.step_instruction(StepKind::Into, 3);
+        assert_eq!(sent.last()["arguments"]["granularity"], "instruction");
+    }
+
+    #[test]
     fn reads_scopes_variables_and_evaluations() {
         let (mut session, sent) = started();
         session.scopes(11);
@@ -455,7 +562,7 @@ mod tests {
             variables,
             [DapEvent::Variables {
                 reference: 100,
-                variables: vec![Variable { name: "total".into(), value: "4.5".into(), type_name: "double".into(), reference: 0 }]
+                variables: vec![Variable { name: "total".into(), value: "4.5".into(), type_name: "double".into(), ..Default::default() }]
             }]
         );
         session.evaluate("total * 2", Some(11), "watch");

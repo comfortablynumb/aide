@@ -4,6 +4,7 @@
 use super::tree::{self, TreeKind};
 use super::ui::TreeLine;
 use crate::ide::Ide;
+use crate::popup::PopupMode;
 use crate::text_field::TextField;
 use aide_dap::{SourceBreakpoint, StepKind};
 use aide_text::RopeExt;
@@ -160,12 +161,22 @@ impl Ide {
     /// Asks for the condition of the breakpoint at `line` of the active
     /// file; the breakpoint is set if the line has none.
     pub(crate) fn edit_breakpoint_condition(&mut self, line: usize) {
+        self.edit_breakpoint(line, PopupMode::BreakpointCondition);
+    }
+
+    /// Asks for one part of the breakpoint at `line`, the one `mode` is
+    /// the prompt of, starting from what it is.
+    pub(crate) fn edit_breakpoint(&mut self, line: usize, mode: PopupMode) {
         let Some(path) = self.editors.active_document().and_then(|document| document.path.clone()) else {
             return self.set_status("The buffer has no file name");
         };
-        let current = self.debug.breakpoint_at(&path, line).and_then(|breakpoint| breakpoint.condition.clone());
+        let current = self.debug.breakpoint_at(&path, line).and_then(|breakpoint| match mode {
+            PopupMode::BreakpointHits => breakpoint.hits.map(|hits| hits.to_string()),
+            PopupMode::BreakpointLog => breakpoint.log_message.clone(),
+            _ => breakpoint.condition.clone(),
+        });
         self.debug.editing = Some((path, line));
-        crate::commands::open_popup(self, crate::popup::PopupMode::BreakpointCondition);
+        crate::commands::open_popup(self, mode);
 
         if let Some(popup) = &mut self.popup {
             popup.query = TextField::selected(current.unwrap_or_default());
@@ -175,10 +186,29 @@ impl Ide {
     /// Enter in the condition prompt: the breakpoint stops when the
     /// condition holds, or always when it is empty.
     pub(crate) fn finish_breakpoint_condition(&mut self, text: &str) -> Result<(), String> {
+        self.finish_breakpoint(PopupMode::BreakpointCondition, text)
+    }
+
+    /// Enter in one of the prompts for a breakpoint; nothing typed takes
+    /// that part away.
+    pub(crate) fn finish_breakpoint(&mut self, mode: PopupMode, text: &str) -> Result<(), String> {
+        let text = Some(text.trim().to_string()).filter(|text| !text.is_empty());
+        let hits = match (&text, mode) {
+            (Some(text), PopupMode::BreakpointHits) => {
+                Some(text.parse::<u32>().ok().filter(|hits| *hits > 0).ok_or_else(|| format!("`{text}` is not a number of times"))?)
+            }
+            _ => None,
+        };
         let (path, line) = self.debug.editing.take().ok_or("no breakpoint is being edited")?;
-        let condition = Some(text.trim().to_string()).filter(|text| !text.is_empty());
-        let log_message = self.debug.breakpoint_at(&path, line).and_then(|breakpoint| breakpoint.log_message.clone());
-        self.set_breakpoint(&path, line, Some(SourceBreakpoint { line, condition, log_message }));
+        let mut breakpoint = self.debug.breakpoint_at(&path, line).cloned().unwrap_or_else(|| SourceBreakpoint::at(line));
+
+        match mode {
+            PopupMode::BreakpointHits => breakpoint.hits = hits,
+            PopupMode::BreakpointLog => breakpoint.log_message = text,
+            _ => breakpoint.condition = text,
+        }
+
+        self.set_breakpoint(&path, line, Some(breakpoint));
         Ok(())
     }
 
@@ -188,11 +218,16 @@ impl Ide {
         let wanted = query.to_lowercase();
         let item = |path: &String, breakpoint: &SourceBreakpoint| crate::popup::PopupItem {
             label: format!("{}:{}", aide_workspace::relative_to(path, root), breakpoint.line),
-            detail: breakpoint.condition.clone().map(|condition| format!("when {condition}")).or(breakpoint.log_message.clone()).unwrap_or_default(),
+            detail: breakpoint_detail(breakpoint),
             action: crate::popup::PopupAction::Jump(crate::run::Location { path: path.clone(), line: breakpoint.line, column: 1 }),
         };
         let all = self.debug.breakpoints.iter().flat_map(|(path, list)| list.iter().map(move |breakpoint| item(path, breakpoint)));
-        all.filter(|item| item.label.to_lowercase().contains(&wanted)).collect()
+        let data = self.debug.data.iter().enumerate().map(|(index, breakpoint)| crate::popup::PopupItem {
+            label: breakpoint.label.clone(),
+            detail: "when it changes; Enter removes it".to_string(),
+            action: crate::popup::PopupAction::DropData(index),
+        });
+        all.chain(data).filter(|item| item.label.to_lowercase().contains(&wanted)).collect()
     }
 
     /// Removes the watch the selected line belongs to.
@@ -232,6 +267,14 @@ impl Ide {
         };
         self.debug.frames.iter().map(line).collect::<Vec<_>>().join("\n")
     }
+}
+
+/// When a breakpoint stops, for the list.
+fn breakpoint_detail(breakpoint: &SourceBreakpoint) -> String {
+    let condition = breakpoint.condition.as_ref().map(|condition| format!("when {condition}"));
+    let hits = breakpoint.hits.map(|hits| format!("from hit {hits} on"));
+    let log = breakpoint.log_message.as_ref().map(|message| format!("logs {message}"));
+    [condition, hits, log].into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
 
 /// A variable's name without what the debugger adds to tell shadowed
@@ -314,6 +357,22 @@ mod tests {
         assert_eq!(ide.popup.as_ref().map(|popup| popup.query.as_str()), Some("total > 3"));
         ide.finish_breakpoint_condition("").unwrap();
         assert!(ide.debug.breakpoint_at(SOURCE, 3).is_some_and(|breakpoint| breakpoint.condition.is_none()));
+    }
+
+    #[test]
+    fn a_hit_count_and_a_message_are_kept_beside_the_condition() {
+        let mut ide = paused();
+        ide.edit_breakpoint(2, PopupMode::BreakpointHits);
+        assert!(ide.finish_breakpoint(PopupMode::BreakpointHits, "often").is_err());
+        ide.finish_breakpoint(PopupMode::BreakpointHits, "5").unwrap();
+        ide.edit_breakpoint(2, PopupMode::BreakpointLog);
+        ide.finish_breakpoint(PopupMode::BreakpointLog, "total {total}").unwrap();
+        ide.edit_breakpoint_condition(2);
+        ide.finish_breakpoint_condition("total > 1").unwrap();
+        assert_eq!(ide.breakpoint_items("")[0].detail, "when total > 1, from hit 5 on, logs total {total}");
+        ide.edit_breakpoint(2, PopupMode::BreakpointHits);
+        ide.finish_breakpoint(PopupMode::BreakpointHits, "").unwrap();
+        assert_eq!(ide.debug.breakpoint_at(SOURCE, 2).and_then(|breakpoint| breakpoint.hits), None);
     }
 
     #[test]

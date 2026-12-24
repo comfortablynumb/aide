@@ -55,6 +55,7 @@ fn paint_toolbar(ide: &Ide, painter: &mut Painter, toolbar: Rect) {
         (Icon::Search, "search.everywhere", "Search Everywhere", painter.theme.text_dim),
         (Icon::Stop, "run.stop", "Stop", stop_color),
         (Icon::Build, "run.build", "Build Project", painter.theme.warning),
+        (Icon::Profile, "profile.start", "Profile", painter.theme.warning),
         (Icon::Debug, "debug.start", "Debug", painter.theme.success),
         (Icon::Run, "run.run", "Run", painter.theme.success),
     ];

@@ -214,12 +214,12 @@ impl Ide {
         self.editors.compare.compared.as_ref().map(|compared| format!("{}\n{}", compared.left.title(), compared.right.title()))
     }
 
-    /// Whether a page (Agent, Compare) lies over the editors.
+    /// Whether a page (Agent, Compare, Profile) lies over the editors.
     pub(crate) fn editors_covered(&self) -> bool {
-        self.agent.page.shown || self.editors.compare.shown
+        self.agent.page.shown || self.editors.compare.shown || self.profile.page.shown
     }
 
-    fn active_doc(&self) -> Option<DocId> {
+    pub(crate) fn active_doc(&self) -> Option<DocId> {
         self.editors.active.and_then(|index| self.editors.tabs.get(index)).map(|tab| tab.doc)
     }
 
@@ -320,6 +320,7 @@ impl Ide {
         }
 
         self.agent.page.shown = false;
+        self.profile.page.shown = false;
         self.editors.compare.shown = true;
         self.editors.compare.tab = self.active_doc();
         self.dismiss_assist();

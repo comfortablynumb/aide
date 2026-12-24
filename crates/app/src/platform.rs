@@ -61,6 +61,14 @@ impl System for RealSystem {
         }
     }
 
+    fn profile_method(&self) -> aide_profile::Method {
+        aide_profile::Method::of_system()
+    }
+
+    fn sampler(&self) -> Option<Box<dyn aide_profile::Sampler>> {
+        aide_profile::system_sampler()
+    }
+
     fn decode_image(&self, bytes: &[u8]) -> Result<aide_gfx::DecodedImage, String> {
         aide_gfx::decode_image(bytes)
     }

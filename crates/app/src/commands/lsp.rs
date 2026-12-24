@@ -1,4 +1,5 @@
 use super::text::{tab_for, Position};
+use crate::calls::Relation;
 use crate::ide::Ide;
 use aide_lsp::{CallItem, LspEvent, LspLocation, LspPosition, Request};
 use aide_tools::{JsonSchema, Level, NoArgs, Outcome, Registry, ToolError, ToolSpec};
@@ -69,6 +70,8 @@ fn register_commands(registry: &mut Registry<Ide>) {
     command(registry, "nav.go_to_type_definition", "Go to Type Definition", Ide::go_to_type_definition);
     command(registry, "nav.show_callers", "Call Hierarchy: Callers", Ide::show_callers);
     command(registry, "nav.show_callees", "Call Hierarchy: Calls Made", Ide::show_callees);
+    command(registry, "nav.show_supertypes", "Type Hierarchy: Supertypes", Ide::show_supertypes);
+    command(registry, "nav.show_subtypes", "Type Hierarchy: Subtypes", Ide::show_subtypes);
     command(registry, "nav.find_usages", "Find Usages", Ide::find_usages);
     command(registry, "nav.file_structure", "File Structure", Ide::file_structure);
     let restart = ToolSpec::new("lsp.restart", Level::Execute, "Stops every language server and starts fresh ones for the open files.")
@@ -274,30 +277,53 @@ fn register_tools(registry: &mut Registry<Ide>) {
     registry.add_outcome(wait, |ide: &mut Ide, args: WaitArgs| wait_for_diagnostics(ide, &args));
 }
 
+fn call_rows(ide: &Ide, items: &[CallItem]) -> Value {
+    let place = |item: &CallItem| ide.location_of(&LspLocation { path: item.path.clone(), range: item.range });
+    json!(items.iter().map(|item| json!({ "name": item.name, "kind": item.kind, "location": place(item) })).collect::<Vec<_>>())
+}
+
 fn calls_result(ide: &mut Ide, event: LspEvent) -> Result<Value, ToolError> {
     match event {
-        LspEvent::Calls { items, .. } => {
-            let place = |item: &CallItem| ide.location_of(&LspLocation { path: item.path.clone(), range: item.range });
-            Ok(json!(items.iter().map(|item| json!({ "name": item.name, "kind": item.kind, "location": place(item) })).collect::<Vec<_>>()))
-        }
+        LspEvent::Calls { items, .. } => Ok(call_rows(ide, &items)),
         other => Err(failure(&other)),
     }
 }
 
-/// The function at the position, as the server wants it back.
+fn traits_result(ide: &mut Ide, event: LspEvent) -> Result<Value, ToolError> {
+    implemented_result(ide, event, Relation::Supertypes)
+}
+
+fn implementors_result(ide: &mut Ide, event: LspEvent) -> Result<Value, ToolError> {
+    implemented_result(ide, event, Relation::Subtypes)
+}
+
+fn implemented_result(ide: &Ide, event: LspEvent, relation: Relation) -> Result<Value, ToolError> {
+    match event {
+        LspEvent::Locations { locations, .. } => Ok(call_rows(ide, &ide.implemented(&locations, relation))),
+        other => Err(failure(&other)),
+    }
+}
+
+/// The function or type at the position, as the server wants it back;
+/// null when it has no such hierarchy.
 fn prepared_result(_: &mut Ide, event: LspEvent) -> Result<Value, ToolError> {
     match event {
-        LspEvent::Calls { items, .. } => items.first().map(aide_lsp::call_item).ok_or_else(|| ToolError::failed("there is no function at that position")),
+        LspEvent::Calls { items, .. } => {
+            items.first().map(aide_lsp::call_item).ok_or_else(|| ToolError::failed("there is nothing of the kind at that position"))
+        }
+        LspEvent::Failed { pending, unsupported: true, .. } if pending.request == Request::PrepareTypes => Ok(Value::Null),
         other => Err(failure(&other)),
     }
 }
 
-/// Asks two things in turn: which function is there, then for its calls.
-fn ask_calls(ide: &mut Ide, args: &PositionArgs, request: Request) -> Result<Outcome<Ide>, ToolError> {
+/// Asks two things in turn: what is there, then for what is below it in
+/// the hierarchy.
+fn ask_hierarchy(ide: &mut Ide, args: &PositionArgs, relation: Relation) -> Result<Outcome<Ide>, ToolError> {
     let index = tab_for(ide, args.path.as_deref())?;
     let (path, position) = protocol_position(ide, index, args.line, args.column)?;
     let params = aide_lsp::text_document_position(&path, position);
-    let mut asking = ask(ide, Query { index, request: Request::PrepareCalls, params, finish: prepared_result })?;
+    let place = params.clone();
+    let mut asking = ask(ide, Query { index, request: relation.prepare(), params, finish: prepared_result })?;
     let mut prepared = false;
 
     Ok(Outcome::Wait(Box::new(move |ide: &mut Ide| loop {
@@ -310,8 +336,13 @@ fn ask_calls(ide: &mut Ide, args: &PositionArgs, request: Request) -> Result<Out
             answer => return Some(answer),
         };
         prepared = true;
+        let query = match (params.is_null(), relation) {
+            (false, _) => Query { index, request: relation.level(), params, finish: calls_result },
+            (true, Relation::Supertypes) => Query { index, request: Request::Implemented, params: place.clone(), finish: traits_result },
+            (true, _) => Query { index, request: Request::Implemented, params: place.clone(), finish: implementors_result },
+        };
 
-        match ask(ide, Query { index, request, params, finish: calls_result }) {
+        match ask(ide, query) {
             Ok(next) => asking = next,
             Err(error) => return Some(Err(error)),
         }
@@ -324,11 +355,13 @@ fn register_navigation(registry: &mut Registry<Ide>) {
     let types = "Where the type of the variable or expression at a position is defined.";
     positional(registry, ToolSpec::new("nav.type_definition", Level::Read, types), Request::TypeDefinition, locations_result);
 
-    for (name, request, what) in [
-        ("nav.callers", Request::IncomingCalls, "The functions that call the one at a position; `location` is the first call in each."),
-        ("nav.callees", Request::OutgoingCalls, "The functions that the one at a position calls, and where they are defined."),
+    for (name, relation, what) in [
+        ("nav.callers", Relation::Callers, "The functions that call the one at a position; `location` is the first call in each."),
+        ("nav.callees", Relation::Callees, "The functions that the one at a position calls, and where they are defined."),
+        ("nav.supertypes", Relation::Supertypes, "What the type at a position builds on: base types, interfaces, or the traits a Rust type implements."),
+        ("nav.subtypes", Relation::Subtypes, "What builds on the type at a position: derived types, or the implementors of an interface or trait."),
     ] {
-        registry.add_outcome(ToolSpec::new(name, Level::Read, what), move |ide: &mut Ide, args: PositionArgs| ask_calls(ide, &args, request));
+        registry.add_outcome(ToolSpec::new(name, Level::Read, what), move |ide: &mut Ide, args: PositionArgs| ask_hierarchy(ide, &args, relation));
     }
 }
 

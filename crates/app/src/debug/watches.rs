@@ -11,7 +11,7 @@ use aide_dap::Variable;
 fn watch_row(watch: &Watch) -> VarRow {
     let variable = match &watch.result {
         Some(Ok(variable)) => Variable { name: watch.expression.clone(), ..variable.clone() },
-        _ => Variable { name: watch.expression.clone(), value: String::new(), type_name: String::new(), reference: 0 },
+        _ => Variable { name: watch.expression.clone(), ..Default::default() },
     };
     VarRow { depth: 0, variable, expanded: false, changed: false }
 }
@@ -126,6 +126,7 @@ impl Ide {
         }
 
         self.debug_hover_result(&expression, &result);
+        self.memory_result(&expression, &result);
         self.debug.evaluations.insert(expression, result);
     }
 

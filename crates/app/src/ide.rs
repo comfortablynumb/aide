@@ -89,6 +89,10 @@ pub struct Geometry {
     pub minimap: Option<Rect>,
     /// The bar over a file with merge conflicts.
     pub conflict_bar: Option<Rect>,
+    /// The bar with the path of the file and the blocks around the caret.
+    pub crumbs: Option<Rect>,
+    /// The rendered view of a Markdown file.
+    pub markdown: Option<Rect>,
 }
 
 /// Where the editor pane without keyboard focus is.
@@ -153,8 +157,6 @@ pub struct Ide {
     pub modals: crate::modal::ModalOffsets,
     /// What the operating system is asked for: memory use, file dialogs.
     pub os: crate::status::OsState,
-    /// The file or folder copied in the Project tree, for Paste.
-    pub file_clip: Option<String>,
     pub history: crate::history::History,
     pub focus: Focus,
     pub status: String,
@@ -172,6 +174,7 @@ pub struct Ide {
     pub hints: crate::hints::HintState,
     pub lens: crate::lens::LensState,
     pub coverage: crate::coverage::CoverageState,
+    pub profile: crate::profile::ProfileState,
     pub semantic: crate::semantic::SemanticState,
     pub problem_filter: crate::problems::ProblemFilter,
     pub terminal: crate::terminal::TerminalState,
@@ -200,7 +203,7 @@ fn default_dock() -> DockLayout {
 impl Ide {
     pub fn new(services: Services) -> Self {
         Self {
-            services,
+            services: crate::clips::remembering(services),
             theme: Theme::dark(),
             keymap: crate::keymaps::load(crate::keymaps::PRESETS[0]),
             languages: Languages::builtin(),
@@ -215,7 +218,6 @@ impl Ide {
             prefs: None,
             modals: Default::default(),
             os: Default::default(),
-            file_clip: None,
             history: Default::default(),
             focus: Focus::Editor,
             status: "Ready".to_string(),
@@ -233,6 +235,7 @@ impl Ide {
             hints: Default::default(),
             lens: Default::default(),
             coverage: Default::default(),
+            profile: Default::default(),
             semantic: Default::default(),
             problem_filter: Default::default(),
             terminal: Default::default(),
@@ -542,10 +545,12 @@ impl Ide {
         self.drain_vcs();
         self.drain_compare();
         self.drain_pictures();
+        self.drain_shots();
         self.minimap_tick();
         laps.lap("tick.vcs");
         self.apply_auto_hide();
         self.drain_coverage();
+        self.drain_profiles();
         self.drain_terminal();
         self.drain_shells();
         self.drain_picks();

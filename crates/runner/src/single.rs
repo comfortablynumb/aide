@@ -28,7 +28,9 @@ pub fn single_file_config(path: &str) -> Option<RunConfig> {
         "go" => CommandSpec::new("go").args(["build", "-gcflags=all=-N -l", "-o", &program, file]),
         _ => return None,
     };
-    let mut config = RunConfig::new(file, Action::Run, Toolchain::File).step(build.cwd(dir));
+    // The debugger for Go is another one.
+    let toolchain = if build.program == "go" { Toolchain::Go } else { Toolchain::File };
+    let mut config = RunConfig::new(file, Action::Run, toolchain).step(build.cwd(dir));
     config.steps.push(CommandSpec::new(program.clone()).cwd(dir));
     config.program = Some(program);
     config.source = Some(path.to_string());
@@ -45,6 +47,7 @@ mod tests {
         assert!(config.steps[0].display().starts_with("clang -g -O0 -Wall hello.c -o /w/.aide/bin/hello"));
         assert_eq!(config.steps[1].cwd.as_deref(), Some("/w"));
         assert!(single_file_config("/w/notes.md").is_none());
+        assert_eq!((config.toolchain, single_file_config("/w/a.go").unwrap().toolchain), (Toolchain::File, Toolchain::Go));
         assert!(with_c_compiler(config, "gcc").steps[0].display().starts_with("gcc -g -O0 -Wall hello.c"));
     }
 }

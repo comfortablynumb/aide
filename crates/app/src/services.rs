@@ -7,6 +7,12 @@ use std::sync::Arc;
 pub trait Clipboard {
     fn get(&mut self) -> Option<String>;
     fn set(&mut self, text: &str);
+    /// What was copied last, the newest first, as far as it is remembered.
+    fn recent(&self) -> Vec<&str> {
+        Vec::new()
+    }
+    /// Forgets what is remembered.
+    fn forget(&mut self) {}
 }
 
 /// Clipboard that lives in memory (headless mode and tests).
@@ -104,6 +110,14 @@ pub trait System: Send + Sync {
     fn open_url(&self, _url: &str) -> Result<(), String> {
         Err("no browser can be opened here".to_string())
     }
+    /// How programs that are not written in Go are profiled here.
+    fn profile_method(&self) -> aide_profile::Method {
+        aide_profile::Method::Own
+    }
+    /// AIDE's own sampler, where programs are profiled with it.
+    fn sampler(&self) -> Option<Box<dyn aide_profile::Sampler>> {
+        None
+    }
     /// The programs running on this computer.
     fn processes(&self) -> Vec<crate::processes::ProcessInfo> {
         Vec::new()
@@ -141,6 +155,7 @@ pub trait System: Send + Sync {
 pub(crate) struct TestSystem {
     pub memory: std::sync::Mutex<Option<u64>>,
     pub opened: std::sync::Mutex<Vec<String>>,
+    pub sampler: Option<fn() -> Box<dyn aide_profile::Sampler>>,
     /// What the file dialog answers next; cancelled when nothing is set.
     pub picked: std::sync::Mutex<Option<Result<Option<String>, String>>>,
     /// Environment variables the tests set.
@@ -204,6 +219,15 @@ impl System for TestSystem {
 
     fn code_fonts(&self) -> Vec<aide_ui::FontFile> {
         self.fonts.clone()
+    }
+
+    fn open_url(&self, url: &str) -> Result<(), String> {
+        self.opened.lock().unwrap().push(url.to_string());
+        Ok(())
+    }
+
+    fn sampler(&self) -> Option<Box<dyn aide_profile::Sampler>> {
+        self.sampler.map(|make| make())
     }
 
     /// The tests write the size of an image in place of the image.

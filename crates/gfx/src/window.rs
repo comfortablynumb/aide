@@ -63,6 +63,8 @@ pub enum Pointer {
     ResizeColumns,
     /// Over text that can be selected.
     Text,
+    /// Over a link.
+    Hand,
 }
 
 /// What the window loop needs from the application.
@@ -153,6 +155,7 @@ impl WindowState {
                 Pointer::ResizeRows => CursorIcon::NsResize,
                 Pointer::ResizeColumns => CursorIcon::EwResize,
                 Pointer::Text => CursorIcon::Text,
+                Pointer::Hand => CursorIcon::Pointer,
             });
         }
     }

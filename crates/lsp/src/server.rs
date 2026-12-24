@@ -38,6 +38,13 @@ pub enum Request {
     PrepareCalls,
     IncomingCalls,
     OutgoingCalls,
+    /// The type a type hierarchy starts from, what it builds on, and what
+    /// builds on it.
+    PrepareTypes,
+    Supertypes,
+    Subtypes,
+    /// The implementations, in place of a type hierarchy.
+    Implemented,
 }
 
 impl Request {
@@ -57,12 +64,15 @@ impl Request {
             Request::ExecuteCommand => "workspace/executeCommand",
             Request::InlayHints => "textDocument/inlayHint",
             Request::SemanticTokens => "textDocument/semanticTokens/full",
-            Request::Implementation => "textDocument/implementation",
+            Request::Implementation | Request::Implemented => "textDocument/implementation",
             Request::TypeDefinition => "textDocument/typeDefinition",
             Request::Highlights => "textDocument/documentHighlight",
             Request::PrepareCalls => "textDocument/prepareCallHierarchy",
             Request::IncomingCalls => "callHierarchy/incomingCalls",
             Request::OutgoingCalls => "callHierarchy/outgoingCalls",
+            Request::PrepareTypes => "textDocument/prepareTypeHierarchy",
+            Request::Supertypes => "typeHierarchy/supertypes",
+            Request::Subtypes => "typeHierarchy/subtypes",
         }
     }
 }
@@ -364,7 +374,8 @@ fn answer(pending: Pending, result: &Value) -> LspEvent {
         Request::Hover => LspEvent::Hover { text: parse::hover(result), pending },
         Request::Highlights => LspEvent::Highlights { ranges: parse::highlights(result), pending },
         Request::PrepareCalls | Request::IncomingCalls | Request::OutgoingCalls => LspEvent::Calls { items: parse::calls(result), pending },
-        Request::Definition | Request::References | Request::Implementation | Request::TypeDefinition => {
+        Request::PrepareTypes | Request::Supertypes | Request::Subtypes => LspEvent::Calls { items: parse::calls(result), pending },
+        Request::Definition | Request::References | Request::Implementation | Request::Implemented | Request::TypeDefinition => {
             LspEvent::Locations { locations: parse::locations(result), pending }
         }
         Request::Symbols => LspEvent::Symbols { symbols: parse::symbols(result, &pending.path), pending },

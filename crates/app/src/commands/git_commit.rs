@@ -3,9 +3,10 @@
 
 use super::fail;
 use super::git_change::wait_for_git;
+use crate::git::GitPick;
 use crate::ide::Ide;
 use aide_tools::{JsonSchema, Level, NoArgs, Registry, ToolSpec};
-use aide_vcs::Step;
+use aide_vcs::{Step, TagUse};
 use serde::Deserialize;
 
 #[derive(Deserialize, JsonSchema)]
@@ -136,9 +137,70 @@ fn register_plan(registry: &mut Registry<Ide>) {
     });
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct NewTagArgs {
+    name: String,
+    /// Kept with the tag, together with who made it and when; without one the tag is only a name.
+    #[serde(default)]
+    message: String,
+    /// The commit; the last one of the current branch by default.
+    commit: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct TagArgs {
+    name: String,
+    /// Acts on the remote instead of this repository.
+    #[serde(default)]
+    remote: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct PushTagArgs {
+    /// The tag. Left out, the list of tags opens.
+    name: Option<String>,
+}
+
+fn register_tags(registry: &mut Registry<Ide>) {
+    registry
+        .add(ToolSpec::new("vcs.tags", Level::Read, "The tags with date and message, the newest first."), |ide: &mut Ide, _: NoArgs| ide.tags().map_err(fail));
+    let ask = "Asks for the name of a tag at a commit (interactive).";
+    registry.add(ToolSpec::new("vcs.new_tag", Level::Edit, ask).command("Git: New Tag at Selected Commit..."), |ide: &mut Ide, args: CommitArgs| {
+        ide.ask_tag_at(args.commit).map_err(fail)
+    });
+    let create = "Creates a tag at a commit. It stays in this repository until `vcs.push_tag`.";
+    registry.add(ToolSpec::new("vcs.create_tag", Level::Execute, create), |ide: &mut Ide, args: NewTagArgs| {
+        ide.create_tag(args.name.trim(), args.message.trim(), args.commit.as_deref().unwrap_or("HEAD")).map_err(fail)
+    });
+    let push = "Sends a tag to the remote, in the background. Without `name` the list of tags opens.";
+    registry.add(ToolSpec::new("vcs.push_tag", Level::Execute, push).command("Git: Push Tag..."), |ide: &mut Ide, args: PushTagArgs| {
+        match args.name {
+            Some(name) => ide.use_tag(TagUse::Push, &name),
+            None => ide.open_git_pick(GitPick::Tag(TagUse::Push)),
+        }
+        .map_err(fail)
+    });
+    let delete = "Deletes a tag here, or on the remote with `remote`. The commit stays.";
+    registry.add_outcome(ToolSpec::new("vcs.delete_tag", Level::Execute, delete), |ide: &mut Ide, args: TagArgs| {
+        let how = if args.remote { TagUse::DeleteRemote } else { TagUse::Delete };
+        wait_for_git(ide, |ide| ide.use_tag(how, &args.name))
+    });
+    let picks = [
+        ("vcs.show_tag", "Git: Show Log of Tag...", TagUse::Show),
+        ("vcs.delete_tag_prompt", "Git: Delete Tag...", TagUse::Delete),
+        ("vcs.delete_remote_tag_prompt", "Git: Delete Tag on the Remote...", TagUse::DeleteRemote),
+    ];
+
+    for (name, title, how) in picks {
+        let spec = ToolSpec::new(name, Level::Edit, format!("{title} (opens the list of tags).")).command(title);
+        registry.add(spec, move |ide: &mut Ide, _: NoArgs| ide.open_git_pick(GitPick::Tag(how)).map_err(fail));
+    }
+}
+
 pub fn register(registry: &mut Registry<Ide>) {
     register_commits(registry);
     register_plan(registry);
+    register_tags(registry);
     let side = "Switches the diff of the Git tool window between one column and the two versions side by side.";
     registry.add(ToolSpec::new("vcs.toggle_side_by_side", Level::Read, side).command("Git: Show Diff Side by Side"), |ide: &mut Ide, _: NoArgs| {
         ide.toggle_git_sides().map(|side_by_side| serde_json::json!({ "side_by_side": side_by_side })).map_err(fail)

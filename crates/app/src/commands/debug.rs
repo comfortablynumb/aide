@@ -73,6 +73,8 @@ struct BreakpointArgs {
     condition: Option<String>,
     /// Log this message instead of stopping; `{expression}` is interpolated.
     log_message: Option<String>,
+    /// Stop only from this many passes over the line on.
+    hits: Option<u32>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -84,7 +86,7 @@ struct LineArgs {
 
 fn breakpoints(ide: &Ide) -> Value {
     let debug = &ide.debug;
-    let row = |path: &String, breakpoint: &SourceBreakpoint| json!({ "path": path, "line": breakpoint.line, "condition": breakpoint.condition, "log_message": breakpoint.log_message, "verified": debug.is_verified(path, breakpoint.line) });
+    let row = |path: &String, breakpoint: &SourceBreakpoint| json!({ "path": path, "line": breakpoint.line, "condition": breakpoint.condition, "log_message": breakpoint.log_message, "hits": breakpoint.hits, "verified": debug.is_verified(path, breakpoint.line) });
     debug.breakpoints.iter().flat_map(|(path, list)| list.iter().map(move |breakpoint| row(path, breakpoint))).collect()
 }
 
@@ -92,11 +94,12 @@ fn register_breakpoint_tools(registry: &mut Registry<Ide>) {
     let set = ToolSpec::new(
         "debug.set_breakpoint",
         Level::Edit,
-        "Sets or replaces the breakpoint of a line, optionally conditional or logging. Works before and during a session.",
+        "Sets or replaces the breakpoint of a line, optionally conditional, counted or logging. Works before and during a session.",
     );
     registry.add(set, |ide: &mut Ide, args: BreakpointArgs| {
         let path = resolve_path(ide, &args.path);
-        let breakpoint = SourceBreakpoint { line: args.line, condition: args.condition, log_message: args.log_message };
+        let breakpoint =
+            SourceBreakpoint { line: args.line, condition: args.condition, log_message: args.log_message, hits: args.hits.filter(|hits| *hits > 0) };
         ide.set_breakpoint(&path, args.line, Some(breakpoint));
         Ok(breakpoints(ide))
     });
@@ -115,6 +118,7 @@ fn register_breakpoint_tools(registry: &mut Registry<Ide>) {
             ide.set_breakpoint(&path, line, None);
         }
 
+        ide.clear_data_breakpoints();
         Ok(())
     });
     let list = ToolSpec::new("debug.breakpoints", Level::Read, "All breakpoints; `verified` is false when the debugger could not place one.");
@@ -150,7 +154,7 @@ fn state(ide: &Ide) -> Value {
 }
 
 fn variable_json(variable: &Variable, depth: usize) -> Value {
-    json!({ "depth": depth, "name": variable.name, "value": variable.value, "type": variable.type_name, "reference": variable.reference })
+    json!({ "depth": depth, "name": variable.name, "value": variable.value, "type": variable.type_name, "reference": variable.reference, "memory": variable.memory })
 }
 
 /// Waits until the program pauses (with frames and locals loaded) or the
@@ -280,7 +284,7 @@ fn paused(ide: &Ide) -> Result<(), ToolError> {
 }
 
 /// Waits for `ready` to produce the answer of a request just sent.
-fn answer(ide: &Ide, ready: impl Fn(&mut Ide) -> Option<Result<Value, ToolError>> + 'static) -> Outcome<Ide> {
+pub(super) fn answer(ide: &Ide, ready: impl Fn(&mut Ide) -> Option<Result<Value, ToolError>> + 'static) -> Outcome<Ide> {
     let deadline = ide.services.clock.now_ms() + ANSWER_TIMEOUT_MS;
 
     Outcome::Wait(Box::new(move |ide: &mut Ide| {

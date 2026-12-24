@@ -30,6 +30,7 @@ aide-agent = { path = "../agent" }
 aide-process = { path = "../process" }
 aide-term = { path = "../term" }
 aide-runner = { path = "../runner" }
+aide-profile = { path = "../profile" }
 aide-lsp = { path = "../lsp" }
 aide-dap = { path = "../dap" }
 aide-vcs = { path = "../vcs" }

@@ -1,10 +1,13 @@
 //! Markdown as blocks to draw (the rendered view of a `.md` file), and
 //! which files show that view instead of their text.
 
-use crate::ide::Ide;
-use crate::tabs::DocId;
-use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet};
+pub(crate) mod layout;
+mod links;
+mod shots;
+mod view;
+
+pub use view::{MarkdownView, Previews};
+pub(crate) use view::{MARGIN, MAX_WIDTH};
 
 /// How a run of text inside a block is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,11 +19,44 @@ pub enum Style {
     Link,
 }
 
+/// Where a run leads when it is clicked.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Leads {
+    #[default]
+    Nowhere,
+    Link(String),
+    /// An image, which can be a link too.
+    Picture {
+        source: String,
+        link: Option<String>,
+        /// The width the text asks for.
+        width: Option<u32>,
+    },
+}
+
+impl Leads {
+    /// What a click opens; an image that is no link opens itself.
+    pub fn target(&self) -> Option<&str> {
+        match self {
+            Leads::Nowhere => None,
+            Leads::Link(target) => Some(target),
+            Leads::Picture { source, link, .. } => Some(link.as_ref().unwrap_or(source)),
+        }
+    }
+}
+
 /// A run of text with one style.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Inline {
     pub text: String,
     pub style: Style,
+    pub leads: Leads,
+}
+
+impl Inline {
+    fn new(text: impl Into<String>, style: Style) -> Self {
+        Self { text: text.into(), style, leads: Leads::Nowhere }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,43 +79,93 @@ pub enum Block {
     Table(Vec<Vec<String>>),
 }
 
-/// The rendered views: which documents show one, and how far each is
-/// scrolled.
-#[derive(Debug, Default)]
-pub struct Previews {
-    pub shown: BTreeSet<DocId>,
-    pub scroll: BTreeMap<DocId, f32>,
-    /// How far the view drawn last can be scrolled.
-    pub max_scroll: Cell<f32>,
-}
-
 /// The end of the run that `mark` opens at the start of `text`: the
 /// index of its closing mark.
 fn closing(text: &str, mark: &str) -> Option<usize> {
     text[mark.len()..].find(mark).filter(|length| *length > 0).map(|length| length + mark.len())
 }
 
-/// `[label](target)` or `![label](target)` at the start of `text`: the
-/// label and how many bytes the whole link takes.
-fn link(text: &str) -> Option<(&str, usize)> {
-    let start = if text.starts_with('!') { 2 } else { 1 };
+/// `[label](target)` at the start of `text`: the label, the target
+/// without its title, and how many bytes the whole link takes.
+fn link(text: &str) -> Option<(&str, &str, usize)> {
     let close = text.find("](")?;
     let end = close + text[close..].find(')')?;
-    (text[start - 1..].starts_with('[') && !text[start..close].contains('[')).then(|| (&text[start..close], end + 1))
+    let target = text[close + 2..end].split_whitespace().next().unwrap_or_default();
+    (text.starts_with('[') && !text[1..close].contains('[')).then(|| (&text[1..close], target.trim_matches(['<', '>']), end + 1))
+}
+
+/// `![label](source)`, or such an image as a link: `[![label](source)](target)`.
+fn picture(text: &str) -> Option<(Inline, usize)> {
+    let linked = text.starts_with("[![");
+    let start = if linked { 2 } else { 1 };
+    let (label, source, length) = link(&text[start..])?;
+    let mut end = start + length;
+    let mut target = None;
+
+    if linked {
+        let rest = text[end..].strip_prefix("](")?;
+        let close = rest.find(')')?;
+        target = rest[..close].split_whitespace().next().map(str::to_string);
+        end += close + 3;
+    }
+
+    let leads = Leads::Picture { source: source.to_string(), link: target, width: None };
+    Some((Inline { leads, ..Inline::new(format!("[image: {label}]"), Style::Italic) }, end))
+}
+
+/// The value of an attribute in an HTML tag.
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let rest = tag.split_once(&format!(" {name}="))?.1;
+    let quote = rest.chars().next().filter(|quote| matches!(quote, '"' | '\''))?;
+    rest[1..].split(quote).next()
+}
+
+/// `<img src="logo.png" alt="Logo" width="96">`, which files use for the
+/// size that Markdown has no way to give.
+fn image_tag(text: &str) -> Option<(Inline, usize)> {
+    let end = text.find('>')? + 1;
+    let tag = &text[..end];
+    let width = attribute(tag, "width").and_then(|width| width.trim_end_matches("px").parse().ok()).filter(|width| *width > 0);
+    let leads = Leads::Picture { source: attribute(tag, "src")?.to_string(), link: None, width };
+    Some((Inline { leads, ..Inline::new(format!("[image: {}]", attribute(tag, "alt").unwrap_or_default()), Style::Italic) }, end))
+}
+
+/// An address written as it is, or between `<` and `>`.
+fn address(text: &str) -> Option<(Inline, usize)> {
+    let bare = text.strip_prefix('<').unwrap_or(text);
+    let framed = bare.len() < text.len();
+
+    if !(bare.starts_with("https://") || bare.starts_with("http://")) {
+        return None;
+    }
+
+    let end = bare.find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '|' | '"' | '`')).unwrap_or(bare.len());
+
+    if framed && !bare[end..].starts_with('>') {
+        return None;
+    }
+
+    // A full stop or a bracket after an address is not part of it.
+    let shown = if framed { &bare[..end] } else { bare[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '*', '_', '\'']) };
+    let run = Inline { leads: Leads::Link(shown.to_string()), ..Inline::new(shown, Style::Link) };
+    Some((run, shown.len() + if framed { 2 } else { 0 }))
 }
 
 /// The styled run that starts `text`, when a mark opens one, and its
 /// length in bytes.
 fn styled_run(text: &str) -> Option<(Inline, usize)> {
-    let run = |mark: &str, style: Style| closing(text, mark).map(|end| (Inline { text: text[mark.len()..end].to_string(), style }, end + mark.len()));
+    let run = |mark: &str, style: Style| closing(text, mark).map(|end| (Inline::new(&text[mark.len()..end], style), end + mark.len()));
 
     match text.chars().next()? {
         '`' => run("`", Style::Code),
         '*' if text.starts_with("**") => run("**", Style::Bold),
         '_' if text.starts_with("__") => run("__", Style::Bold),
         '*' | '_' if !text[1..].starts_with(' ') => run(&text[..1], Style::Italic),
-        '!' if text.starts_with("![") => link(text).map(|(label, length)| (Inline { text: format!("[image: {label}]"), style: Style::Italic }, length)),
-        '[' => link(text).map(|(label, length)| (Inline { text: label.to_string(), style: Style::Link }, length)),
+        '!' if text.starts_with("![") => picture(text),
+        '[' if text.starts_with("[![") => picture(text),
+        '[' => link(text).map(|(label, target, length)| (Inline { leads: Leads::Link(target.to_string()), ..Inline::new(label, Style::Link) }, length)),
+        '<' if text.starts_with("<img ") => image_tag(text),
+        '<' | 'h' => address(text),
         _ => None,
     }
 }
@@ -92,11 +178,12 @@ pub fn inlines(text: &str) -> Vec<Inline> {
     let mut at = 0;
 
     while at < text.len() {
-        // An underscore inside a word (`snake_case`) is a letter.
-        let inside_word = text[at..].starts_with('_') && text[..at].chars().next_back().is_some_and(char::is_alphanumeric);
+        // An underscore inside a word (`snake_case`) is a letter, and no
+        // address begins there.
+        let inside_word = text[at..].starts_with(['_', 'h']) && text[..at].chars().next_back().is_some_and(char::is_alphanumeric);
 
         if let Some((run, length)) = styled_run(&text[at..]).filter(|_| !inside_word) {
-            runs.extend((!plain.is_empty()).then(|| Inline { text: std::mem::take(&mut plain), style: Style::Plain }));
+            runs.extend((!plain.is_empty()).then(|| Inline::new(std::mem::take(&mut plain), Style::Plain)));
             runs.push(run);
             at += length;
             continue;
@@ -107,7 +194,7 @@ pub fn inlines(text: &str) -> Vec<Inline> {
         at += c.len_utf8();
     }
 
-    runs.extend((!plain.is_empty()).then_some(Inline { text: plain, style: Style::Plain }));
+    runs.extend((!plain.is_empty()).then(|| Inline::new(plain, Style::Plain)));
     runs
 }
 
@@ -146,7 +233,11 @@ fn table_row(line: &str) -> Option<Vec<String>> {
 /// What is being collected while the lines are read.
 #[derive(Default)]
 struct Reader {
-    blocks: Vec<Block>,
+    /// The blocks, each with the line it begins in.
+    blocks: Vec<(usize, Block)>,
+    /// The line being read, and the one the open block began in.
+    at: usize,
+    began: usize,
     paragraph: String,
     code: Option<Vec<String>>,
 }
@@ -155,20 +246,21 @@ impl Reader {
     fn end_paragraph(&mut self) {
         if !self.paragraph.is_empty() {
             let text = std::mem::take(&mut self.paragraph);
-            self.blocks.push(Block::Paragraph(inlines(&text)));
+            self.blocks.push((self.began, Block::Paragraph(inlines(&text))));
         }
     }
 
     fn push(&mut self, block: Block) {
         self.end_paragraph();
+        let line = if matches!(block, Block::Code(_)) { self.began } else { self.at };
 
-        match (self.blocks.last_mut(), block) {
+        match (self.blocks.last_mut().map(|(_, block)| block), block) {
             (Some(Block::Table(rows)), Block::Table(more)) => rows.extend(more),
             (Some(Block::Quote(text)), Block::Quote(more)) => {
-                text.push(Inline { text: " ".to_string(), style: Style::Plain });
+                text.push(Inline::new(" ", Style::Plain));
                 text.extend(more);
             }
-            (_, block) => self.blocks.push(block),
+            (_, block) => self.blocks.push((line, block)),
         }
     }
 
@@ -189,6 +281,7 @@ impl Reader {
             _ => match list_item(trimmed) {
                 Some((marker, text)) => self.push(Block::Item { depth, marker, text: inlines(text) }),
                 None => {
+                    self.began = if self.paragraph.is_empty() { self.at } else { self.began };
                     self.paragraph.extend((!self.paragraph.is_empty()).then_some(' '));
                     self.paragraph.push_str(trimmed);
                 }
@@ -198,16 +291,25 @@ impl Reader {
 }
 
 /// Reads Markdown into the blocks of its rendered view.
-pub fn parse(source: &str) -> Vec<Block> {
+#[cfg(test)]
+fn parse(source: &str) -> Vec<Block> {
+    parse_lines(source).into_iter().map(|(_, block)| block).collect()
+}
+
+/// Reads Markdown into the blocks of its rendered view, each with the
+/// line of the file it begins in.
+fn parse_lines(source: &str) -> Vec<(usize, Block)> {
     let mut reader = Reader::default();
 
-    for line in source.lines() {
+    for (at, line) in source.lines().enumerate() {
+        reader.at = at;
         let fence = line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~");
 
         match (fence, reader.code.take()) {
             (true, Some(code)) => reader.push(Block::Code(code)),
             (true, None) => {
                 reader.end_paragraph();
+                reader.began = at;
                 reader.code = Some(Vec::new());
             }
             (false, Some(mut code)) => {
@@ -224,83 +326,14 @@ pub fn parse(source: &str) -> Vec<Block> {
     }
 
     reader.end_paragraph();
-    reader.blocks.retain(|block| !matches!(block, Block::Table(rows) if rows.is_empty()));
+    reader.blocks.retain(|(_, block)| !matches!(block, Block::Table(rows) if rows.is_empty()));
     reader.blocks
-}
-
-/// Whether `path` is a Markdown file.
-pub(crate) fn is_markdown(path: &str) -> bool {
-    matches!(aide_workspace::extension_of(path).as_str(), "md" | "markdown" | "mdown")
-}
-
-impl Ide {
-    /// The active document, when it is a Markdown file.
-    fn active_markdown(&self) -> Option<DocId> {
-        let tab = self.editors.tabs.get(self.editors.active?)?;
-        let path = self.editors.document(self.editors.active?)?.path.as_deref()?;
-        is_markdown(path).then_some(tab.doc)
-    }
-
-    /// Whether the active tab is a Markdown file, which has the button
-    /// that switches between its text and its rendered view.
-    pub(crate) fn has_markdown_view(&self) -> bool {
-        self.active_markdown().is_some()
-    }
-
-    /// The document whose rendered view is on screen in place of its text.
-    pub(crate) fn markdown_previewed(&self) -> Option<DocId> {
-        self.active_markdown().filter(|doc| self.editors.previews.shown.contains(doc) && !self.editors_covered())
-    }
-
-    /// Switches the active Markdown file between text and rendered view.
-    pub fn toggle_markdown_preview(&mut self) -> Result<bool, String> {
-        let doc = self.active_markdown().ok_or("the active file is not a Markdown file")?;
-        let shown = !self.editors.previews.shown.remove(&doc) && self.editors.previews.shown.insert(doc);
-        self.dismiss_assist();
-        self.set_status(if shown { "Rendered view (Escape or the Source button returns to the text)" } else { "Showing the text" });
-        self.request_redraw();
-        Ok(shown)
-    }
-
-    /// Scrolls the rendered view by `pixels`.
-    pub(crate) fn scroll_markdown(&mut self, pixels: f32) {
-        if let Some(doc) = self.markdown_previewed() {
-            let scroll = self.editors.previews.scroll.entry(doc).or_default();
-            *scroll = (*scroll + pixels).clamp(0.0, self.editors.previews.max_scroll.get());
-            self.request_redraw();
-        }
-    }
-
-    /// Keys of the rendered view, which has no caret: they scroll it,
-    /// and Escape returns to the text. Typing does nothing there.
-    pub(crate) fn markdown_key(&mut self, press: &aide_ui::KeyPress) -> bool {
-        use aide_ui::Key;
-
-        if self.markdown_previewed().is_none() || self.focus != crate::ide::Focus::Editor {
-            return false;
-        }
-
-        let (line, page) = (40.0, self.geometry.editor_area.h * 0.9);
-
-        match press.key {
-            Key::Escape => drop(self.toggle_markdown_preview()),
-            Key::Up => self.scroll_markdown(-line),
-            Key::Down => self.scroll_markdown(line),
-            Key::PageUp => self.scroll_markdown(-page),
-            Key::PageDown | Key::Space => self.scroll_markdown(page),
-            Key::Home => self.scroll_markdown(f32::MIN),
-            Key::End => self.scroll_markdown(f32::MAX),
-            // Shortcuts still work; plain typing has nowhere to go.
-            _ => return !press.modifiers.is_command() && !matches!(press.key, Key::F(_)),
-        }
-
-        true
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ide::Ide;
 
     #[test]
     fn a_markdown_file_switches_to_its_rendered_view_and_back() {
@@ -360,9 +393,32 @@ mod tests {
     }
 
     #[test]
+    fn links_and_images_know_where_they_lead() {
+        let leads =
+            |text: &str| inlines(text).into_iter().filter_map(|run| run.leads.target().map(|target| (run.text, target.to_string()))).collect::<Vec<_>>();
+        let pair = |text: &str, target: &str| (text.to_string(), target.to_string());
+        assert_eq!(leads("[a](b.md \"Title\") ![c](d.png)"), [pair("a", "b.md"), pair("[image: c]", "d.png")]);
+        assert_eq!(leads("[![CI](ci.png)](https://x.y/z) after"), [pair("[image: CI]", "https://x.y/z")]);
+        assert_eq!(
+            leads("See https://a.b/c_d, <http://e.f> or (https://g.h/)."),
+            [pair("https://a.b/c_d", "https://a.b/c_d"), pair("http://e.f", "http://e.f"), pair("https://g.h/", "https://g.h/")]
+        );
+        assert_eq!(leads("a <b> [![x](y)] xhttps://z here"), [pair("[image: x]", "y")]);
+        assert_eq!(parse_lines("a\nb\n\n```\nc\n```\nd").into_iter().map(|(line, _)| line).collect::<Vec<_>>(), [0, 3, 6]);
+    }
+
+    #[test]
+    fn an_image_tag_is_an_image() {
+        let logo = Leads::Picture { source: "a.png".into(), link: None, width: Some(96) };
+        let text = r#"<img src="a.png" alt='Logo' width="96"> x"#;
+        assert_eq!(inlines(text)[0], Inline { leads: logo, ..Inline::new("[image: Logo]", Style::Italic) });
+        assert_eq!(inlines("<img alt='none'>").len(), 1);
+    }
+
+    #[test]
     fn lines_become_blocks() {
         let source = "# Title #\n\nOne\ntwo.\n\n- a\n  - [x] done\n1. first\n\n> said\n> twice\n\n---\n```rust\nfn a() {}\n\n# not a heading\n```\n| A | B |\n|---|:-:|\n| 1 | 2 |\n\n#hashtag";
-        let plain = |text: &str| vec![Inline { text: text.to_string(), style: Style::Plain }];
+        let plain = |text: &str| vec![Inline::new(text, Style::Plain)];
         let expected = vec![
             Block::Heading { level: 1, text: plain("Title") },
             Block::Paragraph(plain("One two.")),

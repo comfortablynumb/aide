@@ -47,6 +47,8 @@ pub struct Editors {
     pub(crate) pictures: crate::pictures::Pictures,
     /// The file in small, beside the scroll bar.
     pub(crate) minimap: crate::minimap::Minimap,
+    /// The blocks around what the panes show.
+    pub(crate) outlines: crate::outline::Outlines,
     pub tabs: Vec<Tab>,
     pub active: Option<usize>,
     pub split: Option<Split>,

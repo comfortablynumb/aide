@@ -132,7 +132,8 @@ mod tests {
     use super::*;
 
     fn plan(steps: &[(&str, Step)]) -> RebasePlan {
-        let commit = |hash: &str| Commit { hash: hash.into(), author: "Ana".into(), date: "2026-01-02".into(), subject: format!("Do {hash}") };
+        let commit =
+            |hash: &str| Commit { hash: hash.into(), author: "Ana".into(), date: "2026-01-02".into(), subject: format!("Do {hash}"), tags: Vec::new() };
         let mut plan = RebasePlan::new(Some("base".into()), steps.iter().map(|(hash, _)| commit(hash)).collect());
         plan.commits.iter_mut().zip(steps).for_each(|(planned, (_, step))| planned.step = *step);
         plan

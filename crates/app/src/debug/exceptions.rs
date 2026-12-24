@@ -154,7 +154,7 @@ mod tests {
     fn a_breakpoint_in_a_library_still_shows_the_library() {
         let mut ide = super::super::test_support::paused();
         ide.open_folder("/w").unwrap();
-        let frame = |path: &str| Frame { id: 1, name: "f".into(), path: Some(path.into()), line: 1, column: 1 };
+        let frame = |path: &str| Frame { id: 1, name: "f".into(), path: Some(path.into()), line: 1, column: 1, instruction: None };
         assert_eq!(ide.frame_to_show(&[frame("/w/main.c"), frame("/w/other.c")]), Some(0));
         assert_eq!(ide.frame_to_show(&[frame("/gone.c"), frame("/w/main.c")]), Some(1), "a source that is not here shows nothing");
         ide.debug.stop.as_mut().unwrap().reason = "exception".into();

@@ -13,6 +13,7 @@ bindings = [
   { keys = "ctrl+/", command = "editor.undo", when = "editor" },
   { keys = "ctrl+w", command = "editor.cut", when = "editor" },
   { keys = "alt+w", command = "editor.copy", when = "editor" },
+  { keys = "alt+y", command = "editor.paste_from_history", when = "editor" },
   { keys = "ctrl+y", command = "editor.paste", when = "editor" },
   { keys = "alt+;", command = "editor.toggle_line_comment", when = "editor" },
   { keys = "ctrl+x k", command = "file.close" },

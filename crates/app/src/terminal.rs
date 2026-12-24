@@ -273,7 +273,7 @@ impl Ide {
         match (press.key, press.modifiers.is_command()) {
             // With something selected Ctrl+C copies it, as in other terminals.
             (Key::Char('c'), _) if press.modifiers.ctrl && !press.modifiers.shift && !selected => self.stop_terminal(),
-            (Key::Escape, false) => self.focus = Focus::Editor,
+            (Key::Escape, false) => self.focus = self.main_focus(),
             (Key::Enter, false) => self.terminal_submit(),
             (Key::Up, false) if !press.modifiers.shift => self.terminal.recall(-1),
             (Key::Down, false) if !press.modifiers.shift => self.terminal.recall(1),

@@ -1,5 +1,6 @@
 //! Paints the Debug tool window: toolbar, frames, tree and console.
 
+use super::debug_low;
 use super::painter::Painter;
 use super::text_field::{self, FieldLook};
 use crate::debug::{DebugPane, DebugView, Exceptions, TreeKind, TreeLine};
@@ -61,6 +62,16 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
 
     match ide.debug.ui.view {
         DebugView::Console => paint_console(ide, painter, rects.console),
+        DebugView::Memory => {
+            let mut area = rects.console;
+            let input = area.take_top(rects.input.h);
+            paint_input(ide, painter, input);
+            debug_low::paint_memory(ide, painter, area);
+        }
+        DebugView::Code => {
+            debug_low::paint_code(ide, painter, rects.code);
+            debug_low::paint_registers(ide, painter, rects.registers);
+        }
         DebugView::Variables => {
             paint_frames(ide, painter);
             paint_input(ide, painter, rects.input);
@@ -71,11 +82,14 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
     }
 }
 
-/// The two view tabs; returns where the buttons start.
+const VIEWS: [(DebugView, &str); 4] =
+    [(DebugView::Variables, "Threads & Variables"), (DebugView::Console, "Console"), (DebugView::Memory, "Memory"), (DebugView::Code, "Disassembly")];
+
+/// The view tabs; returns where the buttons start.
 fn paint_views(ide: &Ide, painter: &mut Painter, toolbar: Rect) -> f32 {
     let mut x = toolbar.x + PADDING;
 
-    for (view, title) in [(DebugView::Variables, "Threads & Variables"), (DebugView::Console, "Console")] {
+    for (view, title) in VIEWS {
         let width = painter.ui_width(title);
         let active = ide.debug.ui.view == view;
         painter.ui_text(toolbar, x, title, if active { painter.theme.text } else { painter.theme.text_dim });
@@ -178,7 +192,10 @@ fn paint_input(ide: &Ide, painter: &mut Painter, input: Rect) {
     painter.fill(field, painter.theme.editor_bg);
     let typing = ui.typing && ide.focus == Focus::Panel("debug".into());
     painter.fill(Rect::new(field.x, field.bottom() - 1.0, field.w, 1.0), if typing { painter.theme.accent } else { painter.theme.border });
-    let hint = "Evaluate expression (Enter) or add a watch (Ctrl+Enter)";
+    let hint = match ui.view {
+        DebugView::Memory => "Address or expression whose memory is shown (Enter)",
+        _ => "Evaluate expression (Enter) or add a watch (Ctrl+Enter)",
+    };
     painter.scene.hit(input, Target::DebugInput);
     let area = Rect::new(field.x + 8.0, field.y, field.w - 16.0, field.h);
     text_field::paint(painter, area, &ui.input, FieldLook { id: FieldId::Expression, focused: typing, hint });

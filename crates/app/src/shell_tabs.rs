@@ -170,7 +170,7 @@ impl Ide {
             self.dock.toggle("terminal");
 
             if self.term_focused(TermPlace::Shell) {
-                self.focus = Focus::Editor;
+                self.focus = self.main_focus();
             }
         }
 

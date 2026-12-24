@@ -59,7 +59,8 @@ impl Ide {
         self.kill_debug();
         self.debug.last = None;
         let mode = adapter.is_delve().then(|| "local".to_string());
-        let launch = LaunchSpec { adapter_id: adapter.id.clone(), attach: Some(pid), mode, ..Default::default() };
+        let launch =
+            LaunchSpec { adapter_id: adapter.id.clone(), attach: Some(pid), mode, init_commands: super::init_commands(&adapter), ..Default::default() };
         self.start_session(adapter, launch, format!("{} ({pid})", process.name))
     }
 

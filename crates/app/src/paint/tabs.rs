@@ -15,7 +15,20 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
     painter.fill(bar, painter.theme.panel_bg);
     painter.fill(Rect::new(bar.x, bar.bottom() - 1.0, bar.w, 1.0), painter.theme.border);
     let left = bar.x + paint_agent_tab(ide, painter, bar);
-    let left = left + paint_compare_tab(ide, painter, Rect::new(left, bar.y, bar.right() - left, bar.h));
+    let compared = ide.editors.compare.compared.as_ref().map(|compared| PageTab {
+        title: compared.title(),
+        shown: ide.editors.compare.shown,
+        target: Target::CompareTab,
+        close: ("compare.close", "Close the comparison"),
+    });
+    let profiled = ide.profile.page.profiled.as_ref().map(|profiled| PageTab {
+        title: format!("Profile: {}", profiled.name),
+        shown: ide.profile.page.shown,
+        target: Target::ProfileTab,
+        close: ("profile.close", "Close the profile"),
+    });
+    let left =
+        [compared, profiled].iter().flatten().fold(left, |left, tab| left + paint_page_tab(painter, Rect::new(left, bar.y, bar.right() - left, bar.h), tab));
     let titles: Vec<String> = (0..ide.editors.tabs.len()).map(|index| tab_title(ide, index)).collect();
     let widths: Vec<f32> = titles.iter().map(|title| painter.ui_width(title) + PADDING * 2.0 + CLOSE_SIZE + 6.0).collect();
     let room = bar.right() - left;
@@ -77,27 +90,31 @@ fn paint_agent_tab(ide: &Ide, painter: &mut Painter, bar: Rect) -> f32 {
     width + 1.0
 }
 
-/// The tab of the Compare page, while two texts are compared. Returns
-/// its width.
-fn paint_compare_tab(ide: &Ide, painter: &mut Painter, bar: Rect) -> f32 {
-    let Some(compared) = &ide.editors.compare.compared else {
-        return 0.0;
-    };
-    let title = compared.title();
-    let width = painter.ui_width(&title) + PADDING * 2.0 + CLOSE_SIZE + 6.0;
+/// The tab of a page that is no file: Compare, Profile.
+struct PageTab {
+    title: String,
+    shown: bool,
+    target: Target,
+    /// The command that closes it, and what the button is called.
+    close: (&'static str, &'static str),
+}
+
+/// Paints the tab of a page; returns its width.
+fn paint_page_tab(painter: &mut Painter, bar: Rect, page: &PageTab) -> f32 {
+    let width = painter.ui_width(&page.title) + PADDING * 2.0 + CLOSE_SIZE + 6.0;
     let tab = Rect::new(bar.x, bar.y, width, bar.h - 1.0).intersect(&bar);
 
-    if ide.editors.compare.shown {
+    if page.shown {
         painter.fill(tab, painter.theme.editor_bg);
         painter.fill(Rect::new(tab.x, tab.bottom() - 2.0, tab.w, 3.0), painter.theme.accent);
     }
 
-    let color = if ide.editors.compare.shown { painter.theme.text } else { painter.theme.text_dim };
-    painter.ui_text(tab, tab.x + PADDING, &title, color);
-    painter.widget(tab, Target::CompareTab, "tab", &title);
+    let color = if page.shown { painter.theme.text } else { painter.theme.text_dim };
+    painter.ui_text(tab, tab.x + PADDING, &page.title, color);
+    painter.widget(tab, page.target.clone(), "tab", &page.title);
     let corner = corner_of(tab);
     painter.ui_text_centered(corner, "\u{00D7}", painter.theme.text_dim);
-    painter.widget(corner, Target::Command("compare.close".into()), "button", "Close the comparison");
+    painter.widget(corner, Target::Command(page.close.0.into()), "button", page.close.1);
     width
 }
 

@@ -27,6 +27,7 @@ pub fn initialize(root: Option<&str>, process_id: u32) -> Value {
                 "typeDefinition": { "linkSupport": true },
                 "documentHighlight": {},
                 "callHierarchy": {},
+                "typeHierarchy": {},
                 "documentSymbol": { "hierarchicalDocumentSymbolSupport": true },
                 "formatting": {},
                 "rename": { "prepareSupport": false },

@@ -1,7 +1,7 @@
 use crate::ide::Ide;
 use aide_editor::{EditorAction, Motion};
 use aide_text::{movement, RopeExt};
-use aide_tools::{Level, NoArgs, Registry, ToolSpec};
+use aide_tools::{JsonSchema, Level, NoArgs, Registry, ToolError, ToolSpec};
 
 const MOTIONS: &[(&str, &str, Motion)] = &[
     ("left", "Left", Motion::Left),
@@ -71,6 +71,7 @@ pub fn register(registry: &mut Registry<Ide>) {
     }
 
     register_clipboard(registry);
+    register_clips(registry);
 }
 
 fn add_action(registry: &mut Registry<Ide>, name: String, title: String, action: EditorAction) {
@@ -101,6 +102,31 @@ fn register_clipboard(registry: &mut Registry<Ide>) {
             ide.edit(EditorAction::Paste(text.replace("\r\n", "\n")));
         }
 
+        Ok(())
+    });
+}
+
+#[derive(serde::Deserialize, JsonSchema)]
+struct ClipArgs {
+    /// Which of the texts of `editor.copied` to paste, 0 being the newest. Left out, the list opens.
+    index: Option<usize>,
+}
+
+/// What was copied last.
+fn register_clips(registry: &mut Registry<Ide>) {
+    let paste = "Pastes one of the texts copied last. Without `index` the list opens.";
+    registry.add(ToolSpec::new("editor.paste_from_history", Level::Edit, paste).command("Paste from History..."), |ide: &mut Ide, args: ClipArgs| {
+        match args.index {
+            Some(index) => ide.paste_clip(index),
+            None => ide.show_clips(),
+        }
+        .map_err(ToolError::failed)
+    });
+    let copied = ToolSpec::new("editor.copied", Level::Read, "The texts copied last in this session, the newest first. They are never written to disk.");
+    registry.add(copied, |ide: &mut Ide, _: NoArgs| Ok(serde_json::json!(ide.services.clipboard.recent())));
+    let forget = ToolSpec::new("editor.forget_copied", Level::Edit, "Forgets the texts copied last; the clipboard keeps the newest.");
+    registry.add(forget.command("Clear Clipboard History"), |ide: &mut Ide, _: NoArgs| {
+        ide.services.clipboard.forget();
         Ok(())
     });
 }

@@ -141,7 +141,7 @@ impl Folds {
 }
 
 /// The indentation of a line in cells; `None` for a blank line.
-fn indent_of(rope: &Rope, line: usize, tab_width: usize) -> Option<usize> {
+pub(crate) fn indent_of(rope: &Rope, line: usize, tab_width: usize) -> Option<usize> {
     let mut cells = 0;
 
     for c in rope.line(line).chars() {

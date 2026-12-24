@@ -70,7 +70,8 @@ pub struct LspState {
     /// The call hierarchy shown in place of the usages, and which way the
     /// one asked for goes.
     pub calls: Option<crate::calls::CallTree>,
-    pub calls_incoming: bool,
+    /// What the hierarchy that was asked for last shows.
+    pub relation: crate::calls::Relation,
     pub occurrences: crate::occurrences::Occurrences,
     /// Diagnostics as the servers sent them, by file; fixes are matched against them.
     pub raw_diagnostics: BTreeMap<String, Vec<Diagnostic>>,
@@ -108,7 +109,7 @@ impl Default for LspState {
             symbols: Vec::new(),
             usages: Vec::new(),
             calls: None,
-            calls_incoming: true,
+            relation: Default::default(),
             occurrences: Default::default(),
             raw_diagnostics: BTreeMap::new(),
             actions: Vec::new(),
@@ -445,9 +446,9 @@ impl Ide {
             }
             LspEvent::Failed { pending, unsupported, .. } if pending.request == Request::InlayHints => self.hints_failed(&pending.path, language, unsupported),
             LspEvent::Failed { pending, unsupported, .. } if pending.request == Request::Highlights => self.occurrences_failed(language, unsupported),
-            LspEvent::Failed { pending, message, .. } if matches!(pending.request, Request::IncomingCalls | Request::OutgoingCalls) => {
-                self.calls_failed(pending.id, message)
-            }
+            LspEvent::Locations { pending, locations } if pending.request == Request::Implemented => self.show_implemented(language, &pending, &locations),
+            LspEvent::Failed { pending, unsupported: true, .. } if pending.request == Request::PrepareTypes => self.ask_implementations(),
+            LspEvent::Failed { pending, message, .. } if crate::calls::is_level(pending.request) => self.calls_failed(pending.id, message),
             LspEvent::Failed { pending, .. } if pending.request == Request::ResolveCompletion => self.import_failed(&pending),
             LspEvent::Message(text) => self.lsp.log(format!("[{language}] {text}")),
             LspEvent::Failed { message, .. } => self.set_status(message),
