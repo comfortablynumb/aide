@@ -19,7 +19,7 @@ pub use grammar::{Grammar, GrammarSource};
 pub use highlight::{highlight_range, HighlightSpan};
 pub use lexical::{lex_line, LexSpan, Lexical};
 pub use parse::{apply_changes, parse_rope, syntax_errors, SyntaxIssue};
-pub use query::{enclosing_rows, run_query, run_query_in, QueryCaptureInfo};
+pub use query::{enclosing_rows, name_at, run_query, run_query_in, QueryCaptureInfo};
 pub use scopes::{scopes_at, scopes_in, NamedScope};
 pub use sql::{in_block_comment_after, SqlDialect};
 pub use tree_sitter::{Language, Node, Tree};

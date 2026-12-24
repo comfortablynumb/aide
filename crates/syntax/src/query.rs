@@ -52,6 +52,19 @@ pub fn run_query_in(query: &Query, tree: &Tree, rope: &Rope, bytes: Option<Range
     result
 }
 
+/// The bytes of the name at `byte`, or of the path of an `#include`
+/// there: what can be asked for its definition.
+pub fn name_at(tree: &Tree, byte: usize) -> Option<Range<usize>> {
+    let node = tree.root_node().descendant_for_byte_range(byte, byte)?;
+
+    if node.kind().contains("identifier") && !node.kind().starts_with("scoped") {
+        return Some(node.byte_range());
+    }
+
+    let include = std::iter::successors(Some(node), |node| node.parent()).take(3).find(|node| node.kind() == "preproc_include")?;
+    include.child_by_field_name("path").map(|path| path.byte_range()).filter(|path| path.contains(&byte) || path.end == byte)
+}
+
 /// First and last row of the innermost node around `row` whose kind
 /// `wanted` accepts (e.g. the function a line belongs to).
 pub fn enclosing_rows(tree: &Tree, row: usize, wanted: impl Fn(&str) -> bool) -> Option<(usize, usize)> {

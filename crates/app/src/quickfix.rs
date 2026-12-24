@@ -40,7 +40,10 @@ impl Ide {
         let params = self.editors.active.and_then(|index| Some((index, self.code_action_params(index, None)?)));
         let sent = params.and_then(|(index, params)| self.lsp_request(index, Request::CodeAction, params, false));
 
-        if sent.is_none() {
+        if sent.is_none() && !self.c_fixes().is_empty() {
+            self.lsp.actions.clear();
+            crate::commands::open_popup(self, PopupMode::QuickFix);
+        } else if sent.is_none() {
             self.set_status("No language server is ready for this file");
         }
     }
@@ -52,7 +55,7 @@ impl Ide {
     }
 
     pub(crate) fn show_code_actions(&mut self, path: &str, actions: Vec<CodeAction>) {
-        if actions.is_empty() {
+        if actions.is_empty() && self.c_fixes().is_empty() {
             return self.set_status("No quick fixes here");
         }
 
@@ -67,7 +70,8 @@ impl Ide {
             detail: action.kind.clone(),
             action: PopupAction::QuickFix(index),
         };
-        self.lsp.actions.iter().enumerate().filter(|(_, action)| matches(action)).map(item).collect()
+        let own = self.c_fixes().into_iter().filter(|own| query.is_empty() || aide_workspace::fuzzy_score(query, &own.label).is_some());
+        own.chain(self.lsp.actions.iter().enumerate().filter(|(_, action)| matches(action)).map(item)).collect()
     }
 
     /// Applies one of the offered actions: its edits, then its command.

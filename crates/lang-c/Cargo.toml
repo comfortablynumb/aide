@@ -7,7 +7,5 @@ license.workspace = true
 [dependencies]
 aide-lang = { path = "../lang" }
 aide-syntax = { path = "../syntax" }
-tree-sitter-c.workspace = true
-
-[dev-dependencies]
 aide-text = { path = "../text" }
+tree-sitter-c.workspace = true

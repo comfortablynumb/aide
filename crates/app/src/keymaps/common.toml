@@ -54,6 +54,7 @@ bindings = [
   { keys = "ctrl+alt+shift+o", command = "project.open_recent" },
   { keys = "ctrl+o", command = "file.open_dialog" },
   { keys = "alt+shift+o", command = "refactor.organize_imports", when = "editor" },
+  { keys = "alt+o", command = "c.switch_header_source", when = "editor" },
   { keys = "up", command = "project.up", when = "tree" },
   { keys = "down", command = "project.down", when = "tree" },
   { keys = "enter", command = "project.activate", when = "tree" },

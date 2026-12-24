@@ -57,6 +57,7 @@ pub struct InputState {
     pub(crate) drag_scrolled_ms: u64,
     /// The mouse is over text that can be selected.
     pub(crate) over_text: bool,
+    pub(crate) link: crate::links::LinkState,
     /// Focus at the previous tick, to notice the keyboard leaving a tool window.
     pub(crate) last_focus: Focus,
     /// Where a rectangle of text begins that the mouse is selecting.

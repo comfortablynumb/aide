@@ -49,6 +49,22 @@ pub(super) fn paint(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
     }
 
     paint_brackets(frame, painter);
+
+    if frame.primary {
+        paint_link(ide, frame, painter);
+    }
+}
+
+/// The line under a name that a click goes to the definition of.
+fn paint_link(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
+    let Some(name) = ide.input.link.name.as_ref().filter(|name| name.end <= frame.document.rope().len_chars()) else {
+        return;
+    };
+    let start = frame.document.rope().offset_to_point(name.start);
+
+    for span in frame.spans(start.line, start.column..start.column + name.len(), &painter.metrics) {
+        painter.fill(aide_ui::Rect::new(span.x, span.bottom() - 2.0, span.w, 1.0), painter.theme.accent);
+    }
 }
 
 /// The other places of the symbol the caret rests on.

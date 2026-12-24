@@ -136,6 +136,8 @@ struct ClickArgs {
 struct MoveArgs {
     x: f32,
     y: f32,
+    /// Modifiers held from now on, e.g. `ctrl`; none by default.
+    modifiers: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -196,6 +198,8 @@ fn register_input(registry: &mut Registry<Ide>) {
     let hover = ToolSpec::new("ui.move_mouse", Level::Edit, "Moves the mouse to a window position without clicking; the widget under it is highlighted.");
     registry.add(hover, |ide: &mut Ide, args: MoveArgs| {
         ide.paint_whole();
+        let held = args.modifiers.as_deref().map_or(Ok(Modifiers::NONE), parse_modifiers)?;
+        ide.handle_input(InputEvent::Modifiers(held));
         ide.handle_input(InputEvent::MouseMove { position: Point::new(args.x, args.y) });
         Ok(())
     });

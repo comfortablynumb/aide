@@ -78,6 +78,8 @@ fn main() {
 
     println!("cargo:rustc-link-arg-bins=/DELAYLOAD:dbghelp.dll");
     println!("cargo:rustc-link-arg-bins=delayimp.lib");
+    // The tests of the program do not use it.
+    println!("cargo:rustc-link-arg-bins=/IGNORE:4199");
     let ico = std::fs::read(ICON).expect("the icon file assets/aide.ico is part of the repository");
     let out = Path::new(&std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("aide.res");
     std::fs::write(&out, resource_file(&ico)).expect("the build folder can be written");

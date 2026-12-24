@@ -79,6 +79,8 @@ pub enum PopupMode {
     WorkspaceSymbols,
     /// One-line prompts of the Project tree.
     NewFile,
+    /// The name of a new C header and source file.
+    NewPair,
     NewFolder,
     RenamePath,
     /// Asks before deleting; what is typed is ignored.
@@ -189,6 +191,7 @@ impl PopupMode {
             PopupMode::ReplaceInFiles => ("Text to find", "Enter lists every match, then asks before replacing. Tab goes to the replacement and the file mask"),
             PopupMode::Bookmarks => ("Type to filter the bookmarks", "No line is marked: Toggle Bookmark marks the one of the caret"),
             PopupMode::NewFile => ("File name, e.g. util/text.rs", "Enter creates the file in the selected folder and opens it"),
+            PopupMode::NewPair => ("Name without an ending, e.g. parser", "Enter creates parser.h and parser.c in the selected folder and opens them"),
             PopupMode::NewFolder => ("Folder name", "Enter creates the folder in the selected folder"),
             PopupMode::RenamePath => ("New name", "Enter renames the file or folder on disk"),
             PopupMode::DeletePath => ("Press Enter to delete, Escape to keep", TRASH_HINT),
@@ -305,6 +308,7 @@ impl Popup {
             PopupMode::Crumbs => "Go to",
             PopupMode::WorkspaceSymbols => "Go to Symbol",
             PopupMode::NewFile => "New File",
+            PopupMode::NewPair => "New C Header and Source",
             PopupMode::NewFolder => "New Folder",
             PopupMode::RenamePath => "Rename",
             PopupMode::DeletePath => "Delete",

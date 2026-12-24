@@ -4,7 +4,12 @@
 use crate::ide::{Focus, Ide};
 use crate::popup::{Popup, PopupMode};
 use crate::text_field::TextField;
-use aide_workspace::{copy_tree, file_name_of, free_path, parent_of, relative_to, FileKind, ScanEntry, TRASH_NAME};
+use aide_workspace::{copy_tree, extension_of, file_name_of, free_path, parent_of, relative_to, FileKind, ScanEntry, TRASH_NAME};
+
+/// Whether a file holds C: its own, not C++.
+pub(crate) fn is_c_file(path: &str) -> bool {
+    matches!(extension_of(path).as_str(), "c" | "h")
+}
 
 /// Where a deleted file goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,7 +21,10 @@ pub enum Deletion {
 impl PopupMode {
     /// Prompts of the Project tree.
     pub fn is_tree_prompt(self) -> bool {
-        matches!(self, PopupMode::NewFile | PopupMode::NewFolder | PopupMode::RenamePath | PopupMode::DeletePath | PopupMode::DeleteForever)
+        matches!(
+            self,
+            PopupMode::NewFile | PopupMode::NewPair | PopupMode::NewFolder | PopupMode::RenamePath | PopupMode::DeletePath | PopupMode::DeleteForever
+        )
     }
 }
 
@@ -77,6 +85,7 @@ impl Ide {
     pub(crate) fn finish_tree_prompt(&mut self, mode: PopupMode, text: &str) -> Result<(), String> {
         let done = match mode {
             PopupMode::NewFile => self.create_in_tree(text, false).map(|path| format!("Created {path}")),
+            PopupMode::NewPair => self.create_c_pair(text).map(|(header, source)| format!("Created {header} and {}", file_name_of(&source))),
             PopupMode::NewFolder => self.create_in_tree(text, true).map(|path| format!("Created {path}")),
             PopupMode::RenamePath => self.rename_in_tree(text).map(|path| format!("Renamed to {path}")),
             PopupMode::DeletePath => self.delete_in_tree(Deletion::ToTrash).map(|path| format!("Moved {path} to the {TRASH_NAME}")),
@@ -90,7 +99,7 @@ impl Ide {
 
     /// A new path named `name` inside `folder`; the name may have folders
     /// in it (`ui/button.rs`) but may not leave the folder.
-    fn new_path(&self, folder: &str, name: &str) -> Result<String, String> {
+    pub(crate) fn new_path(&self, folder: &str, name: &str) -> Result<String, String> {
         let name = name.trim().trim_matches('/');
 
         if name.is_empty() || name.split(['/', '\\']).any(|part| part == ".." || part.is_empty()) {
@@ -108,22 +117,25 @@ impl Ide {
     /// Creates a file (and opens it) or a folder in the selected folder.
     pub fn create_in_tree(&mut self, name: &str, folder: bool) -> Result<String, String> {
         let path = self.new_path(&self.tree_folder()?, name)?;
-        let fs = self.services.fs.clone();
 
         if folder {
-            fs.create_dir_all(&path).map_err(|error| error.to_string())?;
+            self.services.fs.create_dir_all(&path).map_err(|error| error.to_string())?;
+            self.tree_changed(None, Some((&path, true)));
         } else {
-            parent_of(&path).map(|parent| fs.create_dir_all(parent)).transpose().map_err(|error| error.to_string())?;
-            fs.write(&path, b"").map_err(|error| error.to_string())?;
-        }
-
-        self.tree_changed(None, Some((&path, folder)));
-
-        if !folder {
+            self.write_new_file(&path, "")?;
             self.open_file(&path).map_err(|error| error.to_string())?;
         }
 
         Ok(path)
+    }
+
+    /// Writes a new file, with its folders, and shows it in the tree.
+    pub(crate) fn write_new_file(&mut self, path: &str, text: &str) -> Result<(), String> {
+        let fs = self.services.fs.clone();
+        parent_of(path).map(|parent| fs.create_dir_all(parent)).transpose().map_err(|error| error.to_string())?;
+        fs.write(path, text.as_bytes()).map_err(|error| error.to_string())?;
+        self.tree_changed(None, Some((path, false)));
+        Ok(())
     }
 
     /// Renames the selected file or folder; open editors follow it.

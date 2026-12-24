@@ -1,5 +1,9 @@
 //! Built-in C language bundle.
 
+mod functions;
+
+pub use functions::{new_pair, outline, Function, Outline};
+
 use aide_lang::{EntryKind, EntryPoint, LanguageSupport, ParsedFile, ServerSpec};
 use aide_syntax::GrammarSource;
 

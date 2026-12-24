@@ -623,6 +623,7 @@ impl<A: WindowApp> Runner<A> {
     pub(crate) fn set_modifiers(&mut self, modifiers: ModifiersState) {
         if let Some(state) = &mut self.state {
             state.modifiers = modifiers;
+            self.send(InputEvent::Modifiers(keys::modifiers(modifiers)));
         }
     }
 

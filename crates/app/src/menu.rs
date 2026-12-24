@@ -69,6 +69,9 @@ const TREE_MENU: [(&str, &str, bool); 13] = [
     ("Reload from Disk", "workspace.reload", false),
 ];
 
+/// What a project with C files has in that menu, too.
+const NEW_PAIR: &str = "c.new_pair_prompt";
+
 /// Rows of an editor tab's menu; the commands act on the active tab.
 const TAB_MENU: [(&str, &str, bool); 14] = [
     ("Close", "file.close", false),
@@ -162,7 +165,7 @@ const MARK_MENU: [(&str, &str, bool); 6] = [
 ];
 
 /// What the right button offers over the text of the editor.
-const EDITOR_MENU: [(&str, &str, bool); 20] = [
+const EDITOR_MENU: [(&str, &str, bool); 21] = [
     ("Cut", "editor.cut", false),
     ("Copy", "editor.copy", false),
     ("Paste", "editor.paste", false),
@@ -171,6 +174,7 @@ const EDITOR_MENU: [(&str, &str, bool); 20] = [
     ("Go to Declaration or Usages", "nav.go_to_definition", true),
     ("Go to Implementation", "nav.go_to_implementation", false),
     ("Go to Type Definition", "nav.go_to_type_definition", false),
+    ("Header or Source", "c.switch_header_source", false),
     ("Find Usages", "nav.find_usages", false),
     ("Call Hierarchy", "nav.show_callers", false),
     ("Type Hierarchy", "nav.show_subtypes", false),
@@ -250,7 +254,14 @@ impl Ide {
 
         self.tree.selected = Some(path);
         self.focus = Focus::Tree;
-        self.menu = Some(ContextMenu::for_tree(origin));
+        let mut menu = ContextMenu::for_tree(origin);
+
+        if self.workspace.as_ref().is_some_and(|workspace| workspace.index.files().any(crate::fileops::is_c_file)) {
+            let action = MenuAction::Command(NEW_PAIR);
+            menu.items.insert(1, MenuItem { label: "New C Header and Source...".into(), action, separated: false, checked: false });
+        }
+
+        self.menu = Some(menu);
         self.request_redraw();
     }
 

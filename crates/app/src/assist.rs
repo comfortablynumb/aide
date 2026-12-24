@@ -347,7 +347,8 @@ impl Ide {
         match (pending.request, locations) {
             (_, []) => self.set_status("Nothing found"),
             (Request::Definition | Request::Implementation | Request::TypeDefinition, [only]) => {
-                let location = self.location_of(only);
+                let found = self.location_of(only);
+                let location = if pending.request == Request::Definition { self.past_declaration(found) } else { found };
 
                 if let Err(error) = self.open_location(&location) {
                     self.set_status(error.to_string());

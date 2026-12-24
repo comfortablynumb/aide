@@ -178,7 +178,7 @@ fn bench_events(action: BenchAction, count: usize, size: Point) -> VecDeque<Inpu
 
 fn kind_of(event: &InputEvent) -> &'static str {
     match event {
-        InputEvent::Key(_) | InputEvent::ShiftTap | InputEvent::Compose(_) => "input.key",
+        InputEvent::Key(_) | InputEvent::ShiftTap | InputEvent::Compose(_) | InputEvent::Modifiers(_) => "input.key",
         InputEvent::MouseMove { .. } => "input.mouse_move",
         InputEvent::Scroll { .. } => "input.scroll",
         InputEvent::MouseDown { .. } | InputEvent::MouseUp { .. } => "input.click",

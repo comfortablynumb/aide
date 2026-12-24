@@ -32,6 +32,7 @@ impl Ide {
             }
             InputEvent::MouseUp { .. } => self.release_mouse(),
             InputEvent::MouseMove { position } => return self.on_mouse_move(position),
+            InputEvent::Modifiers(modifiers) => return self.hold_modifiers(modifiers),
             InputEvent::Scroll { position, dx, dy } => {
                 self.scroll_sideways(position, dx.round() as isize);
                 self.on_scroll(position, dy);
@@ -46,11 +47,15 @@ impl Ide {
                 match focused {
                     // Back from another program, which may have written files.
                     true => self.check_disk(),
-                    false => self.auto_save(),
+                    false => {
+                        self.hold_modifiers(Modifiers::NONE);
+                        self.auto_save();
+                    }
                 }
             }
         }
 
+        self.refresh_link();
         self.request_redraw();
     }
 
@@ -628,7 +633,8 @@ impl Ide {
             _ => {
                 self.debug_hover_at(position);
 
-                if self.refresh_hot() {
+                // Both are looked at: neither may keep what it showed.
+                if self.refresh_hot() | self.refresh_link() {
                     self.request_redraw();
                 }
 
@@ -677,6 +683,7 @@ impl Ide {
         use aide_gfx::Pointer;
 
         match self.input.dragging.as_ref().or(self.input.hot.as_ref()) {
+            _ if self.input.link.name.is_some() && self.input.dragging.is_none() => Pointer::Hand,
             Some(Target::Splitter(DockSide::Bottom)) => Pointer::ResizeRows,
             Some(Target::Splitter(_) | Target::DebugSplitter | Target::GitSplitter) => Pointer::ResizeColumns,
             None if self.input.over_text => Pointer::Text,

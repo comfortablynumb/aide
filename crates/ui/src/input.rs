@@ -87,6 +87,8 @@ pub enum InputEvent {
         height: f32,
     },
     Focus(bool),
+    /// The modifier keys held now, sent when that changes.
+    Modifiers(Modifiers),
     /// The wheel turned with Ctrl (Cmd) held: steps, positive for larger.
     Zoom(f32),
     /// A file or folder was dropped on the window: its path.

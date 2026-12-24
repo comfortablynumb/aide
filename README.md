@@ -70,7 +70,7 @@ More screens: [the Open dialog](#several-projects), [Preferences](#preferences),
 |---|---|
 | Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line and block comments, move/duplicate/join/sort lines, folding, word wrap, snippets, column selection, extend selection, indent guides, a minimap, Surround With, files kept in their encoding, find and replace with every match marked, matching brackets, zoom, a context menu, a question before unsaved changes are lost, incremental tree-sitter highlighting for Rust, Go and C, built-in highlighting for some 35 more languages (JSON, YAML, XML, SQL with a choice of dialect, Makefile, Python, shell ...) without a language server, a rendered view of Markdown with images and links, also beside the text, sticky scroll, a list of what was copied, a view of images, split panes |
 | Navigation | Search Everywhere (Shift Shift), Go to File, Find Action, Go to Symbol (project-wide, through the language server), File Structure, Go to Line, Go Back / Forward, Recent Files, Find and Replace in file, Find and Replace in files (text or regex), bookmarks, TODO comments, breadcrumbs |
-| Code insight | Completion that adds missing imports, Organize Imports, quick documentation, parameter info, inlay hints (parameter names and inferred types), semantic highlighting (parameters, macros, type names, enum members), usage counts after function declarations, quick fixes (Alt+Enter), go to definition, implementation and type definition, find usages, call hierarchy, type hierarchy, the other uses of the symbol under the caret marked, rename, reformat — through the language server (clangd, rust-analyzer, gopls) |
+| Code insight | Completion that adds missing imports, Organize Imports, quick documentation, parameter info, inlay hints (parameter names and inferred types), semantic highlighting (parameters, macros, type names, enum members), usage counts after function declarations, quick fixes (Alt+Enter), go to definition (Ctrl+click), implementation and type definition, find usages, call hierarchy, type hierarchy, the other uses of the symbol under the caret marked, rename, reformat — through the language server (clangd, rust-analyzer, gopls) |
 | Validation | Three layers in one Problems window: tree-sitter syntax errors as you type, language server diagnostics, compiler output of the last build |
 | Build and run | Zero configuration: run configurations are detected from `Cargo.toml`, `go.mod`, `CMakeLists.txt`, or a single `.c`/`.rs`/`.go` file. Gutter ▶ next to `main` and tests. Your own configurations go in `.aide/run.toml` |
 | Tests | Run all tests, the one under the caret, or only those that failed; per-test results parsed for cargo, `go test` and ctest |
@@ -207,6 +207,7 @@ On a Mac press **Cmd** where a shortcut says Ctrl (Cmd+C, Cmd+V, Cmd+A, Cmd+S, C
 | Quick fixes (Show Context Actions) / Parameter Info | Alt+Enter / Ctrl+P |
 | Go to Symbol | Ctrl+Alt+Shift+N |
 | Go to Definition / Find Usages / File Structure | Ctrl+B or Ctrl+Click / Alt+F7 / Ctrl+F12 |
+| Switch Between Header and Source (C) | Alt+O |
 | Go to Implementation / Type Definition / Show Callers | Ctrl+Alt+B / Ctrl+Shift+B / Ctrl+Alt+H |
 | Rename / Reformat | Shift+F6 / Ctrl+Alt+L |
 | Organize Imports | Alt+Shift+O |
@@ -358,6 +359,33 @@ v twice   src/main.rs:13
 - **Type Hierarchy** (Ctrl+H, or Subtypes and Supertypes in Find Action) shows, as the same kind of tree, what implements a trait or interface or derives from a type, and what a type builds on.
 
 Agents: `nav.implementations`, `nav.type_definition`, `nav.callers`, `nav.callees`, `nav.subtypes` and `nav.supertypes`, each with `{"path": "src/main.rs", "line": 13, "column": 5}`.
+
+**Ctrl+click** (Cmd on macOS): while the key is held, the name under the mouse is underlined and the pointer becomes a hand; a click goes to where it is defined. On an `#include` it opens the file. In C, a name whose declaration is all the language server knows leads on to the body in the source file.
+
+### C headers and source files
+
+AIDE does this itself, so it also works before clangd is ready and without it. Edits can be undone and are not saved until you save.
+
+- **Switch Between Header and Source** (Alt+O, or **Header or Source** in the editor's menu) goes from `stats.h` to `stats.c` and back, to the same function when the caret is on one. The two may be in different folders (`include/` and `src/`); of several files with the name, the one with the same functions is taken.
+- **Create Definition** (Alt+Enter on a declaration) writes the body into the source file, behind the function that comes before it in the header, and puts the caret into it. Parameters without a name get one.
+- **Create Declaration** (Alt+Enter on a function) declares it in the header, inside the include guard. A `static` function is declared further up in its own file.
+- **New C Header and Source...** (menu of the Project tree in a project with C files, or Find Action) asks for a name and creates both files, the header with its guard.
+
+For example, with this in `stats.h`:
+
+```c
+int spread(const double *, size_t);
+```
+
+Create Definition adds this to `stats.c`:
+
+```c
+int spread(const double *arg1, size_t arg2) {
+    return 0;
+}
+```
+
+The header and its source file need the same name. Only functions in `.c` and `.h` files are written, not C++ ones. Agents have the tools `c.switch_header_source`, `c.create_definition`, `c.create_declaration` and `c.new_pair`.
 
 ### Project tree
 

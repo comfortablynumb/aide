@@ -2,6 +2,7 @@
 //! palette entry, the keybinding target and the MCP tool.
 
 mod agent;
+mod c_code;
 mod compare;
 mod coverage;
 mod debug;
@@ -63,6 +64,7 @@ pub fn build_registry() -> Registry<Ide> {
     quickfix::register(&mut registry);
     compare::register(&mut registry);
     coverage::register(&mut registry);
+    c_code::register(&mut registry);
     profile::register(&mut registry);
     debug::register(&mut registry);
     plugins::register(&mut registry);

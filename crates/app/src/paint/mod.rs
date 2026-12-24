@@ -72,6 +72,8 @@ impl Ide {
         let mut laps = self.laps();
         self.layout_editor();
         self.layout_panel();
+        // Another file may be shown now, or another part of it.
+        self.refresh_link();
         laps.lap("paint.layout");
         self.refresh_entries();
         laps.lap("paint.run_markers");
