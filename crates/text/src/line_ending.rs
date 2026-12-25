@@ -9,6 +9,15 @@ pub enum LineEnding {
 }
 
 impl LineEnding {
+    pub const ALL: [LineEnding; 2] = [LineEnding::Lf, LineEnding::CrLf];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            LineEnding::Lf => "LF",
+            LineEnding::CrLf => "CRLF",
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             LineEnding::Lf => "\n",

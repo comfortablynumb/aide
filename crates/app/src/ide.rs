@@ -379,6 +379,7 @@ impl Ide {
         let mut document = if picture { Document::of_picture(config) } else { Document::new(&text, config) };
         document.set_sql_dialect(dialect);
         document.encoding = encoding;
+        self.detect_indentation(&mut document, &text);
         let index = self.editors.open(document);
         self.stamp_tab(index);
         self.lsp_open(index);
@@ -547,7 +548,7 @@ impl Ide {
         self.drain_compare();
         self.drain_pictures();
         self.drain_shots();
-        self.minimap_tick();
+        self.overview_tick();
         laps.lap("tick.vcs");
         self.apply_auto_hide();
         self.drain_coverage();

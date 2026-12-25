@@ -161,13 +161,15 @@ impl WindowState {
     }
 }
 
+/// The windows come before the application, so that they are closed first:
+/// it may take a while to end what it runs.
 pub(crate) struct Runner<A: WindowApp> {
-    pub(crate) app: A,
     waker: Waker,
     /// Set while a wake-up waits in the event queue.
     wake_queued: Arc<AtomicBool>,
-    pub(crate) state: Option<WindowState>,
     pub(crate) dialog: Option<DialogWindow>,
+    pub(crate) state: Option<WindowState>,
+    pub(crate) app: A,
     pub(crate) focus: crate::dialog::AppFocus,
     pub(crate) error: Option<GfxError>,
 }
@@ -330,9 +332,22 @@ impl<A: WindowApp> Runner<A> {
         }
     }
 
+    /// Takes the windows off the screen at once; closing them takes the
+    /// graphics driver a moment.
+    fn hide_windows(&self) {
+        if let Some(dialog) = &self.dialog {
+            dialog.window.set_visible(false);
+        }
+
+        if let Some(state) = &self.state {
+            state.window.set_visible(false);
+        }
+    }
+
     /// Runs after every event: exit, retitle and schedule painting.
     fn after_event(&mut self, event_loop: &ActiveEventLoop) {
         if self.app.should_exit() {
+            self.hide_windows();
             event_loop.exit();
             return;
         }
@@ -566,6 +581,11 @@ impl<A: WindowApp> Runner<A> {
     }
 
     pub(crate) fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        // Losing the keyboard while it closes must not save anything.
+        if self.app.should_exit() {
+            return;
+        }
+
         if let WindowEvent::Focused(focused) = &event {
             self.window_focused(id, *focused);
         }

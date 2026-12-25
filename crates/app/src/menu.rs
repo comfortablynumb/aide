@@ -28,6 +28,9 @@ pub enum MenuAction {
     SqlDialect(aide_syntax::SqlDialect),
     /// Stores the active file in another way.
     Encoding(aide_workspace::Encoding),
+    LineEnding(aide_text::LineEnding),
+    /// Indents the active file in another way.
+    Indentation(aide_workspace::Indent),
     /// Nothing: the row is the title of the rows under it.
     Heading,
     /// Lists every run configuration of a language in the menu.
@@ -39,7 +42,7 @@ impl MenuItem {
     pub fn command(&self) -> Option<&'static str> {
         match &self.action {
             MenuAction::Command(command) => Some(command),
-            MenuAction::SelectConfig(_) | MenuAction::SqlDialect(_) | MenuAction::Encoding(_) | MenuAction::Heading | MenuAction::MoreConfigs(_) => None,
+            _ => None,
         }
     }
 }
@@ -398,6 +401,8 @@ impl Ide {
             Some(MenuAction::SelectConfig(name)) => self.select_run_config(&name),
             Some(MenuAction::SqlDialect(dialect)) => self.set_sql_dialect(dialect),
             Some(MenuAction::Encoding(encoding)) => self.set_encoding(encoding),
+            Some(MenuAction::LineEnding(ending)) => self.set_line_ending(ending),
+            Some(MenuAction::Indentation(indent)) => self.set_indentation(indent),
             Some(MenuAction::MoreConfigs(language)) => {
                 self.open_config_menu_showing(Some(language));
                 Ok(())

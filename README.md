@@ -68,8 +68,8 @@ More screens: [the Open dialog](#several-projects), [Preferences](#preferences),
 
 | Area | What you get |
 |---|---|
-| Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line and block comments, move/duplicate/join/sort lines, folding, word wrap, snippets, column selection, extend selection, indent guides, a minimap, Surround With, files kept in their encoding, find and replace with every match marked, matching brackets, zoom, a context menu, a question before unsaved changes are lost, incremental tree-sitter highlighting for Rust, Go and C, built-in highlighting for some 35 more languages (JSON, YAML, XML, SQL with a choice of dialect, Makefile, Python, shell ...) without a language server, a rendered view of Markdown with images and links, also beside the text, sticky scroll, a list of what was copied, a view of images, split panes |
-| Navigation | Search Everywhere (Shift Shift), Go to File, Find Action, Go to Symbol (project-wide, through the language server), File Structure, Go to Line, Go Back / Forward, Recent Files, Find and Replace in file, Find and Replace in files (text or regex), bookmarks, TODO comments, breadcrumbs |
+| Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line and block comments, move/duplicate/join/sort lines, folding, word wrap, snippets, column selection, extend selection, indent guides, a minimap, Surround With, files kept in their encoding, line endings and indentation, find and replace with every match marked, matching brackets, zoom, a context menu, a question before unsaved changes are lost, incremental tree-sitter highlighting for Rust, Go and C, built-in highlighting for some 35 more languages (JSON, YAML, XML, SQL with a choice of dialect, Makefile, Python, shell ...) without a language server, a rendered view of Markdown with images and links, also beside the text, sticky scroll, a list of what was copied, a view of images, split panes |
+| Navigation | Search Everywhere (Shift Shift), Go to File, Find Action, Go to Symbol (project-wide, through the language server), File Structure, Go to Line, Go Back / Forward, Go to Last Edit Location, next and previous problem, Recent Files, Find and Replace in file, Find and Replace in files (text or regex), bookmarks, TODO comments, breadcrumbs |
 | Code insight | Completion that adds missing imports, Organize Imports, quick documentation, parameter info, inlay hints (parameter names and inferred types), semantic highlighting (parameters, macros, type names, enum members), usage counts after function declarations, quick fixes (Alt+Enter), go to definition (Ctrl+click), implementation and type definition, find usages, call hierarchy, type hierarchy, the other uses of the symbol under the caret marked, rename, reformat — through the language server (clangd, rust-analyzer, gopls) |
 | Validation | Three layers in one Problems window: tree-sitter syntax errors as you type, language server diagnostics, compiler output of the last build |
 | Build and run | Zero configuration: run configurations are detected from `Cargo.toml`, `go.mod`, `CMakeLists.txt`, or a single `.c`/`.rs`/`.go` file. Gutter ▶ next to `main` and tests. Your own configurations go in `.aide/run.toml` |
@@ -208,6 +208,8 @@ On a Mac press **Cmd** where a shortcut says Ctrl (Cmd+C, Cmd+V, Cmd+A, Cmd+S, C
 | Go to Symbol | Ctrl+Alt+Shift+N |
 | Go to Definition / Find Usages / File Structure | Ctrl+B or Ctrl+Click / Alt+F7 / Ctrl+F12 |
 | Switch Between Header and Source (C) | Alt+O |
+| Go to Next / Previous Problem | F2 / Shift+F2 (F8 / Shift+F8 in the VS Code preset) |
+| Go to Last Edit Location | Ctrl+Shift+Backspace (Ctrl+K Ctrl+Q in the VS Code preset) |
 | Go to Implementation / Type Definition / Show Callers | Ctrl+Alt+B / Ctrl+Shift+B / Ctrl+Alt+H |
 | Rename / Reformat | Shift+F6 / Ctrl+Alt+L |
 | Organize Imports | Alt+Shift+O |
@@ -300,6 +302,8 @@ The icons of the buttons are drawn by AIDE itself, so they look the same on ever
 - **Breadcrumbs** over the text show the folders, the file and the function around the caret. Click one, or press Alt+Home, to choose a neighbour. Both can be turned off in Preferences ▸ Editor ▸ General.
 - **Indent guides** are on, and dots and arrows for spaces and tabs off, until changed in Preferences ▸ Editor ▸ General.
 - **Encodings.** A file is saved the way it was stored: UTF-8 with or without a byte order mark, UTF-16 (LE, BE), and anything that is not valid UTF-8 as Windows-1252. The status bar shows which; click it to choose another. A character that Windows-1252 lacks turns the file into UTF-8 when saving, and the status bar says so. Agents: `file.set_encoding {"encoding": "UTF-8"}`.
+- **Line endings.** A file keeps the ones it has. The status bar shows `LF` or `CRLF`; click it to save the file with the other. Agents: `file.set_line_ending {"ending": "CRLF"}`.
+- **Indentation.** A file is indented the way its text is, tabs or 2, 3, 4 or 8 spaces, whatever the settings say; only an indentation given in `.editorconfig` or the project's own settings goes first, and `detect_indentation = false` switches this off. The status bar shows it, for example `2 spaces`; click it to choose another for this file, or to convert the whole file to spaces or tabs (also **Convert Indentation to Spaces** / **to Tabs** in Find Action). Converting changes only the white space before the text and is one step to undo.
 - **Bookmarks.** F11 marks the line of the caret (its number is highlighted) and Shift+F11 lists the marks; Next and Previous Bookmark are in Find Action. They move with the text and are kept with the project.
 - **Marks.** The bracket that belongs to the one at the caret is marked, and so are the other places of the selected text and every match of the last search (Escape clears those).
 - **Mouse.** Right-click the text for a menu with the common commands. The scroll bar can be dragged, Shift+wheel scrolls sideways, Ctrl+wheel zooms, and the view scrolls while you select past its edge. Drop a file on the window to open it, or a folder to open it as a project.
@@ -361,6 +365,8 @@ v twice   src/main.rs:13
 Agents: `nav.implementations`, `nav.type_definition`, `nav.callers`, `nav.callees`, `nav.subtypes` and `nav.supertypes`, each with `{"path": "src/main.rs", "line": 13, "column": 5}`.
 
 **Ctrl+click** (Cmd on macOS): while the key is held, the name under the mouse is underlined and the pointer becomes a hand; a click goes to where it is defined. On an `#include` it opens the file. In C, a name whose declaration is all the language server knows leads on to the body in the source file.
+
+**Go to Last Edit Location** goes to where you changed the text last, whatever you looked at since; again, and it goes to the change before that. Changes a few lines apart count as one place.
 
 ### C headers and source files
 
@@ -985,6 +991,10 @@ Only time on the processor counts, not waiting. A Go program that leaves through
 
 The Problems window (Alt+6) groups problems by file, in line order, and merges a compiler error with the same error from the language server. Two filters are in Find Action: **Problems: Show Errors Only** and **Problems: Show Current File Only** (tools `diagnostics.toggle_errors_only`, `diagnostics.toggle_current_file`).
 
+**Go to Next Problem** (F2) and **Go to Previous Problem** (Shift+F2) move the caret from one error or warning to the next, through all files that have some, and show the message in the status bar, for example `use of undeclared identifier 'x' (2 of 5)`. The filters count here, too: with errors only, warnings are passed over. A language server mostly reports the files that are open; a build finds the others. Agents: `nav.next_problem`.
+
+On the scroll bar red marks show where in the file the errors are, yellow ones the warnings, and blue ones the matches of the last search, until Escape.
+
 **Run Failed Tests** (Alt+Shift+F9, or the button of the Run window after a run with failures) runs only the tests that failed last time: by name, with cargo, `go test` and ctest. Agents: `test.run {"failed": true}`.
 
 **Run Tests with Coverage** runs the tests of the project of the current file and marks each measured line at the left edge of the gutter: green if the tests ran it, red if not. The status bar shows the total, for example `Coverage 70% (7 of 10 lines)`. What it uses:
@@ -1331,6 +1341,7 @@ check = true                           # look once a day for a newer AIDE
 [editor]
 indent_style = "spaces"                # or "tabs"
 indent_width = 4
+detect_indentation = true    # indent a file the way its text is
 rulers = [100]
 trim_trailing_whitespace = true
 insert_final_newline = true

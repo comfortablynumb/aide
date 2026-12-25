@@ -81,8 +81,13 @@ impl Ide {
 
     /// Build problems followed by syntax errors of the open files.
     pub fn all_problems(&self) -> Vec<Problem> {
-        let mut problems = self.run.problems.clone();
-        problems.extend(self.lsp.diagnostics.values().flatten().cloned());
+        self.collect_problems(|_| true)
+    }
+
+    fn collect_problems(&self, wanted: impl Fn(&str) -> bool) -> Vec<Problem> {
+        let known = self.run.problems.iter().filter(|problem| wanted(&problem.path));
+        let served = self.lsp.diagnostics.iter().filter(|(path, _)| wanted(path)).flat_map(|(_, problems)| problems);
+        let mut problems: Vec<Problem> = known.chain(served).cloned().collect();
 
         for index in self.editors.document_tabs() {
             let Some(document) = self.editors.document(index) else {
@@ -92,7 +97,7 @@ impl Ide {
                 continue;
             };
 
-            if self.lsp.diagnostics.contains_key(path) {
+            if !wanted(path) || self.lsp.diagnostics.contains_key(path) {
                 continue;
             }
 
@@ -114,7 +119,7 @@ impl Ide {
 
     /// Problems located in one file.
     pub fn problems_in(&self, path: &str) -> Vec<Problem> {
-        self.all_problems().into_iter().filter(|problem| problem.path == path).collect()
+        self.collect_problems(|other| other == path)
     }
 
     /// The tool window that keyboard commands in a panel act on.

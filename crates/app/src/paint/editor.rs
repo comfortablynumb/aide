@@ -268,9 +268,11 @@ fn paint_frame(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
     super::highlights::paint(ide, frame, painter);
     paint_selections(frame, painter);
     paint_lines(ide, frame, painter);
-    paint_problems(ide, frame, painter);
+    let problems = frame.document.path.as_deref().map(|path| ide.problems_in(path)).unwrap_or_default();
+    let found = ide.find.marks.as_ref().filter(|_| frame.primary).map_or(&[][..], |marks| &marks.lines);
+    paint_problems(&problems, frame, painter);
     paint_carets(frame, painter);
-    paint_scrollbar(frame, painter);
+    super::scrollbar::paint(frame, painter, (&problems, found));
     let name = frame.document.path.as_deref().unwrap_or("untitled");
 
     if frame.primary {
@@ -561,14 +563,11 @@ fn paint_run_markers(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
 }
 
 /// Underlines the word at every problem of this file and marks its line.
-fn paint_problems(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
-    let Some(path) = frame.document.path.as_deref() else {
-        return;
-    };
+fn paint_problems(problems: &[aide_runner::Problem], frame: &EditorFrame, painter: &mut Painter) {
     let rope = frame.document.rope();
     let metrics = painter.metrics;
 
-    for problem in ide.problems_in(path).iter().filter(|problem| frame.is_visible(problem.line.saturating_sub(1))) {
+    for problem in problems.iter().filter(|problem| frame.is_visible(problem.line.saturating_sub(1))) {
         let line = problem.line - 1;
         let offset = rope.point_to_offset(aide_text::Point::new(line, problem.column.saturating_sub(1)));
         let word = aide_text::movement::word_range_at(rope, offset);
@@ -715,14 +714,4 @@ fn paint_minimap(ide: &Ide, painter: &mut Painter) {
     painter.scene.picture((Rect::new(strip.x, strip.y, picture.width as f32, picture.height as f32), strip), picture, false);
     painter.scene.hit(strip, Target::Minimap);
     painter.scene.node("minimap", "The whole file in small", strip);
-}
-
-fn paint_scrollbar(frame: &EditorFrame, painter: &mut Painter) {
-    let folds = &frame.view.folds;
-    let total = frame.document.rope().line_count() - folds.hidden() + frame.view.visible_lines.saturating_sub(1);
-    let track = Rect::new(frame.area.right() - SCROLLBAR_WIDTH, frame.area.y, SCROLLBAR_WIDTH, frame.area.h);
-
-    if let Some(thumb) = crate::mouse::thumb(track, (folds.row_of(frame.view.scroll_line), frame.view.visible_lines, total)) {
-        painter.fill(Rect::new(thumb.x + 3.0, thumb.y, thumb.w - 6.0, thumb.h), painter.theme.hover);
-    }
 }

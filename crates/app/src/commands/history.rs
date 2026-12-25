@@ -14,6 +14,17 @@ pub fn register(registry: &mut Registry<Ide>) {
         registry.add(spec.command(title), move |ide: &mut Ide, _: NoArgs| Ok(ide.go_in_history(forward)));
     }
 
+    let edit = "Moves the caret to where the text was changed last; from there, to the change before, through all files.";
+    registry.add(ToolSpec::new("nav.last_edit", Level::Edit, edit).command("Go to Last Edit Location"), |ide: &mut Ide, _: NoArgs| {
+        ide.go_to_last_edit().map_err(ToolError::failed)
+    });
+
+    for (name, title, forward) in [("nav.next_problem", "Go to Next Problem", true), ("nav.previous_problem", "Go to Previous Problem", false)] {
+        let what = format!("{title}: an error or warning, through all files; the filter of the Problems window counts. Returns the problem.");
+        registry
+            .add(ToolSpec::new(name, Level::Edit, what).command(title), move |ide: &mut Ide, _: NoArgs| ide.go_to_problem(forward).map_err(ToolError::failed));
+    }
+
     let recent = ToolSpec::new("nav.recent_files", Level::Edit, "Lists the files used last to choose one (interactive).").command("Recent Files...");
     registry.add(recent, |ide: &mut Ide, _: NoArgs| {
         open_popup(ide, PopupMode::RecentFiles);

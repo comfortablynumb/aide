@@ -68,8 +68,12 @@ impl Ide {
             separated: false,
             checked: encoding == current,
         };
-        let items: Vec<MenuItem> = Encoding::ALL.into_iter().map(item).collect();
-        let origin = Point::new((self.size.x - 380.0).max(0.0), (self.size.y - 30.0 - items.len() as f32 * 26.0).max(0.0));
+        self.open_status_menu(Encoding::ALL.into_iter().map(item).collect(), 380.0);
+    }
+
+    /// Opens a menu above the status bar, `from_right` of the window.
+    pub(crate) fn open_status_menu(&mut self, items: Vec<MenuItem>, from_right: f32) {
+        let origin = Point::new((self.size.x - from_right).max(0.0), (self.size.y - 30.0 - items.len() as f32 * 26.0).max(0.0));
         self.menu = Some(ContextMenu { origin, items, selected: None });
         self.request_redraw();
     }

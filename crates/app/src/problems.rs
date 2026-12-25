@@ -5,6 +5,7 @@ use crate::ide::Ide;
 use crate::panels::{PanelLine, Tone};
 use crate::run::Location;
 use aide_runner::{Problem, Severity};
+use aide_text::RopeExt;
 use aide_workspace::relative_to;
 
 /// Which problems the Problems window shows.
@@ -56,6 +57,33 @@ impl Ide {
     /// Number of distinct problems, whatever the filter.
     pub(crate) fn problem_count(&self) -> usize {
         ordered(self.all_problems()).len()
+    }
+
+    /// Goes to the problem after or before the caret, through all files;
+    /// the filter of the Problems window counts here, too.
+    pub fn go_to_problem(&mut self, forward: bool) -> Result<Problem, String> {
+        let problems: Vec<Problem> = self.shown_problems().into_iter().filter(|problem| problem.severity != Severity::Hint).collect();
+        let (path, line, column) = self.caret_position().unwrap_or_default();
+        let here = (path.as_str(), line, column);
+        let place = |problem: &Problem| (problem.path.clone(), problem.line, problem.column);
+        let after = |problem: &Problem| (problem.path.as_str(), problem.line, problem.column) > here;
+        let before = |problem: &Problem| (problem.path.as_str(), problem.line, problem.column) < here;
+        let index = match forward {
+            true => problems.iter().position(after).or(Some(0)),
+            false => problems.iter().rposition(before).or(problems.len().checked_sub(1)),
+        };
+        let index = index.filter(|index| *index < problems.len()).ok_or("there are no problems")?;
+        let problem = problems[index].clone();
+        let (path, line, column) = place(&problem);
+        self.open_location(&Location { path, line, column }).map_err(|error| error.to_string())?;
+        self.set_status(format!("{} ({} of {})", problem.message.lines().next().unwrap_or_default(), index + 1, problems.len()));
+        Ok(problem)
+    }
+
+    fn caret_position(&self) -> Option<(String, usize, usize)> {
+        let (document, view) = self.editors.active_document().zip(self.editors.active_view())?;
+        let point = document.rope().offset_to_point(view.selections.primary().head);
+        Some((document.path.clone()?, point.line + 1, point.column + 1))
     }
 
     /// One header row per file followed by its problems.
@@ -116,6 +144,23 @@ mod tests {
     fn groups_by_file_in_line_order_without_repeats() {
         let texts: Vec<String> = ide().problem_rows().into_iter().map(|row| row.text).collect();
         assert_eq!(texts, ["a.c  (2)", "    1:1  m1  [cc]", "    3:1  m3  [cc]", "b.c  (1)", "    7:1  m7  [cc]"]);
+    }
+
+    #[test]
+    fn goes_through_the_problems_of_all_files() {
+        let mut ide = ide();
+        ide.services.fs.write("/w/a.c", b"int a;\nint b;\nint c;\n").unwrap();
+        ide.services.fs.write("/w/b.c", "\n".repeat(9).as_bytes()).unwrap();
+        ide.close_tab(0);
+        ide.open_file("/w/a.c").unwrap();
+        let mut step = |forward: bool| ide.go_to_problem(forward).map(|problem| (problem.path, problem.line)).unwrap();
+        assert_eq!(step(true), ("/w/a.c".to_string(), 3), "the caret is on the first one");
+        assert_eq!(step(true), ("/w/b.c".to_string(), 7));
+        assert_eq!(step(true), ("/w/a.c".to_string(), 1), "and from the last to the first");
+        assert_eq!(step(false), ("/w/b.c".to_string(), 7));
+        assert_eq!(ide.status, "m7 (3 of 3)");
+        ide.run.problems.clear();
+        assert!(ide.go_to_problem(true).is_err());
     }
 
     #[test]

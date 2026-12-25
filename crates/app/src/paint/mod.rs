@@ -25,6 +25,7 @@ mod pictures;
 mod popup;
 mod prefs;
 mod profile;
+mod scrollbar;
 mod search;
 mod shell;
 mod shell_tabs;
@@ -254,6 +255,7 @@ impl Ide {
         self.sync_outlines();
         self.layout_markdown();
         self.update_minimap();
+        self.refresh_marks();
         let (row, other) = (self.metrics.row, self.geometry.other.map(|pane| pane.area));
         let room = |tab: Option<usize>, area: Option<Rect>| tab.zip(area.map(|area| pictures::split(area, row).1));
         self.sync_pictures([room(self.editors.active, Some(focused)), room(split.map(|split| split.other), other)]);

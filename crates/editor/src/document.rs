@@ -1,7 +1,7 @@
 use crate::reparse::Reparse;
 use aide_syntax::{highlight_range, syntax_errors, Grammar, HighlightSpan, Lexical, SyntaxIssue, Tree};
-use aide_text::{Buffer, Change, EditSelections, Rope, SelectionSet, TextError, Transaction};
-use aide_workspace::{EditorSettings, Encoding};
+use aide_text::{Buffer, Change, EditSelections, LineEnding, Rope, SelectionSet, TextError, Transaction};
+use aide_workspace::{EditorSettings, Encoding, Indent};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -28,6 +28,9 @@ pub struct Document {
     pub settings: EditorSettings,
     /// How the file is stored; it is saved the same way.
     pub encoding: Encoding,
+    /// The indentation found in the text or chosen, in place of the one
+    /// of the settings.
+    indent: Option<Indent>,
     /// The file is an image: the text is empty and stays that way.
     picture: bool,
     pub(crate) buffer: Buffer,
@@ -49,8 +52,21 @@ impl Document {
         let language = config.language.or(lexical.map(|lexical| lexical.name().to_string()));
         let (path, settings) = (config.path, config.settings);
         let (encoding, reparse) = (Encoding::default(), Reparse::default());
-        let mut document =
-            Self { path, language, settings, encoding, picture: false, buffer, grammar, lexical, tree: None, reparse, syntax_version: 0, outbox: Vec::new() };
+        let mut document = Self {
+            path,
+            language,
+            settings,
+            encoding,
+            indent: None,
+            picture: false,
+            buffer,
+            grammar,
+            lexical,
+            tree: None,
+            reparse,
+            syntax_version: 0,
+            outbox: Vec::new(),
+        };
         document.first_parse();
         document
     }
@@ -62,6 +78,32 @@ impl Document {
 
     pub fn is_picture(&self) -> bool {
         self.picture
+    }
+
+    /// Takes other settings; an indentation of the file's own stays.
+    pub fn set_settings(&mut self, settings: EditorSettings) {
+        self.settings = settings;
+        self.set_indent(self.indent);
+    }
+
+    pub fn set_indent(&mut self, indent: Option<Indent>) {
+        self.indent = indent;
+
+        if let Some(indent) = indent {
+            (self.settings.indent_style, self.settings.indent_width) = (indent.style, indent.width);
+        }
+    }
+
+    /// Ends the lines in another way when saving; false if they end so.
+    pub fn set_line_ending(&mut self, ending: LineEnding) -> bool {
+        let changes = self.buffer.line_ending() != ending;
+
+        if changes {
+            self.buffer.set_line_ending(ending);
+            self.buffer.mark_unsaved();
+        }
+
+        changes
     }
 
     /// See [`LARGE_FILE_BYTES`].

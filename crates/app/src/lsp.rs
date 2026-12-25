@@ -312,6 +312,7 @@ impl Ide {
         for (path, changes) in edited {
             self.breakpoints_follow(&path, &changes);
             self.bookmarks_follow(&path, &changes);
+            self.edits_follow(&path, &changes);
             self.hints_follow(&path, &changes);
             self.tokens_follow(&path, &changes);
             self.coverage_forget(&path);

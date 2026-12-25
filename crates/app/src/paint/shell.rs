@@ -217,40 +217,64 @@ fn paint_status(ide: &Ide, painter: &mut Painter, bar: Rect) {
 
     let point = document.rope().offset_to_point(view.selections.primary().head);
     let carets = view.selections.len();
-    let mut parts = vec![format!("{}:{}", point.line + 1, point.column + 1)];
+    let mut parts = vec![StatusPart::text(format!("{}:{}", point.line + 1, point.column + 1))];
 
     if carets > 1 {
-        parts.push(format!("{carets} carets"));
+        parts.push(StatusPart::text(format!("{carets} carets")));
     }
 
-    parts.extend(ide.vcs_branch_label().map(|branch| format!("\u{2442} {branch}")));
-    parts.push(document.buffer().line_ending().as_str().replace("\r\n", "CRLF").replace('\n', "LF"));
-    let encoding = document.encoding.name();
-    let before_encoding = parts.join(GAP);
-    parts.push(encoding.to_string());
-    parts.push(ide.language_label());
+    parts.extend(ide.vcs_branch_label().map(|branch| StatusPart::text(format!("\u{2442} {branch}"))));
+    parts.extend(file_parts(document));
+    let dialect = document.lexical().is_some_and(|lexical| lexical.sql_dialect().is_some());
+    parts.push(StatusPart { text: ide.language_label(), button: dialect.then_some(("sql.select_dialect", "SQL dialect")) });
 
     match &ide.focus {
-        Focus::Tree => parts.push("focus: Project".to_string()),
-        Focus::Panel(id) => parts.push(format!("focus: {}", Ide::panel_title(id))),
+        Focus::Tree => parts.push(StatusPart::text("focus: Project".to_string())),
+        Focus::Panel(id) => parts.push(StatusPart::text(format!("focus: {}", Ide::panel_title(id)))),
         Focus::Editor | Focus::Popup => {}
     }
 
-    let text = parts.join(GAP);
+    paint_parts(painter, (bar, right), &parts);
+}
+
+/// A piece of the status bar; as a button it runs a command and says
+/// what it is about.
+struct StatusPart {
+    text: String,
+    button: Option<(&'static str, &'static str)>,
+}
+
+impl StatusPart {
+    fn text(text: String) -> Self {
+        Self { text, button: None }
+    }
+}
+
+/// How the file is indented and stored.
+fn file_parts(document: &aide_editor::Document) -> [StatusPart; 3] {
+    [
+        StatusPart { text: document.settings.indent().label(), button: Some(("file.select_indentation", "Indentation")) },
+        StatusPart { text: document.buffer().line_ending().name().to_string(), button: Some(("file.select_line_ending", "Line endings")) },
+        StatusPart { text: document.encoding.name().to_string(), button: Some(("file.select_encoding", "Encoding")) },
+    ]
+}
+
+fn paint_parts(painter: &mut Painter, (bar, right): (Rect, f32), parts: &[StatusPart]) {
+    let text = parts.iter().map(|part| part.text.as_str()).collect::<Vec<_>>().join(GAP);
     let x = right - painter.ui_width(&text);
     painter.ui_text(bar, x, &text, painter.theme.text_dim);
     painter.scene.node("status-position", &text, bar);
+    let mut end = 0;
 
-    // The encoding is a button: it chooses another one.
-    let at = x + painter.ui_width(&format!("{before_encoding}{GAP}"));
-    let cell = Rect::new(at - 6.0, bar.y, painter.ui_width(encoding) + 12.0, bar.h);
-    painter.widget(cell, Target::Command("file.select_encoding".into()), "button", &format!("Encoding: {encoding}"));
+    for part in parts {
+        end += part.text.len();
 
-    // The language of an SQL file is a button: it chooses the dialect.
-    if document.lexical().is_some_and(|lexical| lexical.sql_dialect().is_some()) {
-        let label = ide.language_label();
-        let at = x + painter.ui_width(&text) - painter.ui_width(&label);
-        let cell = Rect::new(at - 6.0, bar.y, painter.ui_width(&label) + 12.0, bar.h);
-        painter.widget(cell, Target::Command("sql.select_dialect".into()), "button", &format!("SQL dialect: {label}"));
+        if let Some((command, about)) = part.button {
+            let (at, width) = (x + painter.ui_width(&text[..end]), painter.ui_width(&part.text));
+            let cell = Rect::new(at - width - 6.0, bar.y, width + 12.0, bar.h);
+            painter.widget(cell, Target::Command(command.into()), "button", &format!("{about}: {}", part.text));
+        }
+
+        end += GAP.len();
     }
 }

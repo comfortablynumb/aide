@@ -1,5 +1,6 @@
 use crate::editorconfig::EditorConfig;
 use crate::error::WorkspaceError;
+use crate::indent::Indent;
 use crate::language::{IndentStyle, LanguageConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -9,6 +10,8 @@ use std::collections::BTreeMap;
 pub struct EditorSettings {
     pub indent_style: IndentStyle,
     pub indent_width: usize,
+    /// Indent a file the way its text is.
+    pub detect_indentation: bool,
     pub rulers: Vec<usize>,
     pub trim_trailing_whitespace: bool,
     pub insert_final_newline: bool,
@@ -44,6 +47,7 @@ impl Default for EditorSettings {
         Self {
             indent_style: IndentStyle::Spaces,
             indent_width: 4,
+            detect_indentation: true,
             rulers: Vec::new(),
             trim_trailing_whitespace: false,
             insert_final_newline: true,
@@ -69,10 +73,11 @@ impl Default for EditorSettings {
 impl EditorSettings {
     /// One indentation step as text.
     pub fn indent_unit(&self) -> String {
-        match self.indent_style {
-            IndentStyle::Tabs => "\t".to_string(),
-            IndentStyle::Spaces => " ".repeat(self.indent_width),
-        }
+        self.indent().fill(self.indent_width)
+    }
+
+    pub fn indent(&self) -> Indent {
+        Indent { style: self.indent_style, width: self.indent_width }
     }
 }
 
@@ -81,6 +86,7 @@ impl EditorSettings {
 pub struct SettingsPatch {
     pub indent_style: Option<IndentStyle>,
     pub indent_width: Option<usize>,
+    pub detect_indentation: Option<bool>,
     pub rulers: Option<Vec<usize>>,
     pub trim_trailing_whitespace: Option<bool>,
     pub insert_final_newline: Option<bool>,
@@ -122,6 +128,7 @@ impl SettingsPatch {
             [
                 indent_style,
                 indent_width,
+                detect_indentation,
                 rulers,
                 trim_trailing_whitespace,
                 insert_final_newline,
@@ -151,6 +158,7 @@ impl SettingsPatch {
             [
                 indent_style,
                 indent_width,
+                detect_indentation,
                 rulers,
                 trim_trailing_whitespace,
                 insert_final_newline,
@@ -360,6 +368,13 @@ impl SettingsLayers {
         self.project.editor.apply_to(&mut settings);
         apply_language_patch(&self.project, name, &mut settings);
         settings
+    }
+
+    /// Whether the project itself says how the file is indented.
+    pub fn project_sets_indent(&self, path: &str, language: &str) -> bool {
+        let sets = |patch: &SettingsPatch| patch.indent_style.is_some() || patch.indent_width.is_some();
+        let editorconfig = self.editorconfig.as_ref().is_some_and(|config| sets(&config.patch_for(path)));
+        editorconfig || sets(&self.project.editor) || self.project.language.get(language).is_some_and(sets)
     }
 }
 

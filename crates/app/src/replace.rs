@@ -4,6 +4,8 @@
 use crate::find::Query;
 use crate::ide::Ide;
 use crate::popup::PopupMode;
+use crate::settle::Settle;
+use crate::tabs::DocId;
 use aide_editor::EditorAction;
 use aide_text::{Edit, Selection, SelectionSet};
 use regex::{Captures, Regex};
@@ -14,6 +16,28 @@ pub struct FindMarks {
     /// How many there were when they were last looked for; `None` in a
     /// file too large to count in at every key.
     pub count: Option<usize>,
+    /// The lines they are on, for the scroll bar, and the text these were
+    /// looked for in.
+    pub lines: Vec<u32>,
+    source: Option<(DocId, u64)>,
+    pub(crate) settle: Settle,
+}
+
+/// Counts the matches in `text` and finds the lines they begin on.
+fn look_for(pattern: &Regex, text: &str) -> (usize, Vec<u32>) {
+    let (mut count, mut lines, mut line, mut seen) = (0, Vec::new(), 0, 0);
+
+    for hit in pattern.find_iter(text).filter(|hit| !hit.is_empty()) {
+        line += text[seen..hit.start()].matches('\n').count() as u32;
+        seen = hit.start();
+        count += 1;
+
+        if lines.last() != Some(&line) {
+            lines.push(line);
+        }
+    }
+
+    (count, lines)
 }
 
 /// What goes in place of a match; in a regular expression `$1` stands
@@ -40,12 +64,37 @@ impl Ide {
 
     pub(crate) fn mark_matches(&mut self, query: &Query) {
         let pattern = query.compile().ok().filter(|_| !query.text.is_empty());
-        let document = self.editors.active_document().filter(|document| !document.is_large());
-        self.find.marks = pattern.map(|pattern| {
-            let count = document.map(|document| pattern.find_iter(&document.rope().to_string()).filter(|hit| !hit.is_empty()).count());
-            FindMarks { pattern, count }
-        });
+        self.find.marks = pattern.map(|pattern| FindMarks { pattern, count: None, lines: Vec::new(), source: None, settle: Settle::default() });
+        self.refresh_marks();
         self.request_redraw();
+    }
+
+    /// Looks for the marked matches again when another text is in view;
+    /// while somebody types, once they pause.
+    pub(crate) fn refresh_marks(&mut self) {
+        let now = self.services.clock.now_ms();
+        let active = self.editors.active.and_then(|index| Some((self.editors.tabs.get(index)?.doc, self.editors.document(index)?)));
+        let source = active.map(|(doc, document)| (doc, document.buffer().version()));
+        let Some(marks) = self.find.marks.as_mut() else {
+            return;
+        };
+
+        if marks.source == source {
+            return marks.settle.done();
+        }
+
+        if let Some(((known, _), (doc, version))) = marks.source.zip(source) {
+            if known == doc && marks.settle.waits(version, now) {
+                return;
+            }
+        }
+
+        let text = active.filter(|(_, document)| !document.is_large()).map(|(_, document)| document.rope().to_string());
+        let found = text.map(|text| look_for(&marks.pattern, &text));
+        marks.count = found.as_ref().map(|(count, _)| *count);
+        marks.lines = found.map(|(_, lines)| lines).unwrap_or_default();
+        marks.source = source;
+        marks.settle.done();
     }
 
     /// `12 matches`, for the find prompts.

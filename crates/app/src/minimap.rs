@@ -4,6 +4,7 @@
 
 use crate::ide::Ide;
 use crate::prefs::Pref;
+use crate::settle::Settle;
 use crate::tabs::DocId;
 use crate::target::Target;
 use aide_editor::{display_line_prefix, Document, Folds};
@@ -20,8 +21,6 @@ const PITCH: usize = 3;
 const INK_ROWS: usize = 2;
 const INK: u8 = 150;
 const ROW_BYTES: usize = WIDTH as usize * 4;
-/// While somebody types it waits for this long a pause.
-const SETTLE_MS: u64 = 300;
 
 /// How the lines of a file are spread over the minimap.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -77,10 +76,7 @@ struct Drawn {
 #[derive(Debug, Default)]
 pub struct Minimap {
     drawn: Option<Drawn>,
-    /// The version of the text seen last, and when it was new.
-    edited: Option<(u64, u64)>,
-    /// When it is to be drawn again, while somebody types.
-    due: Option<u64>,
+    settle: Settle,
 }
 
 impl Minimap {
@@ -166,7 +162,8 @@ impl Ide {
 
     /// Draws the minimap anew if what it shows has changed.
     pub(crate) fn update_minimap(&mut self) {
-        self.editors.minimap.due = None;
+        let now = self.services.clock.now_ms();
+        self.editors.minimap.settle.done();
         let shown = self.minimap_spread().filter(|_| !self.editors_covered());
         let Some((spread, source)) = shown.zip(self.minimap_source()) else {
             self.editors.minimap.drawn = None;
@@ -179,7 +176,8 @@ impl Ide {
         }
 
         // Every key changes the text: it is drawn when they pause.
-        if old.is_some_and(|old| old.source.doc == source.doc && old.source.version != source.version) && self.minimap_waits(source.version) {
+        if old.is_some_and(|old| old.source.doc == source.doc && old.source.version != source.version) && self.editors.minimap.settle.waits(source.version, now)
+        {
             return;
         }
 
@@ -191,27 +189,16 @@ impl Ide {
         self.editors.minimap.drawn = picture.map(|picture| Drawn { source, first: spread.first, count: spread.count, picture: Arc::new(picture) });
     }
 
-    /// Notes that the text changed; true while it changed just now.
-    fn minimap_waits(&mut self, version: u64) -> bool {
+    /// How long until the minimap is to be drawn again, or the marks of
+    /// a search are to be looked for again.
+    pub(crate) fn overview_wait(&self) -> Option<u64> {
         let now = self.services.clock.now_ms();
-        let minimap = &mut self.editors.minimap;
-        let since = match minimap.edited {
-            Some((known, since)) if known == version => since,
-            _ => now,
-        };
-        minimap.edited = Some((version, since));
-        let due = since + SETTLE_MS;
-        minimap.due = (now < due).then_some(due);
-        minimap.due.is_some()
+        let marks = self.find.marks.as_ref().and_then(|marks| marks.settle.wait(now));
+        self.editors.minimap.settle.wait(now).into_iter().chain(marks).min()
     }
 
-    /// How long until the minimap is to be drawn again.
-    pub(crate) fn minimap_wait(&self) -> Option<u64> {
-        self.editors.minimap.due.map(|due| due.saturating_sub(self.services.clock.now_ms()))
-    }
-
-    pub(crate) fn minimap_tick(&mut self) {
-        if self.minimap_wait() == Some(0) {
+    pub(crate) fn overview_tick(&mut self) {
+        if self.overview_wait() == Some(0) {
             self.request_redraw();
         }
     }
@@ -293,10 +280,10 @@ mod tests {
         assert_eq!(picture(&ide), first, "the caret is not in it");
         ide.edit(EditorAction::Insert("x".into()));
         ide.paint();
-        assert_eq!((picture(&ide), ide.minimap_wait()), (first, Some(SETTLE_MS)));
-        clock.advance_ms(SETTLE_MS);
+        assert_eq!((picture(&ide), ide.overview_wait()), (first, Some(300)));
+        clock.advance_ms(300);
         ide.paint();
-        assert!(picture(&ide) != first && ide.minimap_wait().is_none());
+        assert!(picture(&ide) != first && ide.overview_wait().is_none());
         assert_eq!(ide.scene.pictures.len(), 1);
     }
 

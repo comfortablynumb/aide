@@ -1,10 +1,11 @@
 //! Where the caret was: going back and forward between places, the files
 //! used last, and tabs that were closed.
 
+use crate::debug::shift_line;
 use crate::ide::Ide;
 use crate::popup::{PopupAction, PopupItem};
 use crate::run::Location;
-use aide_text::RopeExt;
+use aide_text::{Change, RopeExt};
 use aide_workspace::{file_name_of, fuzzy_score, relative_to};
 
 /// How many places, files and closed tabs are remembered.
@@ -21,6 +22,10 @@ pub struct History {
     /// Files, the one used last first.
     recent: Vec<String>,
     closed: Vec<Location>,
+    /// Where the text was changed, the latest last.
+    edits: Vec<Location>,
+    /// The one of them gone to last.
+    edit_shown: Option<usize>,
     /// Set while the history itself moves the caret.
     moving: bool,
 }
@@ -52,6 +57,13 @@ impl History {
     pub(crate) fn clear_places(&mut self) {
         self.back.clear();
         self.forward.clear();
+        self.edits.clear();
+    }
+
+    fn note_edit(&mut self, place: Location) {
+        self.edits.retain(|edit| edit.path != place.path || edit.line.abs_diff(place.line) >= NEAR_LINES);
+        push(&mut self.edits, place);
+        self.edit_shown = None;
     }
 }
 
@@ -107,6 +119,43 @@ impl Ide {
         false
     }
 
+    /// Keeps the places of the edits right, and notes that the active file
+    /// was changed. Reading a file again from disk is no edit.
+    pub(crate) fn edits_follow(&mut self, path: &str, changes: &[Change]) {
+        for edit in self.history.edits.iter_mut().filter(|edit| edit.path == path) {
+            edit.line = changes.iter().fold(edit.line, shift_line);
+        }
+
+        let document = self.editors.active_document().filter(|document| document.path.as_deref() == Some(path) && document.buffer().is_dirty());
+
+        if let Some((document, change)) = document.zip(changes.last()) {
+            let point = document.rope().offset_to_point(document.rope().clamp_offset(change.new_end_char));
+            self.history.note_edit(Location { path: path.to_string(), line: point.line + 1, column: point.column + 1 });
+        }
+    }
+
+    /// Goes to where the text was changed last; from there, to the change
+    /// before.
+    pub fn go_to_last_edit(&mut self) -> Result<(), String> {
+        self.lsp_sync();
+        let here = self.place();
+        let is_here = |edit: &Location| here.as_ref().is_some_and(|here| here.path == edit.path && here.line == edit.line);
+        let shown = self.history.edit_shown.filter(|index| self.history.edits.get(*index).is_some_and(is_here));
+        // Nobody needs to be taken to where they are.
+        let last = self.history.edits.len().checked_sub(1);
+        let from = shown.or(last.filter(|index| is_here(&self.history.edits[*index])));
+        let index = from.map_or(last, |index| index.checked_sub(1)).ok_or("there is no earlier edit")?;
+        let place = self.history.edits[index].clone();
+
+        if let Err(error) = self.open_location(&place) {
+            self.history.edits.remove(index);
+            return Err(error.to_string());
+        }
+
+        self.history.edit_shown = Some(index);
+        Ok(())
+    }
+
     /// Remembers a tab that is about to be closed.
     pub(crate) fn leave_tab(&mut self, index: usize) {
         if let Some(place) = self.place_in(index).filter(|_| !self.editors.shares_document(index)) {
@@ -148,6 +197,7 @@ impl Ide {
 mod tests {
     use super::*;
     use crate::services::test_services;
+    use aide_editor::EditorAction;
     use aide_workspace::MemoryFs;
 
     fn ide() -> Ide {
@@ -182,6 +232,32 @@ mod tests {
         ide.go_in_history(false);
         jump(&mut ide, "/w/c.txt", 1);
         assert!(!ide.go_in_history(true), "a new jump ends the way forward");
+    }
+
+    #[test]
+    fn goes_to_the_last_edit_and_the_ones_before() {
+        let mut ide = ide();
+        assert!(ide.go_to_last_edit().is_err());
+        let type_at = |ide: &mut Ide, path: &str, line: usize, text: &str| {
+            jump(ide, path, line);
+            ide.edit(EditorAction::Insert(text.into()));
+            ide.tick();
+        };
+        type_at(&mut ide, "/w/a.txt", 50, "x");
+        type_at(&mut ide, "/w/b.txt", 20, "y");
+        type_at(&mut ide, "/w/b.txt", 21, "z");
+        type_at(&mut ide, "/w/a.txt", 5, "new\n");
+        jump(&mut ide, "/w/c.txt", 1);
+        ide.go_to_last_edit().unwrap();
+        assert_eq!(at(&ide), ("/w/a.txt".to_string(), 6));
+        ide.go_to_last_edit().unwrap();
+        assert_eq!(at(&ide), ("/w/b.txt".to_string(), 21), "edits near each other are one place");
+        ide.go_to_last_edit().unwrap();
+        assert_eq!(at(&ide), ("/w/a.txt".to_string(), 51), "a line was added above");
+        assert!(ide.go_to_last_edit().is_err());
+        jump(&mut ide, "/w/c.txt", 1);
+        ide.go_to_last_edit().unwrap();
+        assert_eq!(at(&ide).1, 6, "from elsewhere it begins with the last one again");
     }
 
     #[test]

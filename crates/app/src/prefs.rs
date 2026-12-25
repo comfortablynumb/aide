@@ -276,7 +276,7 @@ impl Ide {
             let settings = self.settings.resolve(&path, self.languages.config_for_path(&path));
 
             if let Some((document, _)) = self.editors.pair_mut(index) {
-                document.settings = settings;
+                document.set_settings(settings);
             }
         }
 

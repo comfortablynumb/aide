@@ -21,7 +21,7 @@ pub struct DialogSpec {
 }
 
 pub(crate) struct DialogWindow {
-    window: Arc<Window>,
+    pub(crate) window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     surface_config: wgpu::SurfaceConfiguration,
     cursor: Point,

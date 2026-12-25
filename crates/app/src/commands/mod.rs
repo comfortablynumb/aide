@@ -11,6 +11,7 @@ mod debug_ui;
 mod dev;
 mod editor;
 mod file;
+mod file_format;
 mod find;
 mod form;
 mod git_change;
@@ -51,6 +52,7 @@ pub fn build_registry() -> Registry<Ide> {
     editor::register(&mut registry);
     view::register(&mut registry);
     file::register(&mut registry);
+    file_format::register(&mut registry);
     search::register(&mut registry);
     window::register(&mut registry);
     workspace::register(&mut registry);

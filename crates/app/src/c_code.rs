@@ -9,7 +9,7 @@ use crate::run::Location;
 use aide_lang_c::{new_pair, outline, Function, Outline};
 use aide_syntax::parse_rope;
 use aide_text::{Edit, Rope, RopeExt};
-use aide_workspace::{extension_of, file_name_of, parent_of, IndentStyle};
+use aide_workspace::{extension_of, file_name_of, parent_of};
 
 const HEADERS: [&str; 4] = ["h", "hpp", "hh", "hxx"];
 const SOURCES: [&str; 5] = ["c", "cpp", "cc", "cxx", "m"];
@@ -177,12 +177,7 @@ impl Ide {
 
     /// One level of indentation in the file at hand.
     fn c_indent(&self) -> String {
-        let settings = self.editors.active_document().map(|document| document.settings.clone()).unwrap_or_default();
-
-        match settings.indent_style {
-            IndentStyle::Tabs => "\t".to_string(),
-            IndentStyle::Spaces => " ".repeat(settings.indent_width),
-        }
+        self.editors.active_document().map(|document| document.settings.indent_unit()).unwrap_or_default()
     }
 
     fn plan_declaration(&self) -> Result<Insertion, String> {
