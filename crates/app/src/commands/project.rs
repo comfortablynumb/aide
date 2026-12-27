@@ -9,7 +9,15 @@ use aide_ui::{DockSide, Point};
 
 type Action = fn(&mut Ide) -> Result<(), String>;
 
-const COMMANDS: [(&str, &str, Action); 11] = [
+const SHOW: &str = if cfg!(windows) {
+    "Project: Show in Explorer"
+} else if cfg!(target_os = "macos") {
+    "Project: Reveal in Finder"
+} else {
+    "Project: Show in File Manager"
+};
+
+const COMMANDS: [(&str, &str, Action); 12] = [
     ("project.new_file", "Project: New File...", |ide| ide.prompt_tree(PopupMode::NewFile)),
     ("project.new_folder", "Project: New Folder...", |ide| ide.prompt_tree(PopupMode::NewFolder)),
     ("project.rename", "Project: Rename...", |ide| ide.prompt_tree(PopupMode::RenamePath)),
@@ -21,6 +29,7 @@ const COMMANDS: [(&str, &str, Action); 11] = [
     ("project.copy_path", "Project: Copy Path", |ide| ide.copy_tree_path(false).map(|path| ide.set_status(format!("Copied {path}")))),
     ("project.copy_relative_path", "Project: Copy Relative Path", |ide| ide.copy_tree_path(true).map(|path| ide.set_status(format!("Copied {path}")))),
     ("project.open_in_terminal", "Project: Open in Terminal", open_in_terminal),
+    ("project.show_in_folder", SHOW, |ide| ide.show_selected_in_folder()),
 ];
 
 pub fn register(registry: &mut Registry<Ide>) {
@@ -34,6 +43,10 @@ pub fn register(registry: &mut Registry<Ide>) {
     }
 
     register_open(registry);
+    let to_folder = "Moves a file or folder of the project into another folder of it, as dragging it there does. #include lines that name it are corrected.";
+    registry.add(ToolSpec::new("project.move", Level::Edit, to_folder), |ide: &mut Ide, args: MoveArgs| {
+        ide.move_to_folder(&args.path, &args.folder).map_err(ToolError::failed)
+    });
     let menu = ToolSpec::new("project.context_menu", Level::Edit, "Opens the context menu of the row selected in the Project tree.")
         .command("Project: Show Context Menu");
     registry.add(menu, |ide: &mut Ide, _: NoArgs| {
@@ -42,6 +55,14 @@ pub fn register(registry: &mut Registry<Ide>) {
         ide.open_tree_menu(Point::new(panel.x + 60.0, panel.y + 60.0), selected);
         Ok(())
     });
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct MoveArgs {
+    /// What to move.
+    path: String,
+    /// The folder it goes to.
+    folder: String,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]

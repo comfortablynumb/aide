@@ -1,0 +1,18 @@
+[language]
+name = "cpp"
+extensions = ["cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h++", "ipp", "inl", "tpp", "cppm", "ixx"]
+grammar = "tree-sitter-cpp"
+lsp = "clangd"
+
+[indent]
+style = "spaces"
+width = 4
+
+[format]
+on_save = false
+
+[editor]
+rulers = [100]
+trim_trailing_whitespace = true
+comment_line = "//"
+auto_pairs = ["()", "[]", "{}", "\"\"", "''"]

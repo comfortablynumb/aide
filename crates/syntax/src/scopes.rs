@@ -25,6 +25,8 @@ fn kind_of(node: &str) -> Option<&'static str> {
         "mod_item" => "module",
         "impl_item" => "impl",
         "trait_item" => "trait",
+        "namespace_definition" => "namespace",
+        "class_specifier" => "class",
         "struct_item" | "struct_specifier" => "struct",
         "enum_item" | "enum_specifier" => "enum",
         "union_item" | "union_specifier" => "union",
@@ -40,7 +42,7 @@ fn kind_of(node: &str) -> Option<&'static str> {
 fn declared<'a>(node: Node<'a>) -> Option<Node<'a>> {
     let mut at = node.child_by_field_name("declarator")?;
 
-    while !at.kind().ends_with("identifier") {
+    while !at.kind().ends_with("identifier") && !matches!(at.kind(), "destructor_name" | "operator_name") {
         at = at.child_by_field_name("declarator").or_else(|| at.named_child(0))?;
     }
 
@@ -73,7 +75,7 @@ fn scope_of(node: Node, rope: &Rope) -> Option<NamedScope> {
             field("type").filter(|kind| kind.child_by_field_name("body").is_some() && kind.child_by_field_name("name").is_none())?;
             (text_of(declared(node)?, rope), node.start_position().row)
         }
-        "struct_specifier" | "enum_specifier" | "union_specifier" => {
+        "struct_specifier" | "enum_specifier" | "union_specifier" | "class_specifier" => {
             field("body")?;
             field("name").map(|name| (text_of(name, rope), name.start_position().row))?
         }

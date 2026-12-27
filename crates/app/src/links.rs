@@ -14,6 +14,14 @@ pub struct LinkState {
     held: bool,
     /// The chars of the name in the active file.
     pub(crate) name: Option<Range<usize>>,
+    /// The path or address in a terminal.
+    pub(crate) term: Option<crate::term_links::TermLink>,
+}
+
+impl LinkState {
+    pub fn is_held(&self) -> bool {
+        self.held
+    }
 }
 
 impl Ide {
@@ -29,16 +37,18 @@ impl Ide {
     /// it changed.
     pub(crate) fn refresh_link(&mut self) -> bool {
         let now = if self.input.link.held { self.name_under_mouse() } else { None };
-        let changed = now != self.input.link.name;
+        let term = if self.input.link.held { self.term_link() } else { None };
+        let changed = now != self.input.link.name || term != self.input.link.term;
         self.input.link.name = now;
+        self.input.link.term = term;
         changed
     }
 
     /// A name in a language whose server can say where it is defined.
-    fn name_under_mouse(&self) -> Option<Range<usize>> {
+    pub(crate) fn name_under_mouse(&self) -> Option<Range<usize>> {
         let position = self.input.pointer.filter(|position| self.target_at(*position) == Some(Target::EditorText))?;
         let document = self.editors.active_document()?;
-        let served = document.language.as_deref().and_then(|language| self.languages.entry(language)).is_some_and(|entry| entry.support.server().is_some());
+        let served = document.language.as_deref().and_then(|language| self.languages.support(language)).is_some_and(|support| support.server().is_some());
         let (tree, rope) = (document.tree().filter(|_| served)?, document.rope());
         let corner = self.editor_corner_at(position)?;
         let width = aide_editor::visual_column(&rope.line_text(corner.line), usize::MAX, document.settings.indent_width.max(1));
@@ -91,5 +101,19 @@ mod tests {
         assert_eq!(ide.input.link.name, Some(5..16), "the name in the file shown now");
         ide.handle_input(InputEvent::Focus(false));
         assert_eq!(ide.input.link.name, None, "another window has the keyboard");
+    }
+
+    #[test]
+    fn c_and_cpp_share_one_clangd() {
+        use aide_process::{MockProcessHost, MockRun};
+        let host = std::sync::Arc::new(MockProcessHost::new().installed("clangd").on("clangd", MockRun::ok("")));
+        let fs = aide_workspace::MemoryFs::new().with_file("/w/a.c", "int a;").with_file("/w/b.cpp", "int b;");
+        let mut services = crate::services::test_services(fs);
+        services.processes = host.clone();
+        let mut ide = Ide::new(services);
+        ide.open_folder("/w").unwrap();
+        ide.open_file("/w/a.c").unwrap();
+        ide.open_file("/w/b.cpp").unwrap();
+        assert_eq!(host.displayed_runs().iter().filter(|run| run.starts_with("clangd")).count(), 1);
     }
 }

@@ -52,7 +52,7 @@ fn line_edits(text: &str, pattern: &Regex, with: (&Query, &str)) -> Vec<(Range<u
     edits
 }
 
-fn with_edits(text: &str, edits: &[(Range<usize>, String)]) -> String {
+pub(crate) fn with_edits(text: &str, edits: &[(Range<usize>, String)]) -> String {
     let mut result = String::with_capacity(text.len());
     let mut at = 0;
 

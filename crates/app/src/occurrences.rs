@@ -63,7 +63,7 @@ impl Ide {
         let (path, language) = (document.path.as_ref()?, document.language.as_deref()?);
         let caret = view.selections.primary().head;
         let single = self.focus == Focus::Editor && view.selections.len() == 1 && view.selections.primary().is_empty();
-        let asks = single && !document.is_large() && self.lsp.is_ready(language) && !self.lsp.occurrences.unsupported.contains(language);
+        let asks = single && !document.is_large() && self.lsp.is_ready(language) && !self.lsp.occurrences.unsupported.contains(self.lsp.host_of(language));
         let rope = document.rope();
         let on_name = || [Some(caret), caret.checked_sub(1)].into_iter().flatten().any(|at| rope.char_at(at).is_some_and(is_word_char));
         (asks && on_name()).then(|| Spot { path: path.clone(), version: document.buffer().version(), caret })

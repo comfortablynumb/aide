@@ -6,7 +6,7 @@ use crate::popup::{Popup, PopupMode};
 use crate::text_field::TextField;
 use aide_workspace::{copy_tree, extension_of, file_name_of, free_path, parent_of, relative_to, FileKind, ScanEntry, TRASH_NAME};
 
-/// Whether a file holds C: its own, not C++.
+/// Whether a file can hold C; a header may be one of C++.
 pub(crate) fn is_c_file(path: &str) -> bool {
     matches!(extension_of(path).as_str(), "c" | "h")
 }
@@ -143,26 +143,36 @@ impl Ide {
         let from = self.tree_entry()?;
         let folder = parent_of(&from).unwrap_or_default().to_string();
         let to = self.new_path(&folder, name)?;
-        let is_folder = self.is_folder(&from);
-        self.services.fs.rename(&from, &to).map_err(|error| error.to_string())?;
+        self.move_path(&from, &to)?;
+        Ok(to)
+    }
+
+    /// Moves a file or folder on disk. Open editors, the tree and the
+    /// includes that name it follow.
+    pub(crate) fn relocate(&mut self, from: &str, to: &str) -> Result<(), String> {
+        let is_folder = self.is_folder(from);
         let inside = format!("{from}/");
+        let moved = self.workspace.iter().flat_map(|workspace| workspace.index.files().filter(|path| *path == from || path.starts_with(&inside)));
+        let moved: Vec<String> = moved.map(str::to_string).collect();
+        self.services.fs.rename(from, to).map_err(|error| error.to_string())?;
 
         for index in self.editors.document_tabs() {
             let Some((document, _)) = self.editors.pair_mut(index) else {
                 continue;
             };
-            let moved = document.path.as_ref().and_then(|path| match path == &from {
-                true => Some(to.clone()),
-                false => path.strip_prefix(&inside).map(|rest| format!("{to}/{rest}")),
-            });
-
-            if moved.is_some() {
-                document.path = moved;
-            }
+            let Some(old) = document.path.clone().filter(|path| path == from || path.starts_with(&inside)) else {
+                continue;
+            };
+            let language = document.language.clone();
+            document.path = Some(format!("{to}{}", &old[from.len()..]));
+            // The server knows the file by its path.
+            self.lsp_closed(&old, language.as_deref());
+            self.lsp_open(index);
         }
 
-        self.tree_changed(Some(&from), Some((&to, is_folder)));
-        Ok(to)
+        self.tree_changed(Some(from), Some((to, is_folder)));
+        self.follow_includes((from, to), moved);
+        Ok(())
     }
 
     /// Takes a file or folder away from where it is on disk. Nothing is
@@ -229,6 +239,11 @@ impl Ide {
         Ok(text)
     }
 
+    /// Shows the selected row in the system's file manager.
+    pub fn show_selected_in_folder(&self) -> Result<(), String> {
+        self.services.system.show_in_folder(&self.tree_selection()?)
+    }
+
     /// Brings the file index in line with a change on disk: `removed` and
     /// everything below it leaves, `added` joins and is shown. Only what
     /// changed is read from disk, never the whole project.
@@ -272,6 +287,19 @@ mod tests {
 
     fn select(ide: &mut Ide, path: &str) {
         ide.tree.selected = Some(path.to_string());
+    }
+
+    #[test]
+    fn the_file_manager_shows_the_row_or_the_active_file() {
+        let mut ide = ide();
+        let system = std::sync::Arc::new(crate::services::TestSystem::default());
+        ide.services.system = system.clone();
+        assert!(ide.show_active_in_folder().is_err());
+        select(&mut ide, "/w/src/ui");
+        ide.show_selected_in_folder().unwrap();
+        ide.open_file("/w/notes.md").unwrap();
+        ide.show_active_in_folder().unwrap();
+        assert_eq!(*system.revealed.lock().unwrap(), ["/w/src/ui", "/w/notes.md"]);
     }
 
     #[test]

@@ -25,7 +25,8 @@ impl Outbox for StreamOutbox {
 struct Session {
     server: LanguageServer,
     stream: Arc<JsonStream>,
-    language_id: String,
+    /// The program that runs.
+    command: String,
     /// Distinguishes this session's events from those of one it replaced.
     generation: u64,
 }
@@ -58,6 +59,9 @@ pub struct Usage {
 
 pub struct LspState {
     sessions: BTreeMap<String, Session>,
+    /// Languages served by the session of another one: C++ by that of C,
+    /// or the other way around, whichever was opened first.
+    shared: BTreeMap<String, String>,
     crashes: BTreeMap<String, u32>,
     pub diagnostics: BTreeMap<String, Vec<Problem>>,
     /// Bumped whenever a server publishes diagnostics.
@@ -100,6 +104,7 @@ impl Default for LspState {
         let (outbox, inbox) = channel();
         Self {
             sessions: BTreeMap::new(),
+            shared: BTreeMap::new(),
             crashes: BTreeMap::new(),
             diagnostics: BTreeMap::new(),
             diagnostics_generation: 0,
@@ -135,12 +140,25 @@ impl LspState {
         self.sessions.iter().map(|(language, session)| (language.clone(), session.server.is_ready())).collect()
     }
 
+    /// The language under which the server of `language` runs.
+    pub(crate) fn host_of<'a>(&'a self, language: &'a str) -> &'a str {
+        self.shared.get(language).map_or(language, String::as_str)
+    }
+
+    fn session(&self, language: &str) -> Option<&Session> {
+        self.sessions.get(self.host_of(language))
+    }
+
+    fn session_mut(&mut self, language: &str) -> Option<&mut Session> {
+        self.sessions.get_mut(self.shared.get(language).map_or(language, String::as_str))
+    }
+
     pub fn is_ready(&self, language: &str) -> bool {
-        self.sessions.get(language).is_some_and(|session| session.server.is_ready())
+        self.session(language).is_some_and(|session| session.server.is_ready())
     }
 
     pub fn trigger_characters(&self, language: &str) -> &[String] {
-        self.sessions.get(language).map_or(&[], |session| session.server.trigger_characters())
+        self.session(language).map_or(&[], |session| session.server.trigger_characters())
     }
 
     fn log(&mut self, line: String) {
@@ -152,6 +170,8 @@ impl LspState {
     }
 
     pub fn stop_all(&mut self) {
+        self.shared.clear();
+
         for session in std::mem::take(&mut self.sessions).into_values() {
             session.stream.kill();
         }
@@ -198,13 +218,21 @@ impl Ide {
     /// Starts the language server of `language` unless it runs, is not
     /// installed, or keeps crashing.
     fn ensure_server(&mut self, language: &str) -> bool {
-        if self.lsp.sessions.contains_key(language) {
+        if self.lsp.session(language).is_some() {
             return true;
         }
 
-        let Some(spec) = self.languages.entry(language).and_then(|entry| entry.support.server()) else {
+        let Some(spec) = self.server_spec(language) else {
             return false;
         };
+        let running = self.lsp.sessions.iter().find(|(_, session)| session.command == spec.command).map(|(host, _)| host.clone());
+        self.lsp.shared.remove(language);
+
+        if let Some(host) = running {
+            self.lsp.shared.insert(language.to_string(), host);
+            return true;
+        }
+
         let crashed_out = self.lsp.crashes.get(language).copied().unwrap_or(0) >= MAX_CRASHES;
 
         if crashed_out || self.services.processes.find_program(&spec.command).is_none() {
@@ -222,6 +250,12 @@ impl Ide {
                 return false;
             }
         };
+        self.keep_session(language, (child, root, spec.command));
+        true
+    }
+
+    /// Keeps the server that was started and listens to it.
+    fn keep_session(&mut self, language: &str, (child, root, command): (aide_process::SharedChild, Option<String>, String)) {
         self.lsp.generation += 1;
         let generation = self.lsp.generation;
         let (outbox, waker, name) = (self.lsp.outbox.clone(), self.waker.clone(), language.to_string());
@@ -236,9 +270,12 @@ impl Ide {
             }),
         ));
         let server = LanguageServer::new(Box::new(StreamOutbox(stream.clone())), root.as_deref(), std::process::id());
-        self.lsp.sessions.insert(language.to_string(), Session { server, stream, language_id: spec.language_id, generation });
-        self.set_status(format!("Starting {}…", spec.command));
-        true
+        self.set_status(format!("Starting {command}…"));
+        self.lsp.sessions.insert(language.to_string(), Session { server, stream, command, generation });
+    }
+
+    fn server_spec(&self, language: &str) -> Option<aide_lang::ServerSpec> {
+        self.languages.support(language)?.server()
     }
 
     /// Tells the language server about a newly opened tab.
@@ -253,15 +290,16 @@ impl Ide {
         if self.ensure_server(&language) {
             let text = self.editors.document(index).map(|document| document.buffer().text()).unwrap_or_default();
 
-            if let Some(session) = self.lsp.sessions.get_mut(&language) {
-                let language_id = session.language_id.clone();
+            let language_id = self.server_spec(&language).map(|spec| spec.language_id).unwrap_or_default();
+
+            if let Some(session) = self.lsp.session_mut(&language) {
                 session.server.did_open(&path, &language_id, &text);
             }
         }
     }
 
     pub(crate) fn lsp_saved(&mut self, path: &str, language: Option<&str>) {
-        if let Some(session) = language.and_then(|language| self.lsp.sessions.get_mut(language)) {
+        if let Some(session) = language.and_then(|language| self.lsp.session_mut(language)) {
             session.server.did_save(path);
         }
 
@@ -269,7 +307,7 @@ impl Ide {
     }
 
     pub(crate) fn lsp_closed(&mut self, path: &str, language: Option<&str>) {
-        if let Some(session) = language.and_then(|language| self.lsp.sessions.get_mut(language)) {
+        if let Some(session) = language.and_then(|language| self.lsp.session_mut(language)) {
             session.server.did_close(path);
         }
 
@@ -293,7 +331,7 @@ impl Ide {
 
     /// Sends the edits made since the last call to the language servers.
     pub(crate) fn lsp_sync(&mut self) {
-        let sessions = &mut self.lsp.sessions;
+        let lsp = &mut self.lsp;
         let mut edited = Vec::new();
 
         for document in self.editors.documents_mut() {
@@ -302,7 +340,7 @@ impl Ide {
                 continue;
             };
 
-            if let Some(session) = document.language.as_ref().and_then(|language| sessions.get_mut(language)) {
+            if let Some(session) = document.language.as_ref().and_then(|language| lsp.session_mut(language)) {
                 session.server.did_change(&path, &changes, || document.buffer().text());
             }
 
@@ -327,14 +365,22 @@ impl Ide {
         self.lsp_sync();
         let document = self.editors.document(index)?;
         let (path, language) = (document.path.clone()?, document.language.clone()?);
-        let session = self.lsp.sessions.get_mut(&language).filter(|session| session.server.is_ready())?;
-        let key = (language, session.server.request(request, &path, params));
+        let host = self.lsp.host_of(&language).to_string();
+        let session = self.lsp.sessions.get_mut(&host).filter(|session| session.server.is_ready())?;
+        let key = (host, session.server.request(request, &path, params));
 
         if from_tool {
             self.lsp.tool_requests.insert(key.clone());
         }
 
         Some(key)
+    }
+
+    /// Asks the server of `language` something that is about no tab.
+    pub(crate) fn ask_server(&mut self, language: &str, request: Request, (path, params): (&str, Value)) -> Option<u64> {
+        self.lsp_sync();
+        let session = self.lsp.session_mut(language).filter(|session| session.server.is_ready())?;
+        Some(session.server.request(request, path, params))
     }
 
     /// Applies everything the language servers sent.
@@ -379,13 +425,17 @@ impl Ide {
         self.lsp.diagnostics.clear();
         self.clear_server_views();
         self.set_status(format!("The {language} language server stopped"));
-        let open: Vec<usize> = (0..self.editors.tabs.len())
-            .filter(|index| self.editors.document(*index).is_some_and(|document| document.language.as_deref() == Some(language)))
-            .collect();
+        let open: Vec<usize> =
+            (0..self.editors.tabs.len()).filter(|index| self.editors.document(*index).is_some_and(|document| self.is_served_by(document, language))).collect();
 
         for index in open {
             self.lsp_open(index);
         }
+    }
+
+    /// Whether the server that runs under `host` is the one of a document.
+    pub(crate) fn is_served_by(&self, document: &aide_editor::Document, host: &str) -> bool {
+        document.language.as_deref().is_some_and(|language| self.lsp.host_of(language) == host)
     }
 
     fn lsp_event(&mut self, language: &str, event: LspEvent) {
@@ -452,6 +502,11 @@ impl Ide {
             LspEvent::Failed { pending, message, .. } if crate::calls::is_level(pending.request) => self.calls_failed(pending.id, message),
             LspEvent::Failed { pending, .. } if pending.request == Request::ResolveCompletion => self.import_failed(&pending),
             LspEvent::Message(text) => self.lsp.log(format!("[{language}] {text}")),
+            LspEvent::Failed { pending, .. } if self.hover_answered(&pending, None) => {}
+            LspEvent::Failed { pending, .. } if self.rename_answered(&pending, &[]) => {}
+            LspEvent::Edits { pending, files } if pending.request == Request::RenameFiles => {
+                self.rename_answered(&pending, &files);
+            }
             LspEvent::Failed { message, .. } => self.set_status(message),
             other => self.assist_event(other),
         }

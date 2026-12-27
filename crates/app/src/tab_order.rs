@@ -56,6 +56,7 @@ impl Editors {
 
         let to = if pinned { self.pinned_count() } else { self.pinned_count() - 1 };
         self.tabs[index].pinned = pinned;
+        self.tabs[index].preview = false;
         self.place_tab(index, to);
         to
     }

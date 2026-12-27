@@ -32,10 +32,12 @@ pub enum Reason {
     Agent,
     Git,
     Replaced,
+    /// A file it names got another name.
+    Renamed,
 }
 
 impl Reason {
-    const ALL: [Reason; 5] = [Reason::Saved, Reason::Outside, Reason::Agent, Reason::Git, Reason::Replaced];
+    const ALL: [Reason; 6] = [Reason::Saved, Reason::Outside, Reason::Agent, Reason::Git, Reason::Replaced, Reason::Renamed];
 
     fn name(self) -> &'static str {
         match self {
@@ -44,6 +46,7 @@ impl Reason {
             Reason::Agent => "agent",
             Reason::Git => "git",
             Reason::Replaced => "replaced",
+            Reason::Renamed => "renamed",
         }
     }
 
@@ -54,6 +57,7 @@ impl Reason {
             Reason::Agent => "before an agent changed it",
             Reason::Git => "before a Git command",
             Reason::Replaced => "before Replace in Files",
+            Reason::Renamed => "before it followed a renamed file",
         }
     }
 }

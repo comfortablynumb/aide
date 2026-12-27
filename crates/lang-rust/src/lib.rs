@@ -1,5 +1,9 @@
 //! Built-in Rust language bundle.
 
+mod modules;
+
+pub use modules::{declaring_files, module_name, rename_module};
+
 use aide_lang::{EntryKind, EntryPoint, LanguageSupport, ParsedFile, ServerSpec};
 use aide_syntax::GrammarSource;
 

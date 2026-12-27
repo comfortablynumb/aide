@@ -528,6 +528,7 @@ impl Ide {
     pub fn shutdown(&mut self) {
         self.save_breakpoints();
         self.save_session();
+        self.forget_all_unsaved();
         self.kill_debug();
         self.stop_agent();
         self.stop_terminal();

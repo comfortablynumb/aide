@@ -282,7 +282,10 @@ fn open_initial(ide: &mut Ide, options: &Options) -> Result<(), String> {
             files.insert(0, path.clone());
         }
         Some(folder) => ide.open_folder(folder).map_err(|error| error.to_string())?,
-        None => ide.load_user_settings(),
+        None => {
+            ide.load_user_settings();
+            ide.restore_unsaved();
+        }
     }
 
     for file in &files {

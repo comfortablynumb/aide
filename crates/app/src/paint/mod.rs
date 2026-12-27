@@ -7,6 +7,7 @@ mod conflicts;
 mod debug;
 mod debug_low;
 mod disk_bar;
+mod drag;
 mod editor;
 mod form;
 mod git;
@@ -132,6 +133,7 @@ impl Ide {
     /// What floats over the window: completion, popup, menu, dialog, tip.
     fn paint_floating(&self, painter: &mut Painter) {
         assist::paint(self, painter);
+        drag::paint(self, painter);
 
         if !self.modals.detached {
             popup::paint(self, painter);

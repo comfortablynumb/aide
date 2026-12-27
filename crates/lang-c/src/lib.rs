@@ -1,8 +1,12 @@
-//! Built-in C language bundle.
+//! Built-in C and C++ language bundles.
 
+mod cpp;
 mod functions;
+mod includes;
 
+pub use cpp::CppLanguage;
 pub use functions::{new_pair, outline, Function, Outline};
+pub use includes::Moved;
 
 use aide_lang::{EntryKind, EntryPoint, LanguageSupport, ParsedFile, ServerSpec};
 use aide_syntax::GrammarSource;
@@ -10,6 +14,16 @@ use aide_syntax::GrammarSource;
 const FUNCTIONS: &str = "(function_definition declarator: (function_declarator declarator: (identifier) @name))";
 
 pub struct CLanguage;
+
+/// The `main` function that is defined in a file.
+fn main_of(file: &ParsedFile<'_>) -> Vec<EntryPoint> {
+    let main = |name: &str, line| (name == "main").then(|| EntryPoint { kind: EntryKind::Main, name: name.to_string(), line });
+    file.captures(FUNCTIONS).iter().filter_map(|capture| main(&file.text(capture), capture.start_row)).collect()
+}
+
+fn server_for(language_id: &str) -> ServerSpec {
+    ServerSpec { command: "clangd".into(), args: vec!["--background-index".into()], language_id: language_id.into() }
+}
 
 impl LanguageSupport for CLanguage {
     fn config_toml(&self) -> &'static str {
@@ -21,15 +35,11 @@ impl LanguageSupport for CLanguage {
     }
 
     fn entry_points(&self, file: &ParsedFile<'_>) -> Vec<EntryPoint> {
-        file.captures(FUNCTIONS)
-            .iter()
-            .filter(|capture| file.text(capture) == "main")
-            .map(|capture| EntryPoint { kind: EntryKind::Main, name: "main".to_string(), line: capture.start_row })
-            .collect()
+        main_of(file)
     }
 
     fn server(&self) -> Option<ServerSpec> {
-        Some(ServerSpec { command: "clangd".into(), args: vec!["--background-index".into()], language_id: "c".into() })
+        Some(server_for("c"))
     }
 }
 

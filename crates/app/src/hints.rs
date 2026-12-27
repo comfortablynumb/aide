@@ -148,7 +148,7 @@ impl Ide {
         };
         let language = document.language.clone().unwrap_or_default();
 
-        if !self.hints.refresh.may_ask(path, &language) {
+        if !self.hints.refresh.may_ask(path, self.lsp.host_of(&language)) {
             return;
         }
 

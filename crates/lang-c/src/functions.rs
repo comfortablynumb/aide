@@ -1,4 +1,4 @@
-//! The functions of a C file as they are written, and what the other
+//! The functions of a C or C++ file as they are written, and what the other
 //! half of one looks like: the definition of a declaration, and back.
 
 use aide_syntax::{Node, Tree};
@@ -7,6 +7,7 @@ use aide_text::{Rope, RopeExt};
 /// A function that is declared or defined at the top level of a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Function {
+    /// With the namespaces and classes around it: `app::Shape::area`.
     pub name: String,
     /// Where the name stands, 0-based.
     pub name_at: (usize, usize),
@@ -83,7 +84,7 @@ impl Outline {
 /// Reads the functions of a file, in their order.
 pub fn outline(tree: &Tree, rope: &Rope) -> Outline {
     let mut found = Outline { guard_end: guard_end(tree.root_node()), ..Outline::default() };
-    collect(tree.root_node(), rope, &mut found);
+    collect(tree.root_node(), (rope, ""), &mut found);
     found
 }
 
@@ -91,15 +92,46 @@ fn children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     (0..node.child_count()).filter_map(move |index| node.child(index))
 }
 
-fn collect(parent: Node<'_>, rope: &Rope, found: &mut Outline) {
+/// The names around what is inside a namespace or a class.
+fn inside_of(node: Node<'_>, rope: &Rope, around: &str) -> String {
+    node.child_by_field_name("name").map_or_else(|| around.to_string(), |name| format!("{around}{}::", text(name, rope)))
+}
+
+fn collect(parent: Node<'_>, (rope, around): (&Rope, &str), found: &mut Outline) {
     for node in children(parent) {
         match node.kind() {
-            "function_definition" | "declaration" => found.functions.extend(function(node, rope)),
+            "function_definition" | "declaration" | "field_declaration" => {
+                match node.child_by_field_name("type").filter(|kind| kind.child_by_field_name("body").is_some()) {
+                    Some(class) => collect_inside(class, (rope, around), found),
+                    None => found.functions.extend(function(node, rope).map(|one| Function { name: format!("{around}{}", one.name), ..one })),
+                }
+            }
+            "namespace_definition" | "class_specifier" | "struct_specifier" | "union_specifier" => collect_inside(node, (rope, around), found),
             "preproc_include" => found.last_include = Some(node.start_position().row),
-            "linkage_specification" | "declaration_list" => collect(node, rope, found),
-            kind if kind.starts_with("preproc_") => collect(node, rope, found),
+            "linkage_specification" | "declaration_list" | "template_declaration" => collect(node, (rope, around), found),
+            kind if kind.starts_with("preproc_") => collect(node, (rope, around), found),
             _ => {}
         }
+    }
+}
+
+fn collect_inside(block: Node<'_>, (rope, around): (&Rope, &str), found: &mut Outline) {
+    if let Some(body) = block.child_by_field_name("body") {
+        collect(body, (rope, &inside_of(block, rope, around)), found);
+    }
+}
+
+/// What the name of a function can be: a plain one, that of a method, or
+/// one with its class in front.
+fn is_function_name(node: Node<'_>) -> bool {
+    matches!(node.kind(), "identifier" | "field_identifier" | "qualified_identifier" | "destructor_name" | "operator_name")
+}
+
+/// The last part of a name: `area` of `app::Shape::area`.
+fn last_part(name: Node<'_>) -> Node<'_> {
+    match name.child_by_field_name("name").filter(|_| name.kind() == "qualified_identifier") {
+        Some(inner) => last_part(inner),
+        None => name,
     }
 }
 
@@ -119,16 +151,16 @@ fn function(node: Node<'_>, rope: &Rope) -> Option<Function> {
     let mut declarator = node.child_by_field_name("declarator")?;
     let mut is_pointer = false;
 
-    while declarator.kind() == "pointer_declarator" {
+    while matches!(declarator.kind(), "pointer_declarator" | "reference_declarator") {
         is_pointer = true;
-        declarator = declarator.child_by_field_name("declarator")?;
+        declarator = declarator.child_by_field_name("declarator").or_else(|| declarator.named_child(0))?;
     }
 
-    let name = declarator.child_by_field_name("declarator").filter(|name| declarator.kind() == "function_declarator" && name.kind() == "identifier")?;
+    let name = declarator.child_by_field_name("declarator").filter(|name| declarator.kind() == "function_declarator" && is_function_name(*name))?;
     let parameters = declarator.child_by_field_name("parameters")?;
     let storage: Vec<String> = children(node).filter(|child| child.kind() == "storage_class_specifier").map(|child| text(child, rope)).collect();
     let body = node.child_by_field_name("body");
-    let point = rope.offset_to_point(rope.byte_to_char(name.start_byte()));
+    let point = rope.offset_to_point(rope.byte_to_char(last_part(name).start_byte()));
     let head = |end: String| {
         let text = rope.byte_slice(node.start_byte()..parameters.start_byte()).to_string() + &end;
         text.strip_prefix("extern").map_or(text.clone(), |rest| rest.trim_start().to_string())
@@ -143,7 +175,7 @@ fn function(node: Node<'_>, rope: &Rope) -> Option<Function> {
         brace_below: body.is_some_and(|body| body.start_position().row > parameters.end_position().row),
         head: head(text(parameters, rope)),
         named_head: head(named(parameters, rope)),
-        returns: returned(node.child_by_field_name("type")?, is_pointer, rope),
+        returns: node.child_by_field_name("type").and_then(|kind| returned(kind, is_pointer, rope)),
     })
 }
 

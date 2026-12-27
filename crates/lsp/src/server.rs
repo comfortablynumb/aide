@@ -45,6 +45,8 @@ pub enum Request {
     Subtypes,
     /// The implementations, in place of a type hierarchy.
     Implemented,
+    /// What else changes when a file gets another name.
+    RenameFiles,
 }
 
 impl Request {
@@ -58,6 +60,7 @@ impl Request {
             Request::Symbols => "textDocument/documentSymbol",
             Request::Formatting => "textDocument/formatting",
             Request::Rename => "textDocument/rename",
+            Request::RenameFiles => "workspace/willRenameFiles",
             Request::CodeAction | Request::OrganizeImports => "textDocument/codeAction",
             Request::SignatureHelp => "textDocument/signatureHelp",
             Request::WorkspaceSymbols => "workspace/symbol",
@@ -383,7 +386,7 @@ fn answer(pending: Pending, result: &Value) -> LspEvent {
             let files = vec![FileEdits { path: pending.path.clone(), edits: parse::text_edits(result) }];
             LspEvent::Edits { files, pending }
         }
-        Request::Rename => LspEvent::Edits { files: parse::workspace_edit(result), pending },
+        Request::Rename | Request::RenameFiles => LspEvent::Edits { files: parse::workspace_edit(result), pending },
         Request::CodeAction | Request::OrganizeImports => LspEvent::Actions { actions: parse::code_actions(result), pending },
         Request::SignatureHelp => LspEvent::Signature { info: parse::signature(result), pending },
         Request::WorkspaceSymbols => LspEvent::Symbols { symbols: parse::symbols(result, ""), pending },

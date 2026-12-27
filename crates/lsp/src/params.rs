@@ -46,6 +46,7 @@ pub fn initialize(root: Option<&str>, process_id: u32) -> Value {
                 "workspaceFolders": true,
                 "applyEdit": true,
                 "symbol": {},
+                "fileOperations": { "willRename": true },
                 "workspaceEdit": { "documentChanges": true },
                 "inlayHint": { "refreshSupport": true },
                 "semanticTokens": { "refreshSupport": true },
@@ -61,6 +62,11 @@ pub fn text_document(path: &str) -> Value {
 /// `{ textDocument, position }`, the parameters of most requests.
 pub fn text_document_position(path: &str, position: LspPosition) -> Value {
     json!({ "textDocument": text_document(path), "position": position })
+}
+
+/// Parameters of `workspace/willRenameFiles`.
+pub fn rename_file(from: &str, to: &str) -> Value {
+    json!({ "files": [{ "oldUri": path_to_uri(from), "newUri": path_to_uri(to) }] })
 }
 
 pub fn did_open(path: &str, language_id: &str, text: &str) -> Value {

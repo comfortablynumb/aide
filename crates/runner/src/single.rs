@@ -5,11 +5,18 @@ use aide_workspace::{extension_of, file_name_of, parent_of};
 /// C compilers a single file can be built with, in order of preference.
 pub const C_COMPILERS: [&str; 3] = ["clang", "gcc", "cc"];
 
-/// Makes a single-file configuration compile with `compiler` where it
-/// would use the preferred C compiler.
-pub fn with_c_compiler(mut config: RunConfig, compiler: &str) -> RunConfig {
-    for step in config.steps.iter_mut().filter(|step| step.program == C_COMPILERS[0]) {
-        step.program = compiler.to_string();
+/// The same for C++.
+pub const CPP_COMPILERS: [&str; 3] = ["clang++", "g++", "c++"];
+
+/// Makes a single-file configuration compile with the first compiler that
+/// is `installed` where it would use the preferred one for C or C++.
+pub fn with_installed_compiler(mut config: RunConfig, installed: impl Fn(&str) -> bool) -> RunConfig {
+    for step in &mut config.steps {
+        let choices = [C_COMPILERS, CPP_COMPILERS].into_iter().find(|choices| step.program == choices[0]);
+
+        if let Some(compiler) = choices.and_then(|choices| choices.into_iter().find(|name| installed(name))) {
+            step.program = compiler.to_string();
+        }
     }
 
     config
@@ -24,6 +31,7 @@ pub fn single_file_config(path: &str) -> Option<RunConfig> {
     let program = format!("{dir}/.aide/bin/{stem}{}", std::env::consts::EXE_SUFFIX);
     let build = match extension_of(path).as_str() {
         "c" => CommandSpec::new("clang").args(["-g", "-O0", "-Wall", file, "-o", &program]),
+        "cpp" | "cc" | "cxx" | "c++" => CommandSpec::new("clang++").args(["-g", "-O0", "-Wall", "-std=c++20", file, "-o", &program]),
         "rs" => CommandSpec::new("rustc").args(["-g", file, "-o", &program]),
         "go" => CommandSpec::new("go").args(["build", "-gcflags=all=-N -l", "-o", &program, file]),
         _ => return None,
@@ -48,6 +56,9 @@ mod tests {
         assert_eq!(config.steps[1].cwd.as_deref(), Some("/w"));
         assert!(single_file_config("/w/notes.md").is_none());
         assert_eq!((config.toolchain, single_file_config("/w/a.go").unwrap().toolchain), (Toolchain::File, Toolchain::Go));
-        assert!(with_c_compiler(config, "gcc").steps[0].display().starts_with("gcc -g -O0 -Wall hello.c"));
+        assert!(with_installed_compiler(config.clone(), |name| name == "gcc").steps[0].display().starts_with("gcc -g -O0 -Wall hello.c"));
+        assert_eq!(with_installed_compiler(config, |_| false).steps[0].program, "clang");
+        let cpp = with_installed_compiler(single_file_config("/w/hello.cpp").unwrap(), |name| name.starts_with('g'));
+        assert!(cpp.steps[0].display().starts_with("g++ -g -O0 -Wall -std=c++20 hello.cpp"));
     }
 }

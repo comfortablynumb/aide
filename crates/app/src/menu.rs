@@ -56,7 +56,7 @@ pub struct ContextMenu {
 }
 
 /// Rows of the Project tree's menu: label, command, starts a group.
-const TREE_MENU: [(&str, &str, bool); 13] = [
+const TREE_MENU: [(&str, &str, bool); 14] = [
     ("New File...", "project.new_file", false),
     ("New Folder...", "project.new_folder", false),
     ("Find in Folder...", "project.find_in_folder", true),
@@ -69,6 +69,7 @@ const TREE_MENU: [(&str, &str, bool); 13] = [
     ("Rename...", "project.rename", true),
     ("Delete...", "project.delete", false),
     ("Open in Terminal", "project.open_in_terminal", true),
+    (crate::reveal::TITLE, "project.show_in_folder", false),
     ("Reload from Disk", "workspace.reload", false),
 ];
 
@@ -76,7 +77,7 @@ const TREE_MENU: [(&str, &str, bool); 13] = [
 const NEW_PAIR: &str = "c.new_pair_prompt";
 
 /// Rows of an editor tab's menu; the commands act on the active tab.
-const TAB_MENU: [(&str, &str, bool); 14] = [
+const TAB_MENU: [(&str, &str, bool); 15] = [
     ("Close", "file.close", false),
     ("Close Other Tabs", "file.close_others", false),
     ("Close All Tabs", "file.close_all", false),
@@ -91,6 +92,7 @@ const TAB_MENU: [(&str, &str, bool); 14] = [
     ("Local History...", "history.show", false),
     ("Split Right", "window.split_right", true),
     ("Select in Project Tree", "window.show_project", false),
+    (crate::reveal::TITLE, "file.show_in_folder", false),
 ];
 
 /// Rows of the menu of a variable, of a watch and of a frame in the

@@ -68,7 +68,7 @@ impl Ide {
             target if target.is_git() => git_tip(target),
             Target::Stripe(id) => Some(format!("{} tool window\nClick to show or hide it", Ide::panel_title(id))),
             Target::PanelTab(id) => Some(format!("Show the {} tool window", Ide::panel_title(id))),
-            Target::Tab(index) => self.tab_tip(*index).map(|path| format!("{path}\nRight-click for more actions")),
+            Target::Tab(index) => self.titled_tab_tip(*index),
             Target::TermTab(_) => Some("Show this terminal".to_string()),
             Target::TermTabClose(_) => Some("Close the terminal and stop what runs in it".to_string()),
             Target::TabPin(_) => Some("Unpin the tab".to_string()),
@@ -110,6 +110,12 @@ impl Ide {
             }
             _ => self.debug_tip(target),
         }
+    }
+
+    fn titled_tab_tip(&self, index: usize) -> Option<String> {
+        let preview = self.editors.tabs.get(index).is_some_and(|tab| tab.preview);
+        let note = if preview { "A preview: the next file you click takes its place, a double click keeps it" } else { "Right-click for more actions" };
+        self.tab_tip(index).map(|path| format!("{path}\n{note}"))
     }
 
     /// What the controls of the Debug tool window are for.
@@ -168,11 +174,19 @@ impl Ide {
         let parked = (!self.pending.is_empty()).then_some(50);
         let tooltip = self.tooltip_wait().map(|wait| wait + 1);
         let syntax = self.syntax_wait().map(|wait| wait + 1);
-        let tokens = [self.tokens_wait(), self.occurrences_wait(), self.lens_wait(), self.debug_hover_wait(), self.overview_wait()]
-            .into_iter()
-            .flatten()
-            .min()
-            .map(|wait| wait + 1);
+        let tokens = [
+            self.tokens_wait(),
+            self.occurrences_wait(),
+            self.lens_wait(),
+            self.debug_hover_wait(),
+            self.hover_wait(),
+            self.overview_wait(),
+            self.recovery_wait(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .map(|wait| wait + 1);
         let selecting = matches!(self.input.dragging, Some(Target::EditorText)).then_some(40);
         let earliest = [parked, tooltip, syntax, tokens, selecting].into_iter().flatten().fold(crate::status::MEMORY_EVERY_MS, u64::min);
         Duration::from_millis(earliest)

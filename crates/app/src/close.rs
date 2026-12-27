@@ -60,6 +60,12 @@ impl Ide {
     }
 
     /// Path of the active file, put on the clipboard.
+    /// Shows the active file in the system's file manager.
+    pub fn show_active_in_folder(&self) -> Result<(), String> {
+        let path = self.editors.active_document().and_then(|document| document.path.as_deref()).ok_or("the tab has no file")?;
+        self.services.system.show_in_folder(path)
+    }
+
     pub fn copy_active_path(&mut self) -> Result<String, String> {
         let path = self.editors.active_document().and_then(|document| document.path.clone()).ok_or("the tab has no file")?;
         self.services.clipboard.set(&path);

@@ -30,10 +30,15 @@ impl Ide {
             InputEvent::MouseDown { position, button, clicks, modifiers } => {
                 self.on_mouse_down(MouseDown { position, button, clicks, modifiers });
             }
-            InputEvent::MouseUp { .. } => self.release_mouse(),
+            InputEvent::MouseUp { button, .. } => {
+                self.release_carry(button);
+                self.release_mouse();
+            }
             InputEvent::MouseMove { position } => return self.on_mouse_move(position),
             InputEvent::Modifiers(modifiers) => return self.hold_modifiers(modifiers),
             InputEvent::Scroll { position, dx, dy } => {
+                self.quiet_hover();
+                self.lsp.hover = None;
                 self.scroll_sideways(position, dx.round() as isize);
                 self.on_scroll(position, dy);
             }
@@ -89,8 +94,9 @@ impl Ide {
         self.tooltip_dismiss();
         self.input.last_shift_tap_ms = None;
         self.lsp.hover = None;
+        self.quiet_hover();
 
-        if self.overlay_key(&press) {
+        if self.cancel_carry() || self.overlay_key(&press) {
             return;
         }
 
@@ -379,7 +385,7 @@ impl Ide {
         self.tooltip_dismiss();
         self.input.pressed = target.clone().filter(|target| down.button == MouseButton::Left && target.highlights());
 
-        if self.click_overlay(&target, down.position) {
+        if self.click_overlay(&target, down.position) || (down.button == MouseButton::Left && self.follow_term_link()) {
             return;
         }
 
@@ -424,8 +430,8 @@ impl Ide {
             Some(Target::MergePage | Target::MergeTake { .. } | Target::MergeNeither(_)) => self.click_merge(target),
             Some(Target::PanelTab(window)) => self.show_panel(&window),
             Some(Target::TermTab(_) | Target::TermTabClose(_) | Target::TermArea) => self.click_shell(target, down),
-            Some(Target::Tab(_) | Target::TabPin(_) | Target::TabClose(_) | Target::CompareTab | Target::ProfileTab) => self.click_tab(target),
-            Some(Target::TreeRow(path)) => self.click_tree(&path),
+            Some(Target::Tab(_) | Target::TabPin(_) | Target::TabClose(_) | Target::CompareTab | Target::ProfileTab) => self.click_tab(target, down.clicks),
+            Some(Target::TreeRow(path)) => self.press_tree_row(path, (down.position, down.clicks)),
             Some(Target::TreeArea) => self.focus = Focus::Tree,
             Some(Target::Stripe(id)) => crate::commands::toggle_tool_window(self, &id),
             Some(Target::Command(command)) => self.run_bound(&command),
@@ -473,12 +479,17 @@ impl Ide {
     }
 
     /// A press in the tab row.
-    fn click_tab(&mut self, target: Option<Target>) {
+    fn click_tab(&mut self, target: Option<Target>, clicks: u8) {
         match target {
             Some(Target::CompareTab) => self.show_compare(),
             Some(Target::ProfileTab) => self.focus_profile(),
             Some(Target::Tab(index)) => {
                 self.activate_tab(index);
+
+                if clicks >= 2 {
+                    self.editors.keep_tab(index);
+                }
+
                 self.input.dragging = Some(Target::Tab(index));
             }
             Some(Target::TabPin(index)) => {
@@ -561,12 +572,14 @@ impl Ide {
         self.focus = Focus::Editor;
     }
 
-    fn click_tree(&mut self, path: &str) {
-        self.focus = Focus::Tree;
-
-        if let Err(error) = crate::commands::activate_tree_path(self, path) {
-            self.set_status(error.to_string());
-        }
+    /// A click opens a folder, or shows a file as a preview; two open
+    /// the file for good.
+    pub(crate) fn click_tree(&mut self, path: &str, clicks: u8) {
+        let done = match self.is_folder(path) || clicks >= 2 {
+            true => crate::commands::activate_tree_path(self, path).map_err(|error| error.to_string()),
+            false => self.preview_file(path).map(|_| ()).map_err(|error| error.to_string()),
+        };
+        self.status_of(done);
     }
 
     fn click_popup_row(&mut self, index: usize) {
@@ -593,6 +606,12 @@ impl Ide {
             (3, _) => EditorAction::SelectLineAt(offset),
             _ => EditorAction::SetCursor { offset, extend: down.modifiers.shift },
         };
+        // Selected text can be dragged; a click on it waits for the release.
+        if down.clicks == 1 && down.modifiers == Modifiers::NONE && self.press_selection(down.position) {
+            self.input.dragging = None;
+            return;
+        }
+
         self.edit(action);
 
         if go_to {
@@ -618,6 +637,10 @@ impl Ide {
             return;
         }
 
+        if self.drag_carry(position) {
+            return self.request_redraw();
+        }
+
         match self.input.dragging.clone() {
             Some(Target::EditorText) => self.drag_selection(position),
             Some(Target::Scrollbar) => self.drag_scrollbar(position),
@@ -632,6 +655,7 @@ impl Ide {
             Some(Target::ModalTitle(modal)) => self.drag_modal(modal, position),
             _ => {
                 self.debug_hover_at(position);
+                self.hover_at();
 
                 // Both are looked at: neither may keep what it showed.
                 if self.refresh_hot() | self.refresh_link() {
@@ -683,7 +707,7 @@ impl Ide {
         use aide_gfx::Pointer;
 
         match self.input.dragging.as_ref().or(self.input.hot.as_ref()) {
-            _ if self.input.link.name.is_some() && self.input.dragging.is_none() => Pointer::Hand,
+            _ if (self.input.link.name.is_some() || self.input.link.term.is_some()) && self.input.dragging.is_none() => Pointer::Hand,
             Some(Target::Splitter(DockSide::Bottom)) => Pointer::ResizeRows,
             Some(Target::Splitter(_) | Target::DebugSplitter | Target::GitSplitter) => Pointer::ResizeColumns,
             None if self.input.over_text => Pointer::Text,

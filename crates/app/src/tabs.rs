@@ -11,6 +11,8 @@ pub struct Tab {
     pub view: View,
     /// Kept before the others, and open when many are closed at once.
     pub pinned: bool,
+    /// The next file looked at takes its place.
+    pub preview: bool,
 }
 
 /// A second editor pane beside the active one.
@@ -49,6 +51,10 @@ pub struct Editors {
     pub(crate) minimap: crate::minimap::Minimap,
     /// The blocks around what the panes show.
     pub(crate) outlines: crate::outline::Outlines,
+    /// Copies of the unsaved text, for after a crash.
+    pub(crate) recovery: crate::recovery::Recovery,
+    /// What follows a file that was renamed or moved.
+    pub(crate) moves: crate::file_moves::FileMoves,
     pub tabs: Vec<Tab>,
     pub active: Option<usize>,
     pub split: Option<Split>,
@@ -60,7 +66,7 @@ impl Editors {
     pub fn open(&mut self, document: Document) -> usize {
         self.next_id += 1;
         self.documents.insert(self.next_id, document);
-        self.tabs.push(Tab { doc: self.next_id, view: View::default(), pinned: false });
+        self.tabs.push(Tab { doc: self.next_id, view: View::default(), pinned: false, preview: false });
         self.active = Some(self.tabs.len() - 1);
         self.tabs.len() - 1
     }
@@ -94,7 +100,7 @@ impl Editors {
         let Some(active) = self.active.filter(|_| self.split.is_none()) else {
             return false;
         };
-        let twin = Tab { doc: self.tabs[active].doc, view: self.tabs[active].view.clone(), pinned: false };
+        let twin = Tab { doc: self.tabs[active].doc, view: self.tabs[active].view.clone(), pinned: false, preview: false };
         self.tabs.push(twin);
         self.split = Some(Split { other: active, active_on_right: true });
         self.active = Some(self.tabs.len() - 1);

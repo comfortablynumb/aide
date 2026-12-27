@@ -292,14 +292,13 @@ impl Ide {
         self.run.configs.iter().find(in_project).or_else(|| self.run.first(action)).cloned()
     }
 
-    /// The configuration for a gutter run marker in `path`.
-    /// Single-file configuration built with the first C compiler installed.
+    /// Single-file configuration built with the first compiler installed.
     pub(crate) fn single_config(&self, path: &str) -> Option<RunConfig> {
         let config = single_file_config(path)?;
-        let compiler = aide_runner::C_COMPILERS.into_iter().find(|name| self.services.processes.find_program(name).is_some());
-        Some(aide_runner::with_c_compiler(config, compiler.unwrap_or(aide_runner::C_COMPILERS[0])))
+        Some(aide_runner::with_installed_compiler(config, |name| self.services.processes.find_program(name).is_some()))
     }
 
+    /// The configuration for a gutter run marker in `path`.
     pub fn config_for_entry(&self, path: &str, entry: &EntryPoint) -> Option<RunConfig> {
         let project = self.owning_project(path);
 

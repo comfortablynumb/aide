@@ -84,6 +84,8 @@ fn register_close_many(registry: &mut Registry<Ide>) {
 
     let copy = ToolSpec::new("file.copy_path", Level::Edit, "Copies the path of the active file to the clipboard.").command("Copy Path of Active File");
     registry.add(copy, |ide: &mut Ide, _: NoArgs| ide.copy_active_path().map_err(ToolError::failed));
+    let show = ToolSpec::new("file.show_in_folder", Level::Edit, "Shows the active file in the system's file manager.").command(crate::reveal::TITLE);
+    registry.add(show, |ide: &mut Ide, _: NoArgs| ide.show_active_in_folder().map_err(ToolError::failed));
 }
 
 /// Saves all dirty tabs and returns how many were written.

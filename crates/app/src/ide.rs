@@ -58,6 +58,10 @@ pub struct InputState {
     /// The mouse is over text that can be selected.
     pub(crate) over_text: bool,
     pub(crate) link: crate::links::LinkState,
+    /// What the mouse rests on in the editor.
+    pub(crate) hover: crate::mouse_hover::MouseHover,
+    /// What the held mouse button drags along.
+    pub(crate) carry: Option<crate::drag::Carry>,
     /// Focus at the previous tick, to notice the keyboard leaving a tool window.
     pub(crate) last_focus: Focus,
     /// Where a rectangle of text begins that the mouse is selecting.
@@ -311,6 +315,7 @@ impl Ide {
         self.load_session();
         self.vcs_refresh();
         self.join_taskbar();
+        self.restore_unsaved();
         Ok(())
     }
 
@@ -358,22 +363,28 @@ impl Ide {
         }
     }
 
+    /// The language of a file, by its name and the project around it.
+    pub(crate) fn language_of(&self, path: &str) -> Option<&aide_workspace::LanguageConfig> {
+        self.languages.config_in(path, self.workspace.as_ref().map(|workspace| &workspace.index))
+    }
+
     /// Opens `path` in a tab, or activates the tab that already shows it.
     pub fn open_file(&mut self, path: &str) -> Result<usize, IdeError> {
         let path = normalize_path(path);
 
         if let Some(index) = self.editors.find_path(&path) {
             self.editors.activate(index);
+            self.editors.keep_tab(index);
             self.after_tab_change();
             return Ok(index);
         }
 
         let picture = crate::pictures::is_picture(&path);
         let (text, encoding) = if picture { self.services.fs.stat(&path).map(|_| Default::default())? } else { self.read_file(&path)? };
-        let language = self.languages.config_for_path(&path);
+        let language = self.language_of(&path);
         let settings = self.settings.resolve(&path, language);
         let name = language.map(|config| config.name().to_string());
-        let grammar = name.as_deref().and_then(|name| self.languages.entry(name)).map(|entry| entry.grammar.clone());
+        let grammar = name.as_deref().and_then(|name| self.languages.grammar(name));
         let config = DocumentConfig { path: Some(path), language: name, settings, grammar };
         let dialect = self.sql_dialect_of(config.path.as_deref().unwrap_or_default());
         let mut document = if picture { Document::of_picture(config) } else { Document::new(&text, config) };
@@ -563,11 +574,15 @@ impl Ide {
         self.lens_tick();
         laps.lap("tick.lsp_sync");
         self.syntax_tick();
+        self.recovery_tick();
+        self.file_moves_tick();
+        self.editors.keep_edited();
         self.editors.drop_stale_twins();
         self.editors.clamp_views();
         laps.lap("tick.syntax");
         self.tooltip_tick();
         self.debug_hover_tick();
+        self.hover_tick();
         laps.lap("tick.hover");
         self.rest_tick();
         laps.lap("tick.rest");

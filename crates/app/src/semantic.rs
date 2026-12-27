@@ -159,7 +159,7 @@ impl Ide {
             return;
         };
 
-        if !self.semantic.refresh.may_ask(path, &language) {
+        if !self.semantic.refresh.may_ask(path, self.lsp.host_of(&language)) {
             return;
         }
 

@@ -26,5 +26,5 @@ pub use discover::{discover, test_config, Discovery};
 pub use failed::{failed_config, FAILED_TESTS};
 pub use problems::{Problem, ProblemParser, Severity};
 pub use session::{start, start_watched, OnProgram, RunEvent, Session, Stream};
-pub use single::{single_file_config, with_c_compiler, C_COMPILERS};
+pub use single::{single_file_config, with_installed_compiler};
 pub use tests_parser::{TestOutcome, TestParser, TestResult};

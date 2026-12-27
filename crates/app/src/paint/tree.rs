@@ -72,7 +72,7 @@ fn icon_color(row: &TreeRow, painter: &Painter) -> Color {
     let color = match extension_of(&row.name).as_str() {
         "rs" => Color::hex(0xdea584),
         "go" => Color::hex(0x00add8),
-        "c" | "h" => Color::hex(0x659ad2),
+        "c" | "h" | "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => Color::hex(0x659ad2),
         "toml" | "json" | "yaml" | "yml" => Color::hex(0xb3ae60),
         "md" => Color::hex(0x5fad65),
         "sql" => Color::hex(0xd08fd0),

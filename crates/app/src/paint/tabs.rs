@@ -151,7 +151,12 @@ fn paint_tab(ide: &Ide, painter: &mut Painter, tab: Rect, info: TabInfo) {
         painter.fill(Rect::new(tab.x, tab.bottom() - 2.0, tab.w, 3.0), painter.theme.text_dim);
     }
 
-    let color = if active { painter.theme.text } else { painter.theme.text_dim };
+    // A preview is a shade weaker than the tabs that stay.
+    let color = match (active, ide.editors.tabs[info.index].preview) {
+        (true, false) => painter.theme.text,
+        (false, true) => painter.theme.gutter_text,
+        _ => painter.theme.text_dim,
+    };
     painter.ui_text(tab, tab.x + PADDING, info.title, color);
     painter.widget(tab, Target::Tab(info.index), "tab", info.title);
     let corner = corner_of(tab);

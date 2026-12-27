@@ -36,12 +36,12 @@ impl TermSelection {
     }
 }
 
-fn text_of(cells: &[Cell]) -> String {
+pub(crate) fn text_of(cells: &[Cell]) -> String {
     cells.iter().filter(|cell| !cell.is_spacer()).map(|cell| cell.ch).collect()
 }
 
 /// The columns of the word at `column`: up to the next blanks.
-fn word_at(cells: &[Cell], column: usize) -> Range<usize> {
+pub(crate) fn word_at(cells: &[Cell], column: usize) -> Range<usize> {
     let blank = |cell: &Cell| !cell.is_spacer() && cell.ch.is_whitespace();
     let at = column.min(cells.len());
     let start = cells[..at].iter().rposition(blank).map_or(0, |before| before + 1);
@@ -55,7 +55,7 @@ impl TermSession {
         self.screen.history_len() - self.scroll.min(self.screen.history_len())
     }
 
-    fn cells(&self, line: usize) -> &[Cell] {
+    pub(crate) fn cells(&self, line: usize) -> &[Cell] {
         let history = self.screen.history_len();
         self.screen.line(line.saturating_sub(history), history.saturating_sub(line))
     }

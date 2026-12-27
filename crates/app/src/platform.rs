@@ -96,6 +96,10 @@ impl System for RealSystem {
         open_url(url)
     }
 
+    fn show_in_folder(&self, path: &str) -> Result<(), String> {
+        crate::reveal::show(path)
+    }
+
     fn pick(&self, what: &Pick) -> Result<Option<String>, String> {
         crate::os_dialog::pick(what)
     }

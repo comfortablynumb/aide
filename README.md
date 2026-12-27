@@ -68,16 +68,16 @@ More screens: [the Open dialog](#several-projects), [Preferences](#preferences),
 
 | Area | What you get |
 |---|---|
-| Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line and block comments, move/duplicate/join/sort lines, folding, word wrap, snippets, column selection, extend selection, indent guides, a minimap, Surround With, files kept in their encoding, line endings and indentation, find and replace with every match marked, matching brackets, zoom, a context menu, a question before unsaved changes are lost, incremental tree-sitter highlighting for Rust, Go and C, built-in highlighting for some 35 more languages (JSON, YAML, XML, SQL with a choice of dialect, Makefile, Python, shell ...) without a language server, a rendered view of Markdown with images and links, also beside the text, sticky scroll, a list of what was copied, a view of images, split panes |
+| Editor | Rope buffer, multiple carets, undo groups, auto-indent, auto-pairs, line and block comments, move/duplicate/join/sort lines, folding, word wrap, snippets, column selection, extend selection, indent guides, a minimap, Surround With, files kept in their encoding, line endings and indentation, find and replace with every match marked, matching brackets, zoom, a context menu, a question before unsaved changes are lost, incremental tree-sitter highlighting for Rust, Go, C and C++, built-in highlighting for some 35 more languages (JSON, YAML, XML, SQL with a choice of dialect, Makefile, Python, shell ...) without a language server, a rendered view of Markdown with images and links, also beside the text, sticky scroll, a list of what was copied, a view of images, split panes, preview tabs, selected text dragged with the mouse, unsaved text kept through a crash |
 | Navigation | Search Everywhere (Shift Shift), Go to File, Find Action, Go to Symbol (project-wide, through the language server), File Structure, Go to Line, Go Back / Forward, Go to Last Edit Location, next and previous problem, Recent Files, Find and Replace in file, Find and Replace in files (text or regex), bookmarks, TODO comments, breadcrumbs |
-| Code insight | Completion that adds missing imports, Organize Imports, quick documentation, parameter info, inlay hints (parameter names and inferred types), semantic highlighting (parameters, macros, type names, enum members), usage counts after function declarations, quick fixes (Alt+Enter), go to definition (Ctrl+click), implementation and type definition, find usages, call hierarchy, type hierarchy, the other uses of the symbol under the caret marked, rename, reformat — through the language server (clangd, rust-analyzer, gopls) |
+| Code insight | Completion that adds missing imports, Organize Imports, documentation and error messages under the mouse, parameter info, inlay hints (parameter names and inferred types), semantic highlighting (parameters, macros, type names, enum members), usage counts after function declarations, quick fixes (Alt+Enter), go to definition (Ctrl+click), implementation and type definition, find usages, call hierarchy, type hierarchy, the other uses of the symbol under the caret marked, rename, reformat — through the language server (clangd, rust-analyzer, gopls) |
 | Validation | Three layers in one Problems window: tree-sitter syntax errors as you type, language server diagnostics, compiler output of the last build |
-| Build and run | Zero configuration: run configurations are detected from `Cargo.toml`, `go.mod`, `CMakeLists.txt`, or a single `.c`/`.rs`/`.go` file. Gutter ▶ next to `main` and tests. Your own configurations go in `.aide/run.toml` |
+| Build and run | Zero configuration: run configurations are detected from `Cargo.toml`, `go.mod`, `CMakeLists.txt`, or a single `.c`/`.cpp`/`.rs`/`.go` file. Gutter ▶ next to `main` and tests. Your own configurations go in `.aide/run.toml` |
 | Tests | Run all tests, the one under the caret, or only those that failed; per-test results parsed for cargo, `go test` and ctest |
 | Coverage | Run Rust, Go and C tests with coverage, or load an lcov report; covered and missed lines are marked in the gutter |
 | Version control | Git: a tree of changes with staging checkboxes beside a diff of the selected file (one text or side by side), commit from the window, log of any branch with cherry-pick, revert and new branch, gutter change marks, branch in the status bar, history, annotate, rollback, staging and rolling back single changes, amend, stash, branches, merge, rebase and interactive rebase, merge conflicts resolved in the editor or in three columns, tags; any two files side by side |
 | Local history | Earlier versions of every file you or an agent changed, kept without Git |
-| Terminal | Your shell in a real terminal, in as many tabs as you like; full-screen programs such as vim, htop and lazygit work |
+| Terminal | Your shell in a real terminal, in as many tabs as you like, where paths and web addresses are links; full-screen programs such as vim, htop and lazygit work |
 | Debugger | Debug Adapter Protocol client (lldb-dap, gdb, Delve for Go): gutter breakpoints that follow edits, conditional and log breakpoints, hit counts, a stop when a variable changes, stops at panics and exceptions, attaching to a running program, stepping, run to cursor, threads and frames, a variables tree with changed values marked, watches, expression evaluation, set value, values shown in the code, program console, memory, disassembly and registers |
 | Profiler | Runs Rust, Go and C programs and shows where the time goes as a flame graph and a list of functions |
 | Agents | Built-in MCP server exposing about 500 tools in 35 toolsets behind 5 meta-tools; an Agent tab the size of the editor that finds the coding agents installed (Claude, Codex, OpenCode, Gemini CLI, ...) and either runs the agent's own program in a terminal, with everything its interface offers, or hosts it through the Agent Client Protocol and shows its file changes as diffs to accept or reject |
@@ -144,7 +144,7 @@ Optional external tools, found on `PATH` when present:
 
 | Tool | Used for |
 |---|---|
-| `clangd`, `rust-analyzer`, `gopls` | Code insight for C, Rust, Go |
+| `clangd`, `rust-analyzer`, `gopls` | Code insight for C and C++, Rust, Go |
 | `lldb-dap` (LLVM) or `gdb` 14+; `dlv` for Go | Debugging |
 | `git` | Version control |
 | `cargo`, `go`, `cmake`, `clang` | Building and running your projects |
@@ -239,14 +239,14 @@ On a Mac press **Cmd** where a shortcut says Ctrl (Cmd+C, Cmd+V, Cmd+A, Cmd+S, C
 
 ### Highlighting
 
-Rust, Go and C are highlighted from a syntax tree (tree-sitter), with or without a language server. Every other language below is highlighted line by line from its characters alone — no grammar, no language server, nothing to install:
+Rust, Go, C and C++ are highlighted from a syntax tree (tree-sitter), with or without a language server. C++ is `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.hxx` and the like; a `.h` file counts as C++ in a project with more C++ than C source files. Every other language below is highlighted line by line from its characters alone — no grammar, no language server, nothing to install:
 
 | Kind | Languages (by extension or file name) |
 |---|---|
 | Data | JSON (`.json`, `.jsonc`, `.json5`), TOML (`.toml`, `Cargo.lock`), YAML (`.yaml`, `.yml`), INI and friends (`.ini`, `.cfg`, `.conf`, `.properties`, `.env`, `.editorconfig`, `.gitconfig`), ignore files (`.gitignore`, `.dockerignore`) |
 | Markup and style | XML (`.xml`, `.svg`, `.xsd`, `.plist`, `.csproj`, `.pom` ...), HTML (`.html`, `.vue`, `.svelte` ...), CSS (`.css`, `.scss`, `.sass`, `.less`) |
 | Build and scripts | Makefile (`Makefile`, `.mk`), Dockerfile (`Dockerfile`, `Dockerfile.dev`), CMake (`CMakeLists.txt`, `.cmake`), shell (`.sh`, `.bash`, `.zsh`, `.fish`), PowerShell (`.ps1`), batch (`.bat`, `.cmd`), Terraform / HCL (`.tf`, `.hcl`), Groovy / Gradle, patches (`.diff`, `.patch`) |
-| Programming | Python, JavaScript, TypeScript, Java, Kotlin, C#, C++ / Objective-C, Ruby, PHP, Lua, Swift, Zig, Protocol Buffers, GraphQL |
+| Programming | Python, JavaScript, TypeScript, Java, Kotlin, C#, Objective-C, Ruby, PHP, Lua, Swift, Zig, Protocol Buffers, GraphQL |
 | SQL | `.sql`, `.ddl`, `.dml`, and per dialect `.pgsql`, `.psql`, `.mysql`, `.sqlite`, `.tsql` |
 
 These colour comments (also over several lines), strings, numbers, the keywords, types and constants of the language, function calls, and what the kind of file has besides: tags, attributes and entities in XML/HTML; sections and keys in INI; selectors and properties in CSS; targets, variables and directives in a Makefile; added and removed lines in a patch. They are approximations: a string that runs over several lines (a Python docstring, a template literal) is coloured only on its first line. A new language is one entry in the table of `crates/syntax/src/langs.rs` (extensions, comment marks, quotes, word lists). Files of other kinds show as plain text.
@@ -293,6 +293,8 @@ The icons of the buttons are drawn by AIDE itself, so they look the same on ever
 - **Text fields** (search, forms, commit message, agent message, terminal command line, ...) have a caret and a selection: arrows, Home/End, Ctrl+arrows by word, Shift to select, Ctrl+A, and click, double-click or drag with the mouse. In the message to an agent Shift+Enter starts a new line.
 - **Tool windows.** Click a row and Shift+click another, drag, or press Shift+Up/Down to select rows; Ctrl+A selects all, Ctrl+C copies. Without a selection Ctrl+C copies everything. In the Git window it copies the diff shown, with `+` and `-`.
 - **Agent's terminal.** Drag to select, double-click for a word, triple-click for a line. Ctrl+C copies while something is selected and goes to the program otherwise.
+- **Dragging.** Press on the selected text and drag it to another place of the file; with Ctrl held it is copied. A line shows where it will go, Escape lets go, and one Undo takes it back.
+- **After a crash.** Unsaved text, also of files without a name, is written to `unsaved/` in AIDE's data folder a second after you stop typing (at most every ten seconds while you go on). If AIDE or the computer goes down, the next start opens those files again with the changes, still unsaved. Closing AIDE normally removes the copies; files over 4 MB are left out.
 - **Lines and case.** Join Lines, Sort Lines, To Upper Case and To Lower Case are in Find Action.
 - **Extend Selection** (Ctrl+W) selects more with every press: the word, the text in the brackets, the brackets, the expression, the line, the block, the file. **Shrink Selection** (Ctrl+Shift+W) goes back.
 - **Columns.** Drag with Alt held to select a rectangle: every line gets a caret, so typing changes all of them. Alt+Shift+click adds a single caret.
@@ -366,6 +368,8 @@ Agents: `nav.implementations`, `nav.type_definition`, `nav.callers`, `nav.callee
 
 **Ctrl+click** (Cmd on macOS): while the key is held, the name under the mouse is underlined and the pointer becomes a hand; a click goes to where it is defined. On an `#include` it opens the file. In C, a name whose declaration is all the language server knows leads on to the body in the source file.
 
+**Resting the mouse** on a name for half a second shows its documentation and type; on an underlined place, the message of the error or warning, too. It goes away with the mouse, a key or a scroll. While a program is stopped in the debugger, values are shown instead.
+
 **Go to Last Edit Location** goes to where you changed the text last, whatever you looked at since; again, and it goes to the change before that. Changes a few lines apart count as one place.
 
 ### C headers and source files
@@ -391,22 +395,28 @@ int spread(const double *arg1, size_t arg2) {
 }
 ```
 
-The header and its source file need the same name. Only functions in `.c` and `.h` files are written, not C++ ones. Agents have the tools `c.switch_header_source`, `c.create_definition`, `c.create_declaration` and `c.new_pair`.
+The header and its source file need the same name. Switching works for C++ as well; definitions and declarations are written for C only. Agents have the tools `c.switch_header_source`, `c.create_definition`, `c.create_declaration` and `c.new_pair`.
 
 ### Project tree
 
 Folders show a folder icon (open when expanded) and an arrow; files show a page icon, tinted for the languages AIDE knows best.
 
-Right-click a file or folder (or press Shift+F10) for its menu: New File, New Folder, Find in Folder, Copy, Paste, Copy Path, Copy Relative Path, Compare With, Local History, Rename, Delete, Open in Terminal and Reload from Disk. Arrow keys and Enter work in the menu; Escape or a click elsewhere closes it.
+Right-click a file or folder (or press Shift+F10) for its menu: New File, New Folder, Find in Folder, Copy, Paste, Copy Path, Copy Relative Path, Compare With, Local History, Rename, Delete, Open in Terminal, Show in Explorer (Reveal in Finder on macOS, Show in File Manager on Linux) and Reload from Disk. Arrow keys and Enter work in the menu; Escape or a click elsewhere closes it.
 
 **Reload from Disk** (also **Reload All from Disk** in Find Action, tool `workspace.reload`) reads the project folder again after files were added or removed outside AIDE. The tree stays as it is: open folders stay open and the selection stays, new files appear and deleted ones go; only a folder that no longer exists is forgotten. Open tabs stay too, and the ones whose file changed ask what to do (see [Files changed outside AIDE](#files-changed-outside-aide)).
 
 - New File takes a name that may include folders (`util/text.rs`) and opens the file.
 - Paste copies the copied file or folder into the selected folder; when the name is taken the copy is named `notes copy.md`, `notes copy 2.md`, ...
-- Rename moves open editors along with the file. Its tabs close when it is deleted.
+- A click on a file shows it in a preview tab (see [Editor tabs](#editor-tabs)); a double click or Enter opens it to stay.
+- **Drag** a file or folder onto another folder to move it; AIDE asks first.
+- Rename and move take open editors along, and what names the file:
+  - **C and C++**: the `#include` lines that led to it are corrected in every file of the project, and so are the includes inside a file that moved. `#include "stats.h"` becomes `#include "numbers.h"`; after moving `stats.h` into `math/`, `#include "math/stats.h"`.
+  - **Rust**: renaming `shapes.rs` to `forms.rs` changes `mod shapes;` and every path that uses it when rust-analyzer is ready, and only the `mod` line without it. The folder `shapes/` is renamed as well. Moving a module to another folder changes nothing else.
+  - Files that are open are changed in their tab, where Undo works; the others on disk, with the version before in Local History.
+- The tabs of a file close when it is deleted.
 - **Delete** asks first (Enter deletes, Escape keeps) and moves the file or folder to the Recycle Bin of Windows or the Trash of macOS and Linux, where it can be restored from.
 - **Delete Permanently** (Shift+Delete in the tree) asks too, and deletes from disk for good. It is the way on drives without a Recycle Bin, such as network drives and most USB sticks: there Delete leaves the file and says so. On Linux the Trash is the one of your home folder, so files on another drive need it too.
-- The same actions are tools for agents: `project.new_file`, `project.new_folder`, `project.rename`, `project.delete`, `project.delete_permanently`, `project.copy`, `project.paste`, `project.copy_path`, `project.copy_relative_path`, `project.find_in_folder`, `project.open_in_terminal`, `project.context_menu`. `files.delete {"path": "old.txt"}` also uses the trash, unless it is given `"permanently": true`.
+- The same actions are tools for agents: `project.new_file`, `project.new_folder`, `project.rename`, `project.delete`, `project.delete_permanently`, `project.copy`, `project.paste`, `project.copy_path`, `project.copy_relative_path`, `project.find_in_folder`, `project.move`, `project.show_in_folder`, `project.open_in_terminal`, `project.context_menu`. `files.delete {"path": "old.txt"}` also uses the trash, unless it is given `"permanently": true`.
 
 Buttons, tabs, tree rows and menu rows are highlighted while the mouse is over them.
 
@@ -512,11 +522,13 @@ An animated GIF shows its first picture. Images of more than 4 million pixels ar
 
 ### Editor tabs
 
+**Preview tabs.** A file clicked once in the Project tree opens in a tab with a dimmed title, and the next one clicked takes its place, so that looking around does not leave a row of tabs. It stays once you edit it, double-click the file or its tab, or pin it. `preview_tabs = false` (Preferences → Editor → General) opens a tab for every file.
+
 **Drag a tab** along the row to move it, or use Move Tab Left and Move Tab Right. **Pin or Unpin Tab**, in the menu of the tab, puts it before the others and shows a pin in place of its close button (click it to unpin). Pinned tabs stay open when several tabs are closed at once; the order and the pins are kept with the project.
 
 When the tabs do not fit, the row moves so that the active one is in view. The middle mouse button closes a tab, Ctrl+Shift+T opens the one closed last again, and Ctrl+E lists the files used last.
 
-Right-click a tab for its menu: Close, Close Other Tabs, Close All Tabs, Close Tabs to the Left, Close Tabs to the Right, Close Unmodified Tabs, Pin or Unpin Tab, Copy Path, Save, Compare With..., Compare With Saved, Split Right and Select in Project Tree. The commands that close several tabs never close a pinned one or one with unsaved changes; the status bar says how many were kept, e.g. `Closed 3 tabs; kept 1 tab with unsaved changes`. They are also in Find Action and available to agents as `file.close_others`, `file.close_all`, `file.close_left`, `file.close_right`, `file.close_unmodified` and `file.copy_path`.
+Right-click a tab for its menu: Close, Close Other Tabs, Close All Tabs, Close Tabs to the Left, Close Tabs to the Right, Close Unmodified Tabs, Pin or Unpin Tab, Copy Path, Save, Compare With..., Compare With Saved, Split Right, Select in Project Tree and Show in Explorer. The commands that close several tabs never close a pinned one or one with unsaved changes; the status bar says how many were kept, e.g. `Closed 3 tabs; kept 1 tab with unsaved changes`. They are also in Find Action and available to agents as `file.close_others`, `file.close_all`, `file.close_left`, `file.close_right`, `file.close_unmodified`, `file.copy_path` and `file.show_in_folder`.
 
 ### Comparing files
 
@@ -1177,6 +1189,7 @@ Alt+F12 opens your shell in the project folder: PowerShell on Windows, `$SHELL` 
 - **Tabs.** **+** or **New Terminal Tab** opens another one (Ctrl+Shift+backtick in the VS Code preset), the x ends it with everything it runs. **Open in Terminal** in the Project tree opens one in that folder.
 - **Keys** go to the program, Escape and Ctrl+C included. AIDE keeps the Ctrl+Shift shortcuts, Alt with a digit, function keys with Ctrl, Shift or Alt, and Ctrl+backtick.
 - **Copy and paste.** Drag, double-click or triple-click selects; Ctrl+C copies while something is selected, Ctrl+Shift+C always does, Ctrl+Shift+V pastes. The wheel scrolls back through the last 5000 lines.
+- **Links.** Hold Ctrl (Cmd on macOS): the path or web address under the mouse is underlined, and a click opens it. `src/main.rs:42:7`, `main.c(42,7)` and the `a/` and `b/` paths of a Git diff go to the line; a path is looked up from the project folder, or by its end when only one file fits. This works in the agent's terminal, too.
 - **Memory.** No shell runs before the window is first opened, and a closed tab leaves nothing behind.
 
 The **Commands** tab holds what agents and AIDE itself run with `terminal.run`, in a shell of its own that keeps `cd` and variables from one command to the next.
@@ -1359,6 +1372,7 @@ word_wrap = false            # show long lines on several rows
 minimap = true               # the file in small beside the scroll bar
 sticky_scroll = true         # keep the lines that begin the blocks in view at the top
 breadcrumbs = true           # folders, file and function over the text
+preview_tabs = true          # files clicked in the Project tree share one tab until you keep it
 auto_save = false            # save when you switch to another program
 
 [language.go]

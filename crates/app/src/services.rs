@@ -106,6 +106,10 @@ pub trait System: Send + Sync {
     fn decode_image(&self, _bytes: &[u8]) -> Result<aide_gfx::DecodedImage, String> {
         Err("images cannot be read here".to_string())
     }
+    /// Shows a file or folder in the system's file manager, selected.
+    fn show_in_folder(&self, _path: &str) -> Result<(), String> {
+        Err("no file manager can be opened here".to_string())
+    }
     /// Shows a page in the user's browser.
     fn open_url(&self, _url: &str) -> Result<(), String> {
         Err("no browser can be opened here".to_string())
@@ -176,6 +180,8 @@ pub(crate) struct TestSystem {
     pub processes: Vec<crate::processes::ProcessInfo>,
     /// The instances whose window was brought to the front.
     pub shown: std::sync::Mutex<Vec<u32>>,
+    /// The paths shown in the file manager.
+    pub revealed: std::sync::Mutex<Vec<String>>,
 }
 
 #[cfg(test)]
@@ -202,6 +208,11 @@ impl System for TestSystem {
 
     fn open_instance(&self, folder: &str) -> Result<(), String> {
         self.opened.lock().unwrap().push(folder.to_string());
+        Ok(())
+    }
+
+    fn show_in_folder(&self, path: &str) -> Result<(), String> {
+        self.revealed.lock().unwrap().push(path.to_string());
         Ok(())
     }
 

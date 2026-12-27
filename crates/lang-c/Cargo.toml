@@ -9,3 +9,4 @@ aide-lang = { path = "../lang" }
 aide-syntax = { path = "../syntax" }
 aide-text = { path = "../text" }
 tree-sitter-c.workspace = true
+tree-sitter-cpp.workspace = true

@@ -105,7 +105,7 @@ impl Ide {
     /// Counts again in every open file of a language; its server has
     /// finished indexing, so the counts can now see the whole project.
     pub(crate) fn recount_open_files(&mut self, language: &str) {
-        let of_language = |index: usize| self.editors.document(index).filter(|document| document.language.as_deref() == Some(language))?.path.clone();
+        let of_language = |index: usize| self.editors.document(index).filter(|document| self.is_served_by(document, language))?.path.clone();
         let paths: Vec<String> = self.editors.document_tabs().into_iter().filter_map(of_language).collect();
 
         for path in paths {

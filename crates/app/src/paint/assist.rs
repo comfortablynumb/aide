@@ -30,7 +30,7 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
 }
 
 /// Top-left corner of the text cell at `offset`, if it is on screen.
-fn cell_origin(ide: &Ide, painter: &Painter, offset: usize) -> Option<Point> {
+pub(super) fn cell_origin(ide: &Ide, painter: &Painter, offset: usize) -> Option<Point> {
     let frame = EditorFrame::active(ide)?;
     let rope = frame.document.rope();
     let point = rope.offset_to_point(offset.min(rope.len_chars()));

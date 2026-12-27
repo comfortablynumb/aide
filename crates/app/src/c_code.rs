@@ -1,8 +1,7 @@
-//! The two halves of a C module: going from a header to its source file
-//! and back, and writing the declaration or the definition that a
+//! The two halves of a C or C++ module: going from a header to its source
+//! file and back, and (in C) writing the declaration or the definition that a
 //! function lacks. Files are read when asked for; nothing is kept.
 
-use crate::fileops::is_c_file;
 use crate::ide::Ide;
 use crate::popup::{PopupAction, PopupItem};
 use crate::run::Location;
@@ -11,8 +10,8 @@ use aide_syntax::parse_rope;
 use aide_text::{Edit, Rope, RopeExt};
 use aide_workspace::{extension_of, file_name_of, parent_of};
 
-const HEADERS: [&str; 4] = ["h", "hpp", "hh", "hxx"];
-const SOURCES: [&str; 5] = ["c", "cpp", "cc", "cxx", "m"];
+const HEADERS: [&str; 5] = ["h", "hpp", "hh", "hxx", "h++"];
+const SOURCES: [&str; 6] = ["c", "cpp", "cc", "cxx", "c++", "m"];
 /// Longer files are left alone.
 const LARGEST: usize = 4 * 1024 * 1024;
 
@@ -85,8 +84,9 @@ impl Ide {
     }
 
     fn c_outline(&self, path: &str) -> Option<(Outline, Rope)> {
-        let (grammar, rope) = (&self.languages.entry("c")?.grammar, self.text_of(path).filter(|_| is_c_file(path))?);
-        let tree = parse_rope(grammar, &rope, None)?;
+        let language = self.language_of(path).map(|config| config.name()).filter(|name| ["c", "cpp"].contains(name))?;
+        let (grammar, rope) = (self.languages.grammar(language)?, self.text_of(path)?);
+        let tree = parse_rope(&grammar, &rope, None)?;
         Some((outline(&tree, &rope), rope))
     }
 
@@ -149,7 +149,8 @@ impl Ide {
     /// The function at the caret, with the file it is in.
     fn c_function_here(&self) -> Result<(String, Outline, Function), String> {
         let path = self.editors.active_document().and_then(|document| document.path.clone()).ok_or("no file is open")?;
-        let (here, _) = self.c_outline(&path).ok_or("this is not a C file")?;
+        let is_c = self.language_of(&path).is_some_and(|config| config.name() == "c");
+        let (here, _) = self.c_outline(&path).filter(|_| is_c).ok_or("this is not a C file")?;
         let function = here.at(self.caret_line()).cloned().ok_or("the caret is on no C function")?;
         Ok((path, here, function))
     }
@@ -308,6 +309,24 @@ mod tests {
         assert_eq!(place(&ide), ("/w/include/stats.h".to_string(), 4));
         at(&mut ide, "/w/main.c", 1);
         assert_eq!(ide.switch_header_source().unwrap_err(), "main.c has no header");
+    }
+
+    #[test]
+    fn a_method_leads_to_its_definition_in_the_source_file() {
+        let header = "namespace app {\nclass Shape {\n    int area() const;\n};\n}\n";
+        let fs =
+            MemoryFs::new().with_file("/w/shape.h", header).with_file("/w/shape.cpp", "#include \"shape.h\"\nint app::Shape::area() const { return 1; }\n");
+        let mut ide = Ide::new(test_services(fs));
+        ide.open_folder("/w").unwrap();
+        ide.tick();
+        at(&mut ide, "/w/shape.h", 3);
+        assert_eq!(ide.editors.active_document().unwrap().language.as_deref(), Some("cpp"));
+        assert!(ide.c_fixes().is_empty(), "writing the other half is for C");
+        ide.switch_header_source().unwrap();
+        assert_eq!(place(&ide), ("/w/shape.cpp".to_string(), 2));
+        at(&mut ide, "/w/shape.cpp", 1);
+        let found = ide.past_declaration(Location { path: "/w/shape.h".into(), line: 3, column: 9 });
+        assert_eq!((found.path.as_str(), found.line, found.column), ("/w/shape.cpp", 2, 17));
     }
 
     #[test]

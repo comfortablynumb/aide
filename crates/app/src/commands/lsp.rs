@@ -151,7 +151,7 @@ pub(super) fn ask(ide: &mut Ide, query: Query) -> Result<Outcome<Ide>, ToolError
             return sent.is_none().then(|| Err(ToolError::failed("the language server refused the request")));
         }
 
-        let starting = ide.lsp.status().iter().any(|(name, _)| *name == language);
+        let starting = ide.lsp.status().iter().any(|(name, _)| *name == ide.lsp.host_of(&language));
         let expired = ide.services.clock.now_ms() > deadline;
         (!starting || expired).then(|| Err(ToolError::failed(format!("no {language} language server is running (is it installed?)"))))
     })))

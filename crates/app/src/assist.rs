@@ -94,6 +94,7 @@ impl Ide {
     /// list, quick documentation and parameter info.
     pub(crate) fn dismiss_assist(&mut self) {
         self.lsp.hover = None;
+        self.quiet_hover();
         self.close_completion();
         self.lsp.signature = None;
     }
@@ -181,7 +182,11 @@ impl Ide {
         match event {
             LspEvent::Completions { pending, items, incomplete } => self.show_completions(&pending, items, incomplete),
             LspEvent::Resolved { pending, edits } => self.import_resolved(&pending, edits),
-            LspEvent::Hover { text, .. } => self.show_hover(text),
+            LspEvent::Hover { pending, text } => {
+                if !self.hover_answered(&pending, text.clone()) {
+                    self.show_hover(text);
+                }
+            }
             LspEvent::Locations { pending, locations } => self.show_locations(&pending, &locations),
             LspEvent::Symbols { pending, symbols } if pending.request == Request::WorkspaceSymbols => self.show_workspace_symbols(symbols),
             LspEvent::Symbols { symbols, .. } => self.show_symbols(symbols),

@@ -38,6 +38,8 @@ pub struct EditorSettings {
     pub sticky_scroll: bool,
     /// Show the path of the file and the blocks around the caret.
     pub breadcrumbs: bool,
+    /// Show files clicked in the Project tree in one tab that is used again.
+    pub preview_tabs: bool,
     /// Save when the window loses the keyboard.
     pub auto_save: bool,
 }
@@ -65,6 +67,7 @@ impl Default for EditorSettings {
             minimap: true,
             sticky_scroll: true,
             breadcrumbs: true,
+            preview_tabs: true,
             auto_save: false,
         }
     }
@@ -104,6 +107,7 @@ pub struct SettingsPatch {
     pub minimap: Option<bool>,
     pub sticky_scroll: Option<bool>,
     pub breadcrumbs: Option<bool>,
+    pub preview_tabs: Option<bool>,
     pub auto_save: Option<bool>,
 }
 
@@ -146,6 +150,7 @@ impl SettingsPatch {
                 minimap,
                 sticky_scroll,
                 breadcrumbs,
+                preview_tabs,
                 auto_save
             ]
         );
@@ -175,6 +180,7 @@ impl SettingsPatch {
                 minimap,
                 sticky_scroll,
                 breadcrumbs,
+                preview_tabs,
                 auto_save
             ]
         );
