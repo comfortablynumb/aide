@@ -1,5 +1,6 @@
 //! Language servers: lifecycle, document sync and incoming events.
 
+use crate::cpp_build::CLANGD;
 use crate::ide::Ide;
 use crate::run::Location;
 use aide_lsp::{CompletionItem, Diagnostic, DiagnosticSeverity, FileEdits, LanguageServer, LspEvent, LspLocation, LspPosition, Outbox, Request, SymbolInfo};
@@ -169,6 +170,25 @@ impl LspState {
         self.log.push(line);
     }
 
+    /// Whether the server that `command` starts is running.
+    pub(crate) fn runs(&self, command: &str) -> bool {
+        self.sessions.values().any(|session| session.command == command)
+    }
+
+    /// Ends the server that `command` started.
+    fn stop(&mut self, command: &str) {
+        let of: Vec<String> = self.sessions.iter().filter(|(_, session)| session.command == command).map(|(language, _)| language.clone()).collect();
+
+        for language in of {
+            self.shared.retain(|_, host| *host != language);
+            self.crashes.remove(&language);
+
+            if let Some(session) = self.sessions.remove(&language) {
+                session.stream.kill();
+            }
+        }
+    }
+
     pub fn stop_all(&mut self) {
         self.shared.clear();
 
@@ -242,6 +262,11 @@ impl Ide {
         let root = self.workspace.as_ref().map(|workspace| workspace.root.clone());
         let mut command = CommandSpec::new(&spec.command).args(spec.args.clone());
         command.cwd = root.clone();
+
+        if spec.command == CLANGD {
+            command.args.extend(self.clangd_arguments());
+        }
+
         let child = match self.services.processes.spawn(&command) {
             Ok(child) => child,
             Err(error) => {
@@ -287,6 +312,10 @@ impl Ide {
             return;
         };
 
+        if ["c", "cpp"].contains(&language.as_str()) {
+            self.want_flags(&path);
+        }
+
         if self.ensure_server(&language) {
             let text = self.editors.document(index).map(|document| document.buffer().text()).unwrap_or_default();
 
@@ -327,6 +356,20 @@ impl Ide {
         }
 
         self.set_status("Language servers restarted");
+    }
+
+    /// Starts one server again, and opens its files there.
+    pub(crate) fn restart_server(&mut self, command: &str) {
+        self.lsp.stop(command);
+        self.clear_server_views();
+
+        for index in self.editors.document_tabs() {
+            let language = self.editors.document(index).and_then(|document| document.language.clone());
+
+            if language.and_then(|language| self.server_spec(&language)).is_some_and(|spec| spec.command == command) {
+                self.lsp_open(index);
+            }
+        }
     }
 
     /// Sends the edits made since the last call to the language servers.

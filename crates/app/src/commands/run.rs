@@ -301,7 +301,7 @@ fn test_config(ide: &Ide, args: &TestArgs) -> Result<RunConfig, ToolError> {
     let path = path.or_else(|| ide.editors.active_document().and_then(|document| document.path.clone()));
     let path = path.ok_or_else(|| ToolError::failed("`path` is needed to find the test's package"))?;
     let entry = aide_lang::EntryPoint { kind: aide_lang::EntryKind::Test, name: name.clone(), line: 0 };
-    ide.config_for_entry(&path, &entry).ok_or_else(|| ToolError::failed("single tests are supported in Cargo and Go projects"))
+    ide.config_for_entry(&path, &entry).ok_or_else(|| ToolError::failed("single tests are supported in Cargo, Go and CMake projects"))
 }
 
 #[derive(Deserialize, JsonSchema)]

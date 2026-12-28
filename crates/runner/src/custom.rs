@@ -253,7 +253,11 @@ mod tests {
             append_custom(Some(&once), &CustomConfig { name: "Vet".into(), command: "go vet".into(), kind: CustomKind::Build, ..Default::default() }).unwrap();
         let names: Vec<String> = parse_custom(&twice, "/w").unwrap().into_iter().map(|config| config.name).collect();
         assert_eq!(names, ["Run it", "Vet"]);
-        let found = with_custom(Discovery { configs: vec![RunConfig::new("cargo run", Action::Run, Toolchain::Cargo)], warnings: vec![] }, Some(&twice), "/w");
+        let found = with_custom(
+            Discovery { configs: vec![RunConfig::new("cargo run", Action::Run, Toolchain::Cargo)], warnings: vec![], presets: vec![] },
+            Some(&twice),
+            "/w",
+        );
         assert_eq!(found.configs.iter().map(|config| config.name.as_str()).collect::<Vec<_>>(), ["Run it", "Vet", "cargo run"]);
         assert_eq!(with_custom(Discovery::default(), Some("nonsense"), "/w").warnings.len(), 1);
     }
@@ -263,7 +267,7 @@ mod tests {
         let entry = |name: &str, command: &str| CustomConfig { name: name.into(), command: command.into(), ..Default::default() };
         let shared = append_custom(Some(&append_custom(Some(SHARED_TEMPLATE), &entry("Lint", "make lint")).unwrap()), &entry("Fmt", "make fmt")).unwrap();
         let project = append_custom(None, &entry("Lint", "cargo clippy")).unwrap();
-        let detected = || Discovery { configs: vec![RunConfig::new("cargo run", Action::Run, Toolchain::Cargo)], warnings: vec![] };
+        let detected = || Discovery { configs: vec![RunConfig::new("cargo run", Action::Run, Toolchain::Cargo)], warnings: vec![], presets: vec![] };
         let found = with_layers(detected(), Some(&project), Some(&shared), "/w");
         let shown: Vec<(&str, &str)> =
             found.configs.iter().map(|config| (config.name.as_str(), config.steps.first().map_or("", |step| step.program.as_str()))).collect();

@@ -1,7 +1,7 @@
 //! Built-in C++ language bundle. It shares clangd with C.
 
-use crate::{main_of, server_for};
-use aide_lang::{EntryPoint, LanguageSupport, ParsedFile, ServerSpec};
+use crate::{main_of, server_for, tests_in};
+use aide_lang::{EntryKind, EntryPoint, LanguageSupport, ParsedFile, ServerSpec};
 use aide_syntax::GrammarSource;
 use std::sync::LazyLock;
 
@@ -21,7 +21,12 @@ impl LanguageSupport for CppLanguage {
     }
 
     fn entry_points(&self, file: &ParsedFile<'_>) -> Vec<EntryPoint> {
-        main_of(file)
+        let lines = match &file.range {
+            Some(range) => file.rope.byte_to_line(range.start)..file.rope.byte_to_line(range.end) + 1,
+            None => 0..file.rope.len_lines(),
+        };
+        let tests = tests_in(file.rope, lines).into_iter().map(|(name, line)| EntryPoint { kind: EntryKind::Test, name, line });
+        main_of(file).into_iter().chain(tests).collect()
     }
 
     fn server(&self) -> Option<ServerSpec> {

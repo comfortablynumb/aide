@@ -480,6 +480,7 @@ impl Ide {
         self.set_status(format!("Saved {path}{note}"));
         self.save_breakpoints();
         self.custom_configs_saved(&path);
+        self.build_file_saved(&path);
         self.snippets_saved(&path);
         self.vcs_refresh();
         Ok(())

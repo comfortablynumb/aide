@@ -1,6 +1,6 @@
 //! The command that runs again only the tests that failed.
 
-use crate::config::RunConfig;
+use crate::config::{RunConfig, Toolchain};
 use crate::tests_parser::{TestOutcome, TestResult};
 use aide_process::CommandSpec;
 use aide_workspace::file_name_of;
@@ -24,6 +24,9 @@ pub fn failed_config<'a>(config: &RunConfig, results: &[TestResult], output: imp
     match (program.as_str(), step.args.first().map(String::as_str)) {
         ("cargo", _) => cargo(step, &failed),
         ("go", Some("test")) => go(step, &failed, output),
+        // One test of GoogleTest, which may be several with values.
+        (_, Some(first)) if first.starts_with("--gtest_filter=") => step.args[0] = format!("--gtest_filter={}", failed.join(":")),
+        _ if config.toolchain == Toolchain::CMake && config.program.is_some() => {}
         ("ctest", _) => step.args.extend(["-R".to_string(), alternatives(&failed)]),
         _ => return Err(format!("AIDE does not know how to run single tests with `{program}`")),
     }
@@ -33,7 +36,7 @@ pub fn failed_config<'a>(config: &RunConfig, results: &[TestResult], output: imp
 }
 
 /// A regular expression for exactly these names.
-fn alternatives(names: &[&str]) -> String {
+pub(crate) fn alternatives(names: &[&str]) -> String {
     let escaped = |name: &&str| name.chars().flat_map(|c| (!c.is_alphanumeric() && c != '_').then_some('\\').into_iter().chain([c])).collect::<String>();
     format!("^({})$", names.iter().map(escaped).collect::<Vec<_>>().join("|"))
 }
@@ -80,7 +83,7 @@ fn failed_package(line: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Action, Toolchain};
+    use crate::config::Action;
 
     fn again(command: &[&str], failed: &[&str], output: &str) -> String {
         let config = RunConfig::new("all", Action::Test, Toolchain::Cargo).step(CommandSpec::new(command[0]).args(command[1..].iter().copied()));

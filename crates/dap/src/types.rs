@@ -9,6 +9,8 @@ pub struct LaunchSpec {
     pub program: String,
     pub args: Vec<String>,
     pub cwd: Option<String>,
+    /// Environment variables the program gets besides those of AIDE.
+    pub env: Vec<(String, String)>,
     /// Delve's launch mode (`debug`, `exec`); other adapters have none.
     pub mode: Option<String>,
     /// Attach to this running process instead of starting `program`.
@@ -60,6 +62,10 @@ impl LaunchSpec {
         }
 
         let mut arguments = json!({ "program": self.program, "args": self.args, "cwd": self.cwd, "stopOnEntry": false });
+
+        if !self.env.is_empty() {
+            arguments["env"] = self.env.iter().map(|(name, value)| (name.clone(), json!(value))).collect::<serde_json::Map<_, _>>().into();
+        }
 
         if let Some(mode) = &self.mode {
             arguments["mode"] = json!(mode);
@@ -265,6 +271,7 @@ mod launch_tests {
     #[test]
     fn delve_mode_is_sent_only_when_set() {
         let mut spec = LaunchSpec {
+            env: vec![],
             adapter_id: "dlv".into(),
             program: "/w/cmd".into(),
             args: Vec::new(),

@@ -5,6 +5,7 @@ mod agent;
 mod c_code;
 mod compare;
 mod coverage;
+mod cpp;
 mod debug;
 mod debug_low;
 mod debug_ui;
@@ -67,6 +68,7 @@ pub fn build_registry() -> Registry<Ide> {
     compare::register(&mut registry);
     coverage::register(&mut registry);
     c_code::register(&mut registry);
+    cpp::register(&mut registry);
     profile::register(&mut registry);
     debug::register(&mut registry);
     plugins::register(&mut registry);

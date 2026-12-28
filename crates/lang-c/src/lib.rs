@@ -3,10 +3,12 @@
 mod cpp;
 mod functions;
 mod includes;
+mod tests_of;
 
 pub use cpp::CppLanguage;
 pub use functions::{new_pair, outline, Function, Outline};
 pub use includes::Moved;
+pub use tests_of::{test_filter, tests_in};
 
 use aide_lang::{EntryKind, EntryPoint, LanguageSupport, ParsedFile, ServerSpec};
 use aide_syntax::GrammarSource;

@@ -84,7 +84,16 @@ fn launch_spec(adapter: &adapter::Adapter, config: &RunConfig) -> LaunchSpec {
         (true, None) => (built, Some("exec".to_string())),
         (false, _) => (built, None),
     };
-    LaunchSpec { adapter_id: adapter.id.clone(), program, args: step.args, cwd: step.cwd, mode, attach: None, init_commands: init_commands(adapter) }
+    LaunchSpec {
+        adapter_id: adapter.id.clone(),
+        program,
+        args: step.args,
+        cwd: step.cwd,
+        env: step.env,
+        mode,
+        attach: None,
+        init_commands: init_commands(adapter),
+    }
 }
 
 /// Folder to start the adapter in. Delve builds the package itself and

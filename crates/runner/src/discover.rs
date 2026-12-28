@@ -1,5 +1,7 @@
+use crate::build_options::{BuildOptions, Variant};
+use crate::cmake::CMakeProject;
 use crate::config::{Action, RunConfig, Toolchain};
-use crate::{cargo, cmake, golang};
+use crate::{cargo, golang};
 use aide_process::{CommandSpec, ProcessHost};
 use aide_workspace::{file_name_of, parent_of, FileSystem};
 
@@ -8,12 +10,14 @@ use aide_workspace::{file_name_of, parent_of, FileSystem};
 pub struct Discovery {
     pub configs: Vec<RunConfig>,
     pub warnings: Vec<String>,
+    /// The CMake presets the projects have.
+    pub presets: Vec<String>,
 }
 
 /// Detects run configurations from the project marker files of a workspace.
 /// Nested markers below an already handled project of the same kind are
 /// skipped: a Cargo workspace or Go module lists its own members.
-pub fn discover(markers: &[String], host: &dyn ProcessHost, fs: &dyn FileSystem) -> Discovery {
+pub fn discover(markers: &[String], options: &BuildOptions, host: &dyn ProcessHost, fs: &dyn FileSystem) -> Discovery {
     let mut discovery = Discovery::default();
     let mut handled: Vec<(Toolchain, String)> = Vec::new();
     let mut ordered: Vec<&String> = markers.iter().collect();
@@ -31,7 +35,12 @@ pub fn discover(markers: &[String], host: &dyn ProcessHost, fs: &dyn FileSystem)
 
         handled.push((toolchain, dir.to_string()));
 
-        match project_configs(toolchain, dir, host, fs) {
+        if toolchain == Toolchain::CMake {
+            add_cmake(&mut discovery, (dir, options), host, fs);
+            continue;
+        }
+
+        match project_configs(toolchain, dir, host) {
             Ok(configs) => discovery.configs.extend(configs),
             Err(warning) => discovery.warnings.push(warning),
         }
@@ -50,17 +59,31 @@ fn toolchain_of(marker: &str) -> Option<Toolchain> {
     }
 }
 
-fn project_configs(toolchain: Toolchain, dir: &str, host: &dyn ProcessHost, fs: &dyn FileSystem) -> Result<Vec<RunConfig>, String> {
+fn project_configs(toolchain: Toolchain, dir: &str, host: &dyn ProcessHost) -> Result<Vec<RunConfig>, String> {
     match toolchain {
         Toolchain::Cargo => cargo::configs(dir, host),
         Toolchain::Go => golang::configs(dir, host),
-        Toolchain::CMake => {
-            cmake::request_codemodel(dir, fs);
-            Ok(cmake::configs(dir, fs))
-        }
         Toolchain::Make => Ok(vec![RunConfig::new("make", Action::Build, Toolchain::Make).step(CommandSpec::new("make").cwd(dir))]),
-        Toolchain::File | Toolchain::Custom => Ok(Vec::new()),
+        Toolchain::CMake | Toolchain::File | Toolchain::Custom => Ok(Vec::new()),
     }
+}
+
+/// The configurations of a CMake project. A preset that is of another
+/// project stands for a Debug build here.
+fn add_cmake(discovery: &mut Discovery, (dir, options): (&str, &BuildOptions), host: &dyn ProcessHost, fs: &dyn FileSystem) {
+    let presets = CMakeProject { dir, options, fs }.presets(host);
+    let mut options = options.clone();
+
+    if matches!(&options.variant, Variant::Preset(name) if !presets.contains(name)) {
+        options.variant = Variant::Debug;
+    }
+
+    let project = CMakeProject { dir, options: &options, fs };
+    project.prepare();
+    project.write_commands();
+    discovery.configs.extend(project.configs());
+    let new: Vec<String> = presets.into_iter().filter(|name| !discovery.presets.contains(name)).collect();
+    discovery.presets.extend(new);
 }
 
 /// A configuration running a single test, for the toolchain owning `dir`.
@@ -83,7 +106,7 @@ mod tests {
         let metadata = r#"{"packages":[{"name":"a","targets":[{"kind":["bin"],"name":"a"}]}],"target_directory":"/w/target"}"#;
         let host = MockProcessHost::new().on("cargo metadata", MockRun::ok(metadata));
         let markers: Vec<String> = ["/w/crates/a/Cargo.toml", "/w/Cargo.toml", "/w/tools/go.mod", "/w/c/Makefile"].iter().map(|m| m.to_string()).collect();
-        let discovery = discover(&markers, &host, &MemoryFs::new());
+        let discovery = discover(&markers, &BuildOptions::default(), &host, &MemoryFs::new());
         let names: Vec<&str> = discovery.configs.iter().map(|config| config.name.as_str()).collect();
         assert_eq!(names, ["a", "cargo build", "cargo check", "cargo test", "make"]);
         assert_eq!(discovery.warnings.len(), 1, "go is not installed in this scenario");

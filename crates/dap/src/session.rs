@@ -439,6 +439,7 @@ mod tests {
     fn started() -> (DebugSession, Sent2) {
         let sent = Sent2::default();
         let launch = LaunchSpec {
+            env: vec![],
             adapter_id: "lldb-dap".into(),
             program: "/w/app".into(),
             args: vec!["x".into()],

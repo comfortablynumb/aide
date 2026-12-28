@@ -40,6 +40,8 @@ pub struct EditorSettings {
     pub breadcrumbs: bool,
     /// Show files clicked in the Project tree in one tab that is used again.
     pub preview_tabs: bool,
+    /// Ask CMake or make how C and C++ files are compiled, for clangd.
+    pub build_flags: bool,
     /// Save when the window loses the keyboard.
     pub auto_save: bool,
 }
@@ -68,6 +70,7 @@ impl Default for EditorSettings {
             sticky_scroll: true,
             breadcrumbs: true,
             preview_tabs: true,
+            build_flags: true,
             auto_save: false,
         }
     }
@@ -108,6 +111,7 @@ pub struct SettingsPatch {
     pub sticky_scroll: Option<bool>,
     pub breadcrumbs: Option<bool>,
     pub preview_tabs: Option<bool>,
+    pub build_flags: Option<bool>,
     pub auto_save: Option<bool>,
 }
 
@@ -151,6 +155,7 @@ impl SettingsPatch {
                 sticky_scroll,
                 breadcrumbs,
                 preview_tabs,
+                build_flags,
                 auto_save
             ]
         );
@@ -181,6 +186,7 @@ impl SettingsPatch {
                 sticky_scroll,
                 breadcrumbs,
                 preview_tabs,
+                build_flags,
                 auto_save
             ]
         );

@@ -40,6 +40,11 @@ struct Stored {
     /// Marked lines, by file relative to the project folder.
     #[serde(default)]
     bookmarks: crate::bookmarks::Bookmarks,
+    /// How C and C++ projects are built.
+    #[serde(default)]
+    build: aide_runner::Variant,
+    #[serde(default)]
+    sanitize: bool,
 }
 
 impl Ide {
@@ -50,7 +55,15 @@ impl Ide {
         let pinned = tabs.iter().copied().filter(|index| self.editors.tabs[*index].pinned).filter_map(inside).collect();
         let files = tabs.into_iter().filter_map(inside).collect();
         let bookmarks = self.history.bookmarks.renamed(|path| path.starts_with(root).then(|| relative_to(path, root).to_string()));
-        let stored = Stored { dock: self.dock.clone(), files, pinned, active: self.editors.active.and_then(inside), bookmarks };
+        let stored = Stored {
+            dock: self.dock.clone(),
+            files,
+            pinned,
+            active: self.editors.active.and_then(inside),
+            bookmarks,
+            build: self.run.cpp.variant.clone(),
+            sanitize: self.run.cpp.sanitize,
+        };
         serde_json::to_string_pretty(&stored).unwrap_or_default()
     }
 
@@ -79,6 +92,7 @@ impl Ide {
             return;
         };
         self.dock = stored.dock;
+        (self.run.cpp.variant, self.run.cpp.sanitize) = (stored.build, stored.sanitize);
         self.history.bookmarks = stored.bookmarks.renamed(|path| Some(format!("{root}/{path}")));
         // The debugger's console is a view of the Debug tool window now.
         self.dock.unregister("console");

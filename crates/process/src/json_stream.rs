@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn streams_messages_both_ways() {
         let stdout = String::from_utf8(framed(&[json!({ "hello": true })])).unwrap();
-        let child = Arc::new(MockChild::new(MockRun { stdout, stderr: "warming up\n".into(), status: 0 }));
+        let child = Arc::new(MockChild::new(MockRun { stdout, stderr: "warming up\n".into(), ..Default::default() }));
         let (sender, events) = channel();
         let sender = Mutex::new(sender);
         let stream = JsonStream::start(child.clone(), Arc::new(move |event| drop(sender.lock().unwrap().send(event))));

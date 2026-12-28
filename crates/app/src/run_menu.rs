@@ -13,14 +13,15 @@ use aide_ui::Point;
 const SHOWN: usize = 4;
 const SAVED: &str = "Saved";
 /// The groups of the list, in order.
-const GROUPS: [&str; 4] = [SAVED, "Rust", "Go", "C / C++"];
+const GROUPS: [&str; 4] = [SAVED, "Rust", "Go", C_GROUP];
+const C_GROUP: &str = "C / C++";
 
 fn group_of(toolchain: Toolchain) -> &'static str {
     match toolchain {
         Toolchain::Custom => SAVED,
         Toolchain::Cargo => "Rust",
         Toolchain::Go => "Go",
-        Toolchain::CMake | Toolchain::Make | Toolchain::File => "C / C++",
+        Toolchain::CMake | Toolchain::Make | Toolchain::File => C_GROUP,
     }
 }
 
@@ -78,6 +79,11 @@ impl Ide {
 
             let mut rows = group_rows(group, &configs, (current.as_deref(), whole == Some(group)));
             rows[0].separated = !items.is_empty();
+
+            if group == C_GROUP {
+                rows.extend(self.build_type_row());
+            }
+
             items.extend(rows);
         }
 

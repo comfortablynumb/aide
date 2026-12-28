@@ -4,8 +4,8 @@
 use crate::ide::Ide;
 use aide_lang::{EntryKind, EntryPoint};
 use aide_runner::{
-    discover, failed_config, single_file_config, start_watched, test_config, Action, Discovery, OnProgram, Problem, ProblemParser, RunConfig, RunEvent,
-    Session, Stream, TestOutcome, TestParser, TestResult, Toolchain,
+    discover, failed_config, own_frame, single_file_config, start_watched, test_config, Action, Discovery, OnProgram, Problem, ProblemParser, RunConfig,
+    RunEvent, Session, Stream, TestOutcome, TestParser, TestResult, Toolchain,
 };
 use aide_text::{Selection, SelectionSet};
 use aide_workspace::{normalize_path, parent_of};
@@ -38,8 +38,10 @@ pub struct ExitInfo {
     pub stopped: bool,
 }
 
-enum Message {
+pub(crate) enum Message {
     Event(u64, RunEvent),
+    /// The build flags of a C project were read, or could not be.
+    FlagsRead(Result<Toolchain, String>),
     Discovered(Discovery),
 }
 
@@ -58,11 +60,13 @@ pub struct RunState {
     pub last_exit: Option<ExitInfo>,
     /// Counts started runs; lets waiting tools tell runs apart.
     pub generation: u64,
+    /// How C and C++ projects are built.
+    pub cpp: crate::cpp_build::CppBuild,
     session: Option<Session>,
     parser: ProblemParser,
     cwd: String,
     inbox: Receiver<Message>,
-    outbox: Arc<Mutex<Sender<Message>>>,
+    pub(crate) outbox: Arc<Mutex<Sender<Message>>>,
 }
 
 impl Default for RunState {
@@ -79,6 +83,7 @@ impl Default for RunState {
             tested: None,
             last_exit: None,
             generation: 0,
+            cpp: Default::default(),
             session: None,
             parser: ProblemParser::default(),
             cwd: String::new(),
@@ -120,8 +125,11 @@ impl RunState {
             self.problems.push(problem);
             location
         });
+        let frame = || own_frame(&text).map(|(path, line, column)| Location { path: resolve_tool_path(&self.cwd, &path), line, column });
+        let location = location.or_else(frame);
 
-        if let Some(result) = TestParser.feed(&text) {
+        // CTest shows the output of a failed test behind its own line.
+        if let Some(result) = TestParser.feed(&text).filter(|result| self.tests.last() != Some(result)) {
             self.tests.push(result);
         }
 
@@ -156,11 +164,11 @@ impl Ide {
         let (host, fs) = (self.services.processes.clone(), self.services.fs.clone());
         let (outbox, waker) = (self.run.outbox.clone(), self.waker.clone());
         let custom = crate::run_custom::Scope::BOTH.map(|scope| self.custom_configs_text(scope));
-        let root = workspace.root.clone();
+        let (root, options) = (workspace.root.clone(), self.build_options());
 
         self.services.background.spawn(Box::new(move || {
             let [project, shared] = &custom;
-            let discovery = aide_runner::with_layers(discover(&markers, host.as_ref(), fs.as_ref()), project.as_deref(), shared.as_deref(), &root);
+            let discovery = aide_runner::with_layers(discover(&markers, &options, host.as_ref(), fs.as_ref()), project.as_deref(), shared.as_deref(), &root);
 
             if let Ok(outbox) = outbox.lock() {
                 let _ = outbox.send(Message::Discovered(discovery));
@@ -187,6 +195,7 @@ impl Ide {
     /// Runs a configuration; `on_program` hears when its program starts.
     pub(crate) fn start_watched(&mut self, config: RunConfig, on_program: Option<OnProgram>) {
         self.stop_run();
+        self.stop_reading_flags();
         self.abandon_profile();
         self.debug.pending = None;
 
@@ -241,6 +250,7 @@ impl Ide {
         while let Ok(message) = self.run.inbox.try_recv() {
             match message {
                 Message::Discovered(discovery) => self.apply_discovery(discovery),
+                Message::FlagsRead(result) => self.flags_read(result),
                 Message::Event(generation, _) if generation != self.run.generation => {}
                 Message::Event(_, RunEvent::Output { stream, line }) => self.run.push_output(stream, line),
                 Message::Event(_, RunEvent::Finished { code, stopped }) => self.finish_run(ExitInfo { code, stopped }),
@@ -253,6 +263,8 @@ impl Ide {
     fn apply_discovery(&mut self, discovery: Discovery) {
         self.run.configs = discovery.configs;
         self.run.warnings = discovery.warnings;
+        self.run.cpp.presets = discovery.presets;
+        self.refresh_flags();
 
         if let Some(warning) = self.run.warnings.first() {
             self.set_status(warning.clone());
@@ -265,6 +277,7 @@ impl Ide {
         };
         self.run.session = None;
         self.run.last_exit = Some(exit);
+        self.judge_test(&config, exit);
         let verdict = match exit {
             ExitInfo { stopped: true, .. } => "stopped".to_string(),
             ExitInfo { code: Some(0), .. } => "finished".to_string(),
@@ -283,6 +296,19 @@ impl Ide {
         self.debug_after_build(exit.code == Some(0) && !exit.stopped);
     }
 
+    /// Catch2 and doctest name no test that passed: how the program ended
+    /// tells about the one it was started for.
+    fn judge_test(&mut self, config: &RunConfig, exit: ExitInfo) {
+        let one = config.action == Action::Test && config.toolchain == Toolchain::CMake && config.program.is_some();
+        let started = config.steps.last().map(|step| format!("> {}", step.display()));
+        let has_run = self.run.output.iter().any(|line| line.stream == Stream::Info && Some(&line.text) == started.as_ref());
+
+        if one && has_run && !exit.stopped && self.run.tests.is_empty() {
+            let outcome = if exit.code == Some(0) { TestOutcome::Passed } else { TestOutcome::Failed };
+            self.run.tests.push(TestResult { name: config.name.clone(), outcome });
+        }
+    }
+
     /// The first configuration of `action`, preferring the project that
     /// owns the active file.
     pub fn preferred(&self, action: Action) -> Option<RunConfig> {
@@ -295,7 +321,8 @@ impl Ide {
     /// Single-file configuration built with the first compiler installed.
     pub(crate) fn single_config(&self, path: &str) -> Option<RunConfig> {
         let config = single_file_config(path)?;
-        Some(aide_runner::with_installed_compiler(config, |name| self.services.processes.find_program(name).is_some()))
+        let config = aide_runner::with_installed_compiler(config, |name| self.services.processes.find_program(name).is_some());
+        Some(self.with_checks(config))
     }
 
     /// The configuration for a gutter run marker in `path`.
@@ -303,6 +330,7 @@ impl Ide {
         let project = self.owning_project(path);
 
         match (entry.kind, project) {
+            (EntryKind::Test, Some((Toolchain::CMake, _))) => self.cpp_test(path, &entry.name),
             (EntryKind::Test, Some((toolchain, dir))) => {
                 let dir = if toolchain == Toolchain::Go { parent_of(path).unwrap_or(&dir).to_string() } else { dir };
                 test_config(toolchain, &dir, &entry.name)
@@ -328,6 +356,11 @@ impl Ide {
         while let Some(current) = dir {
             for (marker, toolchain) in [("Cargo.toml", Toolchain::Cargo), ("go.mod", Toolchain::Go), ("CMakeLists.txt", Toolchain::CMake)] {
                 if markers.iter().any(|path| *path == format!("{current}/{marker}")) {
+                    // A folder of a CMake project may have a file of its own.
+                    if toolchain == Toolchain::CMake {
+                        return self.cpp_project(path);
+                    }
+
                     return Some((toolchain, current.to_string()));
                 }
             }
@@ -394,7 +427,8 @@ mod tests {
 
     #[test]
     fn collects_output_problems_and_exit_status() {
-        let failing = MockRun { stdout: String::new(), stderr: "error[E0425]: cannot find value `x`\n --> src/main.rs:1:13\n".into(), status: 101 };
+        let failing =
+            MockRun { stdout: String::new(), stderr: "error[E0425]: cannot find value `x`\n --> src/main.rs:1:13\n".into(), status: 101, lasts: false };
         let mut ide = ide(MockProcessHost::new().on("cargo build", failing));
         let config = ide.run.current().cloned().unwrap();
         ide.start_config(config);
@@ -422,8 +456,8 @@ mod tests {
 
     #[test]
     fn failed_tests_run_again_alone() {
-        let all = MockRun { stdout: "test a ... ok\ntest m::b ... FAILED\ntest m::c ... FAILED\n".into(), stderr: String::new(), status: 101 };
-        let some = MockRun { stdout: "test m::b ... ok\ntest m::c ... FAILED\n".into(), stderr: String::new(), status: 101 };
+        let all = MockRun { stdout: "test a ... ok\ntest m::b ... FAILED\ntest m::c ... FAILED\n".into(), stderr: String::new(), status: 101, lasts: false };
+        let some = MockRun { stdout: "test m::b ... ok\ntest m::c ... FAILED\n".into(), stderr: String::new(), status: 101, lasts: false };
         let host = MockProcessHost::new()
             .on("cargo test -- --exact m::b m::c", some)
             .on("cargo test -- --exact m::c", MockRun::ok("test m::c ... ok\n"))

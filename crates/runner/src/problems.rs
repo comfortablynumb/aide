@@ -1,3 +1,4 @@
+use crate::sanitizer::{own_frame, report_title};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -30,10 +31,16 @@ pub struct Problem {
 pub struct ProblemParser {
     /// A rustc header waiting for its `-->` location line.
     pending: Option<(Severity, String)>,
+    /// What a sanitizer reports, waiting for a line of the project.
+    report: Option<String>,
 }
 
 const CLANG_MARKERS: &[(&str, Severity)] = &[(": fatal error: ", Severity::Error), (": error: ", Severity::Error), (": warning: ", Severity::Warning)];
-const MSVC_MARKERS: &[(&str, Severity)] = &[("): fatal error ", Severity::Error), ("): error ", Severity::Error), ("): warning ", Severity::Warning)];
+/// What a running program says: checks of the compiler and of tests.
+const CHECK_MARKERS: [(&str, &str); 4] =
+    [(": runtime error: ", ""), (": Failure", "the test failed here"), (": FAILED:", "the test failed here"), (": ERROR: ", "")];
+const MSVC_MARKERS: &[(&str, Severity)] =
+    &[("): fatal error ", Severity::Error), ("): error ", Severity::Error), ("): error: ", Severity::Error), ("): warning ", Severity::Warning)];
 
 impl ProblemParser {
     pub fn feed(&mut self, line: &str) -> Option<Problem> {
@@ -50,7 +57,17 @@ impl ProblemParser {
             return None;
         }
 
-        clang_problem(line).or_else(|| msvc_problem(line)).or_else(|| go_problem(trimmed))
+        if let Some(title) = report_title(line) {
+            self.report = Some(title);
+            return None;
+        }
+
+        if let Some((path, line, column)) = self.report.as_ref().and_then(|_| own_frame(line)) {
+            let message = self.report.take()?;
+            return Some(Problem { severity: Severity::Error, message, path, line, column, source: "sanitizer".into() });
+        }
+
+        check_problem(line).or_else(|| clang_problem(line)).or_else(|| msvc_problem(line)).or_else(|| go_problem(trimmed))
     }
 }
 
@@ -69,7 +86,7 @@ fn rustc_header(line: &str) -> Option<(Severity, String)> {
 }
 
 /// Splits `path:line:column` or `path:line`, tolerating `C:` drive prefixes.
-fn split_location(text: &str) -> Option<(String, usize, usize)> {
+pub(crate) fn split_location(text: &str) -> Option<(String, usize, usize)> {
     let (head, last) = text.rsplit_once(':')?;
     let last: usize = last.trim().parse().ok()?;
 
@@ -85,6 +102,17 @@ fn clang_problem(line: &str) -> Option<Problem> {
     let (location, message) = line.split_once(marker)?;
     let (path, line, column) = split_location(location)?;
     Some(Problem { severity: *severity, message: message.to_string(), path, line, column, source: "cc".into() })
+}
+
+/// `path:line: runtime error: message` and the failures of test programs,
+/// which write `path(line)` on Windows.
+fn check_problem(line: &str) -> Option<Problem> {
+    let (marker, fixed) = CHECK_MARKERS.iter().find(|(marker, _)| line.contains(marker))?;
+    let (place, message) = line.split_once(marker)?;
+    let place = place.strip_suffix(')').and_then(|place| place.rsplit_once('(')).map_or(place.to_string(), |(path, line)| format!("{path}:{line}"));
+    let (path, line, column) = split_location(&place)?;
+    let message = if message.trim().is_empty() || !fixed.is_empty() { fixed } else { message.trim() };
+    Some(Problem { severity: Severity::Error, message: message.to_string(), path, line, column, source: "test".into() })
 }
 
 /// `path(line,column): error C2065: message`.
@@ -120,6 +148,25 @@ mod tests {
     fn parse(output: &str) -> Vec<Problem> {
         let mut parser = ProblemParser::default();
         output.lines().filter_map(|line| parser.feed(line)).collect()
+    }
+
+    #[test]
+    fn a_report_points_at_the_first_line_of_the_project() {
+        let output = "==8==ERROR: AddressSanitizer: heap-use-after-free on address 0x1 at pc 0x2\nREAD of size 4\n    #0 0x1 in memcpy D:\\a\\src\\vctools\\asan\\x.cpp:4\n    #1 0x2 in load C:\\w\\a.cpp:8\n    #2 0x3 in main C:\\w\\a.cpp:20\n";
+        let problems = parse(output);
+        assert_eq!(problems.len(), 1);
+        assert_eq!((problems[0].message.as_str(), problems[0].path.as_str(), problems[0].line), ("heap-use-after-free", "C:\\w\\a.cpp", 8));
+    }
+
+    #[test]
+    fn failures_of_tests_and_checks_have_a_place() {
+        let shown = |line: &str| parse(line).pop().map(|problem| (problem.path, problem.line, problem.message)).unwrap();
+        let failed = "the test failed here".to_string();
+        assert_eq!(shown("/w/a.c:5:3: runtime error: signed integer overflow"), ("/w/a.c".into(), 5, "signed integer overflow".into()));
+        assert_eq!(shown("/w/t.cc:12: Failure"), ("/w/t.cc".into(), 12, failed.clone()));
+        assert_eq!(shown("C:\\w\\t.cc(12): error: Expected equality of these values:").1, 12);
+        assert_eq!(shown("C:\\w\\t.cpp(12): FAILED:"), ("C:\\w\\t.cpp".into(), 12, failed));
+        assert_eq!(shown("t.cpp:7: ERROR: CHECK( a == b ) is NOT correct!").2, "CHECK( a == b ) is NOT correct!");
     }
 
     #[test]

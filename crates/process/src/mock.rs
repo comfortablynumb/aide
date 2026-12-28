@@ -1,7 +1,7 @@
 use crate::pty::{Pty, PtySize, SharedPty};
 use crate::spec::{Captured, Child, CommandSpec, ProcessError, ProcessHost, SharedChild};
 use std::io::{Cursor, Read, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 /// What a scripted program prints and returns.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -9,11 +9,17 @@ pub struct MockRun {
     pub stdout: String,
     pub stderr: String,
     pub status: i32,
+    /// It runs until it is killed, as a server does.
+    pub lasts: bool,
 }
 
 impl MockRun {
     pub fn ok(stdout: &str) -> Self {
         Self { stdout: stdout.to_string(), ..Self::default() }
+    }
+
+    pub fn lasting() -> Self {
+        Self { lasts: true, ..Self::default() }
     }
 
     pub fn failing(stderr: &str, status: i32) -> Self {
@@ -89,22 +95,45 @@ impl ProcessHost for MockProcessHost {
     }
 }
 
+/// Whether a program was killed, for those who wait for that.
+#[derive(Default)]
+struct End {
+    killed: Mutex<bool>,
+    told: Condvar,
+}
+
+impl End {
+    fn wait(&self) {
+        drop(self.told.wait_while(self.killed.lock().unwrap(), |killed| !*killed));
+    }
+}
+
+/// The output of a program that lasts: it says nothing, and ends with it.
+struct Silence(Arc<End>);
+
+impl Read for Silence {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        self.0.wait();
+        Ok(0)
+    }
+}
+
 /// A finished process replaying scripted output; records its stdin.
 pub struct MockChild {
     run: MockRun,
     stdout_taken: Mutex<bool>,
     stderr_taken: Mutex<bool>,
-    killed: Mutex<bool>,
+    end: Arc<End>,
     pub stdin: Arc<Mutex<Vec<u8>>>,
 }
 
 impl MockChild {
     pub fn new(run: MockRun) -> Self {
-        Self { run, stdout_taken: Mutex::new(false), stderr_taken: Mutex::new(false), killed: Mutex::new(false), stdin: Arc::default() }
+        Self { run, stdout_taken: Mutex::new(false), stderr_taken: Mutex::new(false), end: Arc::default(), stdin: Arc::default() }
     }
 
     pub fn was_killed(&self) -> bool {
-        *self.killed.lock().unwrap()
+        *self.end.killed.lock().unwrap()
     }
 }
 
@@ -179,7 +208,8 @@ impl Child for MockChild {
     }
 
     fn take_stdout(&self) -> Option<Box<dyn Read + Send>> {
-        take_once(&self.stdout_taken, &self.run.stdout)
+        let output = take_once(&self.stdout_taken, &self.run.stdout)?;
+        Some(if self.run.lasts { Box::new(output.chain(Silence(self.end.clone()))) } else { output })
     }
 
     fn take_stderr(&self) -> Option<Box<dyn Read + Send>> {
@@ -187,10 +217,15 @@ impl Child for MockChild {
     }
 
     fn kill(&self) {
-        *self.killed.lock().unwrap() = true;
+        *self.end.killed.lock().unwrap() = true;
+        self.end.told.notify_all();
     }
 
     fn wait(&self) -> Option<i32> {
+        if self.run.lasts {
+            self.end.wait();
+        }
+
         Some(self.run.status)
     }
 

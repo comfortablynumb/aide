@@ -72,8 +72,8 @@ More screens: [the Open dialog](#several-projects), [Preferences](#preferences),
 | Navigation | Search Everywhere (Shift Shift), Go to File, Find Action, Go to Symbol (project-wide, through the language server), File Structure, Go to Line, Go Back / Forward, Go to Last Edit Location, next and previous problem, Recent Files, Find and Replace in file, Find and Replace in files (text or regex), bookmarks, TODO comments, breadcrumbs |
 | Code insight | Completion that adds missing imports, Organize Imports, documentation and error messages under the mouse, parameter info, inlay hints (parameter names and inferred types), semantic highlighting (parameters, macros, type names, enum members), usage counts after function declarations, quick fixes (Alt+Enter), go to definition (Ctrl+click), implementation and type definition, find usages, call hierarchy, type hierarchy, the other uses of the symbol under the caret marked, rename, reformat — through the language server (clangd, rust-analyzer, gopls) |
 | Validation | Three layers in one Problems window: tree-sitter syntax errors as you type, language server diagnostics, compiler output of the last build |
-| Build and run | Zero configuration: run configurations are detected from `Cargo.toml`, `go.mod`, `CMakeLists.txt`, or a single `.c`/`.cpp`/`.rs`/`.go` file. Gutter ▶ next to `main` and tests. Your own configurations go in `.aide/run.toml` |
-| Tests | Run all tests, the one under the caret, or only those that failed; per-test results parsed for cargo, `go test` and ctest |
+| Build and run | Zero configuration: run configurations are detected from `Cargo.toml`, `go.mod`, `CMakeLists.txt`, or a single `.c`/`.cpp`/`.rs`/`.go` file. CMake projects are built as Debug, Release or one of their presets, on request with checks for memory errors. Gutter ▶ next to `main` and tests. Your own configurations go in `.aide/run.toml` |
+| Tests | Run all tests, the one under the caret, or only those that failed; per-test results parsed for cargo, `go test`, ctest and GoogleTest; single tests also of Catch2 and doctest |
 | Coverage | Run Rust, Go and C tests with coverage, or load an lcov report; covered and missed lines are marked in the gutter |
 | Version control | Git: a tree of changes with staging checkboxes beside a diff of the selected file (one text or side by side), commit from the window, log of any branch with cherry-pick, revert and new branch, gutter change marks, branch in the status bar, history, annotate, rollback, staging and rolling back single changes, amend, stash, branches, merge, rebase and interactive rebase, merge conflicts resolved in the editor or in three columns, tags; any two files side by side |
 | Local history | Earlier versions of every file you or an agent changed, kept without Git |
@@ -151,7 +151,7 @@ Optional external tools, found on `PATH` when present:
 
 Without a language server AIDE still highlights, reports syntax errors, builds, runs and tests.
 
-Developed and tested on Windows 11 with clangd 21, rust-analyzer 1.99, gopls 0.25, lldb-dap of LLVM 21 with Python 3.10 (Rust and C), gdb 17 (on a gcc-built program), Delve 1.27 and git; macOS and Linux builds are untested. Notes per server: rust-analyzer reports syntax errors as you type and type errors after a save (it runs `cargo check`); gopls sends no inlay hints unless configured to; clangd needs a `compile_commands.json` to know files that are not open.
+Developed and tested on Windows 11 with clangd 21, rust-analyzer 1.99, gopls 0.25, lldb-dap of LLVM 21 with Python 3.10 (Rust and C), gdb 17 (on a gcc-built program), Delve 1.27 and git; macOS and Linux builds are untested. Notes per server: rust-analyzer reports syntax errors as you type and type errors after a save (it runs `cargo check`); gopls sends no inlay hints unless configured to; clangd needs to know how the files are compiled, which AIDE finds out from CMake or make (see "Building C and C++").
 
 ### Command line
 
@@ -396,6 +396,40 @@ int spread(const double *arg1, size_t arg2) {
 ```
 
 The header and its source file need the same name. Switching works for C++ as well; definitions and declarations are written for C only. Agents have the tools `c.switch_header_source`, `c.create_definition`, `c.create_declaration` and `c.new_pair`.
+
+### Building C and C++
+
+**What clangd needs to know.** clangd understands a file only with the options it is compiled with: include folders, defines, the language version. When you open a C or C++ file, AIDE looks for them and shows clangd where they are:
+
+1. A `compile_commands.json`, `compile_flags.txt` or `.clangd` of your own always comes first, in a folder above the file or in `build/`.
+2. For a CMake project, AIDE runs `cmake` in the background, in a build tree of its own (`build/aide`). This also works with Visual Studio and Xcode, for which CMake writes no `compile_commands.json`: AIDE writes it from what CMake tells.
+3. For a Makefile, AIDE asks `make` what it would do (`make --dry-run --always-make`) and reads the compiler's commands from that. Nothing is compiled, although make runs what the Makefile has in `$(shell ...)` and lines marked with `+`. The result is kept in `.aide/flags`.
+4. Else the build trees `cmake-build-debug`, `cmake-build-release`, `out` and `builddir` are looked into.
+
+It is done once per project, and again when you save a `CMakeLists.txt`, a preset file or a Makefile. **Read C and C++ Build Flags** in Find Action does it at once. To switch it off: Preferences ▸ Editor ▸ Code Insight, or `build_flags = false`.
+
+**Build type.** The list of run configurations has a row **Build type: Debug...** for CMake projects. It offers Debug, Release, RelWithDebInfo, MinSizeRel and the configure presets of `CMakePresets.json` and `CMakeUserPresets.json`. The choice is remembered for the project, and any other than Debug is shown beside the name of the configuration, for example `app · Release`. Each has a build tree of its own, so going back and forth does not build everything again:
+
+| Choice | Build tree |
+| --- | --- |
+| Debug | `build/aide` |
+| Release | `build/aide-release` |
+| Preset `fast` | `build/aide-preset-fast` |
+| Debug with checks for memory errors | `build/aide-checked` |
+
+**Single tests.** Each test of GoogleTest (`TEST`, `TEST_F`, `TEST_P`, `TYPED_TEST`), Catch2 and doctest (`TEST_CASE`, `SCENARIO` and their variants) has a green ▶ beside it. A click builds only the program with that test and runs only the test. This needs a CMake project. The place where a test failed is a link in the Run window and is listed in Problems.
+
+**Memory errors.** **Check for Memory Errors (Sanitizers)**, at the end of the same list and in Find Action, builds programs so that they check themselves while they run. A read past the end of an array, the use of freed memory and the like then end the program with a report instead of going unnoticed:
+
+```
+==8884==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x11f96f8a0160
+WRITE of size 4 at 0x11f96f8a0160 thread T0
+    #0 0x7ff6c70e110a in main src/main.cpp:8        <- a link
+```
+
+The first line of your own code in the report is marked in the editor and listed in Problems. The checks are the address sanitizer and, on Linux and macOS, also the one for undefined behaviour (`path:line: runtime error: signed integer overflow`). They work with clang, gcc and Microsoft's compiler, for CMake projects and for single files; for Makefiles add `-fsanitize=address` to the flags yourself. Checked programs run about half as fast. AIDE sets `ASAN_OPTIONS` and `UBSAN_OPTIONS` only if you have not.
+
+Agents: `run.build_state`, `run.set_build_type {"build_type": "Release", "sanitizers": true}`, `c.read_build_flags`, `test.run {"name": "Sum.adds", "path": ".../sums.cpp"}`.
 
 ### Project tree
 
@@ -806,7 +840,7 @@ Without a window (`--headless`) AIDE takes 17 MB on the sample projects; the GPU
 
 The language servers are separate programs with their own memory: rust-analyzer takes several gigabytes on that checkout.
 
-Build and run need no setup: open a folder and press Shift+F10. For a CMake project AIDE configures into `build/aide`; Go programs are built into `.aide/bin`.
+Build and run need no setup: open a folder and press Shift+F10. For a CMake project AIDE configures into `build/aide` (see "Building C and C++" for other build types); Go programs are built into `.aide/bin`.
 
 Debugging: click a line number to set a breakpoint (a red disc the size of the green run marker, hollow until the debugger has placed it; the line is tinted), press Shift+F9. Go is debugged with Delve only, found on `PATH` or in Go's own `bin` folder (`GOPATH/bin`). When debugging needs something that is not installed, AIDE offers to install it (see below) instead of trying another debugger. A debug adapter that exits before answering (for example LLVM's `lldb-dap` on Windows without the Python runtime it was built against) is reported as such, with the adapter's name, rather than as an ended session. In a folder without a project file, Run and Debug build the file in the editor on its own (C with `clang`, else `gcc` or `cc`). On Windows, gdb needs a program built by MinGW gcc; programs built by clang or MSVC are debugged with lldb-dap. The Debug tool window is described below. Breakpoints move with their line when you edit above them and are remembered per project in `.aide/breakpoints.json`. Go programs are debugged with Delve when `dlv` is installed (it builds the package itself, without optimizations), otherwise with lldb-dap or gdb.
 
@@ -1007,7 +1041,7 @@ The Problems window (Alt+6) groups problems by file, in line order, and merges a
 
 On the scroll bar red marks show where in the file the errors are, yellow ones the warnings, and blue ones the matches of the last search, until Escape.
 
-**Run Failed Tests** (Alt+Shift+F9, or the button of the Run window after a run with failures) runs only the tests that failed last time: by name, with cargo, `go test` and ctest. Agents: `test.run {"failed": true}`.
+**Run Failed Tests** (Alt+Shift+F9, or the button of the Run window after a run with failures) runs only the tests that failed last time: by name, with cargo, `go test`, ctest and GoogleTest. Agents: `test.run {"failed": true}`.
 
 **Run Tests with Coverage** runs the tests of the project of the current file and marks each measured line at the left edge of the gutter: green if the tests ran it, red if not. The status bar shows the total, for example `Coverage 70% (7 of 10 lines)`. What it uses:
 
@@ -1373,6 +1407,7 @@ minimap = true               # the file in small beside the scroll bar
 sticky_scroll = true         # keep the lines that begin the blocks in view at the top
 breadcrumbs = true           # folders, file and function over the text
 preview_tabs = true          # files clicked in the Project tree share one tab until you keep it
+build_flags = true           # ask CMake or make how C and C++ files are compiled, for clangd
 auto_save = false            # save when you switch to another program
 
 [language.go]
@@ -1464,11 +1499,12 @@ AIDE keeps per-project state in `.aide/` inside the opened folder:
 | File | Contents |
 | --- | --- |
 | `settings.toml` | Project settings (see Settings) |
-| `session.json` | Tool window layout (sides, sizes, which are open), the open tabs with their order and pins, and the bookmarks; restored when the folder is opened again |
+| `session.json` | Tool window layout (sides, sizes, which are open), the open tabs with their order and pins, the bookmarks, and how C and C++ projects are built; restored when the folder is opened again |
 | `snippets.toml` | Snippets of the project (see Snippets) |
 | `breakpoints.json` | Breakpoints with their conditions |
 | `run.toml` | Your own run configurations (see Run configurations of your own) |
 | `profile/` | What the last profiler run wrote (see Profiler) |
+| `flags/` | How a Makefile compiles its files, for clangd (see Building C and C++) |
 
 A language server that exits unexpectedly is started again at once and told about the open files, up to three times; **Restart Language Servers** in Find Action (tool `lsp.restart`) resets that and starts fresh servers for the open files.
 
@@ -1499,6 +1535,7 @@ git push origin v0.2.0
 - A WASI component model for plugins: plugins are core WebAssembly modules with the ABI above.
 - Code lenses sent by the language server (run/debug lenses); the usage counts are AIDE's own.
 - Tool windows in their own operating system window; undocked ones float inside the main window.
+- Single C++ tests in Makefile projects, and tests whose names are put together by macros of your own.
 - Coverage of C built with the Microsoft compiler, which has no report AIDE can read.
 - A built-in downloader: missing tools are installed by their own installers (`rustup`, `go install`); LLVM, Go, Rust, CMake and Git themselves come from your package manager.
 - Embedded HTML other than `<img>` in the rendered view of Markdown.

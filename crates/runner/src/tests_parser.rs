@@ -14,14 +14,14 @@ pub struct TestResult {
     pub outcome: TestOutcome,
 }
 
-/// Recognises per-test result lines of `cargo test`, `go test -v` and
-/// `ctest` in run output.
+/// Recognises per-test result lines of `cargo test`, `go test -v`,
+/// `ctest` and GoogleTest in run output.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TestParser;
 
 impl TestParser {
     pub fn feed(&self, line: &str) -> Option<TestResult> {
-        cargo_result(line).or_else(|| go_result(line)).or_else(|| ctest_result(line))
+        cargo_result(line).or_else(|| go_result(line)).or_else(|| ctest_result(line)).or_else(|| google_result(line))
     }
 }
 
@@ -48,6 +48,20 @@ fn go_result(line: &str) -> Option<TestResult> {
         _ => return None,
     };
     Some(TestResult { name: rest.split_whitespace().next()?.to_string(), outcome })
+}
+
+/// `[       OK ] Suite.name (0 ms)`; the list of failed tests at the end
+/// has no times.
+fn google_result(line: &str) -> Option<TestResult> {
+    let (verdict, rest) = line.trim_start().strip_prefix('[')?.split_once("] ")?;
+    let outcome = match verdict.trim() {
+        "OK" => TestOutcome::Passed,
+        "FAILED" => TestOutcome::Failed,
+        "SKIPPED" => TestOutcome::Skipped,
+        _ => return None,
+    };
+    let name = rest.trim_end().strip_suffix(" ms)")?.split([' ', ',']).next()?;
+    Some(TestResult { name: name.to_string(), outcome })
 }
 
 /// `1/2 Test #1: name ........   Passed    0.01 sec`.
@@ -81,6 +95,10 @@ mod tests {
         assert_eq!(outcome("--- PASS: TestAdd (0.00s)"), Some(("TestAdd".into(), TestOutcome::Passed)));
         assert_eq!(outcome("1/2 Test #1: math_ok .........   Passed    0.01 sec"), Some(("math_ok".into(), TestOutcome::Passed)));
         assert_eq!(outcome("2/2 Test #2: math_bad ........***Failed    0.01 sec"), Some(("math_bad".into(), TestOutcome::Failed)));
+        assert_eq!(outcome("[       OK ] Sum.adds (0 ms)"), Some(("Sum.adds".into(), TestOutcome::Passed)));
+        assert_eq!(outcome("[  FAILED  ] All/Sum.adds/2, where GetParam() = 3 (1 ms)"), Some(("All/Sum.adds/2".into(), TestOutcome::Failed)));
+        assert_eq!(outcome("[  FAILED  ] Sum.adds"), None, "the list at the end");
+        assert_eq!(outcome("[----------] 2 tests from Sum (0 ms total)"), None);
         assert_eq!(outcome("test result: ok. 3 passed; 0 failed"), None);
         assert_eq!(outcome("running 3 tests"), None);
     }

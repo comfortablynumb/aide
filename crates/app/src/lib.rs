@@ -19,6 +19,7 @@ mod compare;
 mod complete;
 mod conflicts;
 mod coverage;
+mod cpp_build;
 pub mod debug;
 pub mod dev;
 mod disk;

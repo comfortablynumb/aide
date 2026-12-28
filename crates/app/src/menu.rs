@@ -24,6 +24,8 @@ pub enum MenuAction {
     Command(&'static str),
     /// Makes a run configuration the one the toolbar runs.
     SelectConfig(String),
+    /// Builds C and C++ projects in another way.
+    BuildVariant(aide_runner::Variant),
     /// Colours SQL files as a dialect.
     SqlDialect(aide_syntax::SqlDialect),
     /// Stores the active file in another way.
@@ -401,6 +403,7 @@ impl Ide {
         let done = match action {
             Some(MenuAction::Command(command)) => self.run_command(command, Value::Null).map(|_| ()).map_err(|error| error.to_string()),
             Some(MenuAction::SelectConfig(name)) => self.select_run_config(&name),
+            Some(MenuAction::BuildVariant(variant)) => self.choose_build(variant, self.run.cpp.sanitize),
             Some(MenuAction::SqlDialect(dialect)) => self.set_sql_dialect(dialect),
             Some(MenuAction::Encoding(encoding)) => self.set_encoding(encoding),
             Some(MenuAction::LineEnding(ending)) => self.set_line_ending(ending),

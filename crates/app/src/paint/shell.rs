@@ -81,7 +81,7 @@ fn paint_toolbar(ide: &Ide, painter: &mut Painter, toolbar: Rect) {
 fn paint_config_chooser(ide: &Ide, painter: &mut Painter, toolbar: Rect, right: f32) {
     let name = match (&ide.run.running, ide.run.current()) {
         (Some(running), _) => format!("{} \u{2026}", running.name),
-        (None, Some(config)) => config.name.clone(),
+        (None, Some(config)) => format!("{}{}", config.name, ide.build_note(config)),
         (None, None) => "No configuration".to_string(),
     };
     let label = format!("{name} \u{25BE}");
