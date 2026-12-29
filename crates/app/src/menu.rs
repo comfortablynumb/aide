@@ -198,6 +198,8 @@ const EDITOR_MENU: [(&str, &str, bool); 21] = [
 /// Over the rows of a tool window, and over the agent's terminal.
 const PANEL_MENU: [(&str, &str, bool); 3] =
     [("Copy", "panel.copy", false), ("Select All", "panel.select_all", false), ("Jump to Source", "panel.activate", true)];
+const MARKDOWN_MENU: [(&str, &str, bool); 3] =
+    [("Copy", "markdown.copy", false), ("Select All", "markdown.select_all", false), ("Show Source", "markdown.toggle_preview", true)];
 const TERMINAL_MENU: [(&str, &str, bool); 2] = [("Copy", "agent.copy_selection", false), ("Paste", "agent.paste", false)];
 const SHELL_MENU: [(&str, &str, bool); 4] = [
     ("Copy", "terminal.copy_selection", false),
@@ -332,6 +334,13 @@ impl Ide {
 
     pub(crate) fn open_mark_menu(&mut self, origin: Point) {
         self.open_menu(origin, &MARK_MENU);
+    }
+
+    /// The menu of the rendered view, whose selection stays.
+    pub(crate) fn open_markdown_menu(&mut self, origin: Point) {
+        self.focus = Focus::Editor;
+        let alone = self.markdown_previewed().is_some();
+        self.open_menu(origin, if alone { &MARKDOWN_MENU } else { &MARKDOWN_MENU[..2] });
     }
 
     pub(crate) fn open_terminal_menu(&mut self, origin: Point, place: TermPlace) {

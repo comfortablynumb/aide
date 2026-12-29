@@ -1,5 +1,5 @@
 use crate::error::WorkspaceError;
-use crate::paths::normalize_path;
+use crate::paths::{normalize_path, parent_of};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
@@ -33,6 +33,11 @@ pub trait FileSystem: Send + Sync {
     /// file stays, where there is none.
     fn trash(&self, path: &str) -> Result<(), WorkspaceError>;
     fn rename(&self, from: &str, to: &str) -> Result<(), WorkspaceError>;
+
+    /// Copies a file.
+    fn copy(&self, from: &str, to: &str) -> Result<(), WorkspaceError> {
+        self.write(to, &self.read(from)?)
+    }
 
     /// Absolute, normalized form of `path`.
     fn absolute(&self, path: &str) -> String {
@@ -68,6 +73,11 @@ impl FileSystem for RealFs {
 
     fn write(&self, path: &str, content: &[u8]) -> Result<(), WorkspaceError> {
         std::fs::write(path, content).map_err(|error| WorkspaceError::io(path, error))
+    }
+
+    /// The system copies it, so a large file is never held in memory.
+    fn copy(&self, from: &str, to: &str) -> Result<(), WorkspaceError> {
+        std::fs::copy(from, to).map(|_| ()).map_err(|error| WorkspaceError::io(from, error))
     }
 
     fn stat(&self, path: &str) -> Result<FileStat, WorkspaceError> {
@@ -141,6 +151,20 @@ impl MemoryFs {
         WorkspaceError::io(path, "not found")
     }
 
+    /// Something came or went in the folders above `path`: they count as
+    /// changed, as on a real disk.
+    fn touch_folders(&self, path: &str) {
+        let mut written = self.written.lock().unwrap();
+        written.0 += 1;
+        let count = written.0;
+        written.1.extend(std::iter::successors(parent_of(path), |folder| parent_of(folder)).map(|folder| (folder.to_string(), count)));
+    }
+
+    /// When a file or folder was last changed.
+    fn changed_at(&self, path: &str) -> u64 {
+        self.written.lock().unwrap().1.get(path).copied().unwrap_or(0)
+    }
+
     fn is_dir(&self, path: &str) -> bool {
         let prefix = format!("{}/", path.trim_end_matches('/'));
         self.files.lock().unwrap().keys().any(|key| key.starts_with(&prefix))
@@ -163,7 +187,13 @@ impl FileSystem for MemoryFs {
         written.0 += 1;
         let count = written.0;
         written.1.insert(path.clone(), count);
-        self.files.lock().unwrap().insert(path, content.to_vec());
+        drop(written);
+        let is_new = self.files.lock().unwrap().insert(path.clone(), content.to_vec()).is_none();
+
+        if is_new {
+            self.touch_folders(&path);
+        }
+
         Ok(())
     }
 
@@ -171,12 +201,11 @@ impl FileSystem for MemoryFs {
         let path = normalize_path(path);
 
         if let Some(content) = self.files.lock().unwrap().get(&path) {
-            let modified_ms = self.written.lock().unwrap().1.get(&path).copied().unwrap_or(0);
-            return Ok(FileStat { kind: FileKind::File, len: content.len() as u64, modified_ms });
+            return Ok(FileStat { kind: FileKind::File, len: content.len() as u64, modified_ms: self.changed_at(&path) });
         }
 
         if self.is_dir(&path) {
-            return Ok(FileStat { kind: FileKind::Directory, len: 0, modified_ms: 0 });
+            return Ok(FileStat { kind: FileKind::Directory, len: 0, modified_ms: self.changed_at(&path) });
         }
 
         Err(Self::missing(&path))
@@ -206,6 +235,8 @@ impl FileSystem for MemoryFs {
             return Err(Self::missing(&path));
         }
 
+        drop(files);
+        self.touch_folders(&path);
         Ok(())
     }
 
@@ -233,6 +264,9 @@ impl FileSystem for MemoryFs {
             files.insert(format!("{to}{}", &key[from.len()..]), content);
         }
 
+        drop(files);
+        self.touch_folders(&from);
+        self.touch_folders(&to);
         Ok(())
     }
 }

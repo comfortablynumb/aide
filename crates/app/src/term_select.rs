@@ -1,40 +1,12 @@
 //! Selecting text in a terminal with the mouse, and copying it.
 
 use crate::ide::Ide;
+use crate::place_selection::{Place, PlaceSelection};
 use crate::target::Target;
 use crate::term_session::{TermPlace, TermSession};
 use aide_term::Cell;
 use aide_ui::{Key, KeyPress, Point};
 use std::ops::Range;
-
-/// A cell: its line, counted from the oldest of the history, and column.
-pub(crate) type Place = (usize, usize);
-
-/// Where a selection started and where it ends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TermSelection {
-    pub anchor: Place,
-    pub head: Place,
-}
-
-impl TermSelection {
-    fn ordered(&self) -> (Place, Place) {
-        (self.anchor.min(self.head), self.anchor.max(self.head))
-    }
-
-    /// The selected columns of `line`, of `cols` it has.
-    pub fn columns(&self, line: usize, cols: usize) -> Range<usize> {
-        let (start, end) = self.ordered();
-
-        if line < start.0 || line > end.0 {
-            return 0..0;
-        }
-
-        let from = if line == start.0 { start.1 } else { 0 };
-        let to = if line == end.0 { end.1 } else { cols };
-        from.min(cols)..to.min(cols)
-    }
-}
 
 pub(crate) fn text_of(cells: &[Cell]) -> String {
     cells.iter().filter(|cell| !cell.is_spacer()).map(|cell| cell.ch).collect()
@@ -62,7 +34,7 @@ impl TermSession {
 
     /// The selected text; spaces at the end of its lines are left out.
     pub(crate) fn selected_text(&self) -> Option<String> {
-        let selection = self.selection.filter(|selection| selection.anchor != selection.head)?;
+        let selection = self.selection.filter(|selection| !selection.is_empty())?;
         let (start, end) = selection.ordered();
         let last = (self.screen.history_len() + self.screen.size().0).saturating_sub(1);
         let lines: Vec<String> = (start.0..=end.0.min(last))
@@ -76,7 +48,8 @@ impl TermSession {
 }
 
 impl Ide {
-    /// The cell under the mouse, past the edges the nearest one.
+    /// The cell under the mouse, past the edges the nearest one: its
+    /// line, counted from the oldest of the history, and its column.
     fn term_cell(&self, place: TermPlace, position: Point) -> Option<Place> {
         let session = self.term(place)?;
         let area = self.term_rect(place);
@@ -104,7 +77,7 @@ impl Ide {
                 3 => 0..cells.len(),
                 _ => cell.1..cell.1,
             };
-            session.selection = Some(TermSelection { anchor: (cell.0, columns.start), head: (cell.0, columns.end) });
+            session.selection = Some(PlaceSelection { anchor: (cell.0, columns.start), head: (cell.0, columns.end) });
         }
     }
 

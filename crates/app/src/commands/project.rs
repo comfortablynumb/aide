@@ -25,7 +25,7 @@ const COMMANDS: [(&str, &str, Action); 12] = [
     ("project.delete_permanently", "Project: Delete Permanently...", |ide| ide.prompt_tree(PopupMode::DeleteForever)),
     ("project.find_in_folder", "Project: Find in Folder...", find_in_folder),
     ("project.copy", "Project: Copy", |ide| ide.copy_in_tree().map(|path| ide.set_status(format!("Copied {path}")))),
-    ("project.paste", "Project: Paste", |ide| ide.paste_in_tree().map(|path| ide.set_status(format!("Pasted as {path}")))),
+    ("project.paste", "Project: Paste", |ide| ide.paste_in_tree().map(drop)),
     ("project.copy_path", "Project: Copy Path", |ide| ide.copy_tree_path(false).map(|path| ide.set_status(format!("Copied {path}")))),
     ("project.copy_relative_path", "Project: Copy Relative Path", |ide| ide.copy_tree_path(true).map(|path| ide.set_status(format!("Copied {path}")))),
     ("project.open_in_terminal", "Project: Open in Terminal", open_in_terminal),

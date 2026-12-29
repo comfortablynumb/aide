@@ -52,6 +52,28 @@ pub(crate) enum Deco {
     },
 }
 
+/// How a line follows the one before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Lead {
+    /// It goes on with the same paragraph.
+    Wrapped,
+    /// The next entry, row or line of code.
+    Next,
+    /// Another block.
+    Block,
+}
+
+impl Lead {
+    /// What stands between the two lines in a text.
+    pub fn gap(self) -> &'static str {
+        match self {
+            Lead::Wrapped => "",
+            Lead::Next => "\n",
+            Lead::Block => "\n\n",
+        }
+    }
+}
+
 /// One visual line of the view, `y` from the top of the document.
 #[derive(Debug)]
 pub(crate) struct Line {
@@ -59,6 +81,7 @@ pub(crate) struct Line {
     pub height: f32,
     pub pieces: Vec<Piece>,
     pub deco: Deco,
+    pub lead: Lead,
 }
 
 /// A whole file laid out.
@@ -135,12 +158,16 @@ struct Filling {
     x: f32,
     pieces: Vec<Piece>,
     setting: Setting,
+    /// How the line after this one follows it.
+    lead: Lead,
 }
 
 struct Layout<'a> {
     page: &'a Page<'a>,
     after_item: bool,
     y: f32,
+    /// How the next line follows the one before.
+    lead: Lead,
     laid: Laid,
 }
 
@@ -169,7 +196,7 @@ fn plain_piece(x: f32, text: String, (font, size): (Font, f32)) -> Piece {
 
 /// Lays a file out: its blocks with the lines they begin in.
 pub(super) fn lay_out(blocks: &[(usize, Block)], page: &Page) -> Laid {
-    let mut layout = Layout { page, after_item: false, y: 0.0, laid: Laid::default() };
+    let mut layout = Layout { page, after_item: false, y: 0.0, lead: Lead::Block, laid: Laid::default() };
 
     for (line, block) in blocks {
         layout.laid.blocks.push((*line, layout.y));
@@ -189,7 +216,8 @@ impl Layout<'_> {
         let tallest = pieces.iter().filter_map(|piece| piece.picture.as_ref()).map(|shown| shown.height + PICTURE_GAP).fold(height, f32::max);
         let drawn = pieces.iter().filter_map(|piece| piece.picture.as_ref()).map(|shown| (shown.path.clone(), self.y..self.y + tallest));
         self.laid.pictures.extend(drawn);
-        self.laid.lines.push(Line { y: self.y, height: tallest, pieces, deco });
+        self.laid.lines.push(Line { y: self.y, height: tallest, pieces, deco, lead: self.lead });
+        self.lead = Lead::Next;
         self.y += tallest;
     }
 
@@ -220,7 +248,7 @@ impl Layout<'_> {
 
     /// Wraps `text` between `left` and the right edge, word by word.
     fn wrap(&mut self, text: &[Inline], left: f32, setting: Setting) {
-        let mut line = Filling { left, x: left, pieces: Vec::new(), setting };
+        let mut line = Filling { left, x: left, pieces: Vec::new(), setting, lead: self.lead };
 
         for run in text {
             let link = self.link_of(run);
@@ -261,6 +289,7 @@ impl Layout<'_> {
     }
 
     fn end_line(&mut self, line: &mut Filling) {
+        self.lead = std::mem::replace(&mut line.lead, Lead::Wrapped);
         self.add(std::mem::take(&mut line.pieces), (line.setting.size * 1.55).round(), line.setting.deco.clone());
         line.x = line.left;
     }
@@ -323,6 +352,7 @@ impl Layout<'_> {
         let item = matches!(block, Block::Item { .. });
         // What follows a list stands as far away as after a paragraph.
         self.y += if self.after_item && !item { 8.0 } else { 0.0 };
+        self.lead = if self.after_item && item { Lead::Next } else { Lead::Block };
         self.after_item = item;
 
         match block {
@@ -341,7 +371,7 @@ impl Layout<'_> {
                 let before = self.laid.lines.len();
                 self.wrap(text, left + 6.0, Setting::body(Deco::None));
                 let x = left - self.width_of(marker, Font::Ui, BODY) - 2.0;
-                self.laid.lines[before].pieces.insert(0, plain_piece(x.max(0.0), marker.clone(), (Font::Ui, BODY)));
+                self.laid.lines[before].pieces.insert(0, plain_piece(x.max(0.0), format!("{marker} "), (Font::Ui, BODY)));
                 // Entries of a list stand closer than paragraphs.
                 self.y -= 8.0;
             }

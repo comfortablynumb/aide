@@ -7,8 +7,11 @@
 //! that just started asks the one with the window to come to the front.
 //! It asks with a notification between processes, because macOS lets an
 //! application bring itself forward but not always another one.
+//!
+//! A click on the icon calls the instance that started first. It hands
+//! over to the one that was worked with last.
 
-use crate::taskbar::{ProjectLists, ProjectSource};
+use crate::taskbar::{LastUsed, ProjectLists, ProjectSource};
 use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, Sel};
 use objc2::{class, msg_send, sel};
 use std::ffi::{c_char, c_void, CStr};
@@ -21,6 +24,12 @@ const ACTIVATE: usize = 3;
 /// What the menu asks for the projects, and whether it is installed.
 static SOURCE: Mutex<Option<ProjectSource>> = Mutex::new(None);
 static INSTALLED: OnceLock<bool> = OnceLock::new();
+/// What a click on the icon asks for the instance to show.
+static LAST_USED: Mutex<Option<LastUsed>> = Mutex::new(None);
+/// `kCoreEventClass` and `kAEReopenApplication`: the event of a click on
+/// the icon of a running application.
+const CORE_EVENT: u32 = u32::from_be_bytes(*b"aevt");
+const REOPEN: u32 = u32::from_be_bytes(*b"rapp");
 
 type DockMenu = extern "C" fn(&AnyObject, Sel, *mut AnyObject) -> *mut AnyObject;
 
@@ -138,8 +147,42 @@ unsafe fn raise_request(pid: u32) -> *mut AnyObject {
 /// `raise:` of the menu's target: another instance asked this one to
 /// come to the front. Windows in the Dock are taken out of it first.
 extern "C" fn raise(_target: &AnyObject, _selector: Sel, _notification: *mut AnyObject) {
-    // SAFETY: notifications are delivered on the main thread, where
-    // these are plain messages to the application and its windows.
+    come_forward();
+}
+
+/// `reopen:withReply:` of the menu's target: a click on the icon in the
+/// Dock called this instance.
+extern "C" fn reopen(_target: &AnyObject, _selector: Sel, _event: *mut AnyObject, _reply: *mut AnyObject) {
+    let last_used = LAST_USED.lock().ok().and_then(|last_used| last_used.clone());
+    let handed_over = last_used.and_then(|last_used| last_used()).is_some_and(|pid| {
+        yield_to(pid);
+        show_window(pid)
+    });
+
+    if !handed_over {
+        come_forward();
+    }
+}
+
+/// Lets the instance `pid` take the place in front, which macOS 14 and
+/// later want to be told.
+fn yield_to(pid: u32) {
+    // SAFETY: called on the main thread; the message is sent only to a
+    // system that knows it.
+    unsafe {
+        let own: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let other = application(pid);
+        let knows: bool = msg_send![own, respondsToSelector: sel!(yieldActivationToApplication:)];
+
+        if knows && !other.is_null() {
+            let _: () = msg_send![own, yieldActivationToApplication: other];
+        }
+    }
+}
+
+fn come_forward() {
+    // SAFETY: notifications and events are delivered on the main thread,
+    // where these are plain messages to the application and its windows.
     unsafe {
         let application: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
         let windows: *mut AnyObject = msg_send![application, windows];
@@ -170,6 +213,16 @@ unsafe fn listen_for_raise() {
     let _: () = msg_send![center, addObserver: target, selector: sel!(raise:), name: name, object: std::ptr::null_mut::<AnyObject>()];
 }
 
+/// Makes the menu's target answer clicks on the icon, in place of AppKit.
+///
+/// # Safety
+/// Call on the main thread, after the class of the target is registered.
+unsafe fn listen_for_clicks() {
+    let events: *mut AnyObject = msg_send![class!(NSAppleEventManager), sharedAppleEventManager];
+    let target: *mut AnyObject = msg_send![class!(AideDockTarget), shared];
+    let _: () = msg_send![events, setEventHandler: target, andSelector: sel!(reopen:withReply:), forEventClass: CORE_EVENT, andEventID: REOPEN];
+}
+
 /// `+shared` of the menu's target: the one object of the class.
 extern "C" fn shared(class: &AnyClass, _selector: Sel) -> *mut AnyObject {
     static OBJECT: OnceLock<usize> = OnceLock::new();
@@ -193,9 +246,11 @@ unsafe fn install() -> bool {
     };
     builder.add_method(sel!(openProject:), open_project as extern "C" fn(_, _, _));
     builder.add_method(sel!(raise:), raise as extern "C" fn(_, _, _));
+    builder.add_method(sel!(reopen:withReply:), reopen as extern "C" fn(_, _, _, _));
     builder.add_class_method(sel!(shared), shared as extern "C" fn(_, _) -> _);
     builder.register();
     listen_for_raise();
+    listen_for_clicks();
     let application: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
     let delegate: *mut AnyObject = msg_send![application, delegate];
 
@@ -207,6 +262,13 @@ unsafe fn install() -> bool {
     // An object, the selector and one object in; an object out.
     let (name, method) = (sel!(applicationDockMenu:), dock_menu as DockMenu);
     class_addMethod(class.cast(), name.as_ptr().cast(), method as *const c_void, c"@@:@".as_ptr()) != 0
+}
+
+/// Asks `last_used` at a click on the icon which instance to show.
+pub fn watch_icon(last_used: LastUsed) {
+    if let Ok(mut current) = LAST_USED.lock() {
+        *current = Some(last_used);
+    }
 }
 
 /// Lists the projects `source` gives in the menu of the Dock icon.

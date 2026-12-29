@@ -3,7 +3,7 @@
 //! Terminal tool window one per tab.
 
 use crate::ide::{Focus, Ide};
-use crate::term_select::TermSelection;
+use crate::place_selection::PlaceSelection;
 use aide_process::{CommandSpec, PtySize, SharedPty};
 use aide_term::{encode_key, encode_paste, Screen};
 use aide_ui::{Key, KeyPress, Modifiers, Rect};
@@ -46,7 +46,7 @@ pub struct TermSession {
     /// Lines the view is scrolled back into the history.
     pub scroll: usize,
     /// The text selected with the mouse.
-    pub(crate) selection: Option<TermSelection>,
+    pub(crate) selection: Option<PlaceSelection>,
     /// Set when the program has ended: its exit code, if it has one.
     pub exited: Option<Option<i32>>,
     /// The name of the program or the agent.

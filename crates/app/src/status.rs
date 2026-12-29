@@ -20,12 +20,18 @@ pub struct OsState {
     /// Whether this instance lists its project on the taskbar: it has a
     /// window, and the system has such a list.
     pub taskbar: bool,
+    /// When the window came to the front, until that counts as a use.
+    pub(crate) focused_ms: Option<u64>,
     /// The measurements of developer mode (`--dev`); idle otherwise.
     pub dev: crate::dev::Profiler,
     /// Whether the system is set to light colours.
     pub light: bool,
     /// The fonts to choose from.
     pub fonts: crate::appearance::FontCatalog,
+    /// Files being pasted into the tree.
+    pub(crate) pasting: crate::tree_clipboard::Pasting,
+    /// Looks for files other programs add to the project or delete.
+    pub(crate) tree_watch: crate::tree_watch::TreeWatch,
     /// Whether a newer AIDE was released.
     pub updates: crate::updates::Updates,
 }

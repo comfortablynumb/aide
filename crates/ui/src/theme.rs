@@ -26,6 +26,9 @@ pub struct Theme {
     pub pressed: Color,
     pub error: Color,
     pub warning: Color,
+    /// Background and text of a bar that asks for a decision.
+    pub notice_bg: Color,
+    pub notice_text: Color,
     pub info: Color,
     pub success: Color,
     pub gutter_text: Color,
@@ -36,6 +39,58 @@ pub struct Theme {
 
 fn colors(scopes: &[(&str, u32)]) -> BTreeMap<String, Color> {
     scopes.iter().map(|(scope, value)| (scope.to_string(), Color::hex(*value))).collect()
+}
+
+/// Highlight colours of the light theme.
+fn light_syntax() -> BTreeMap<String, Color> {
+    colors(&[
+        ("keyword", 0x8a3ab9),
+        ("string", 0x2f7d32),
+        ("escape", 0xa8500f),
+        ("comment", 0x7b828c),
+        ("number", 0x0f6cbd),
+        ("constant", 0x86308a),
+        ("function", 0x1557b0),
+        ("function.macro", 0x0b6e99),
+        ("type", 0x1f2328),
+        ("type.builtin", 0x8a3ab9),
+        ("type.user", 0x0e7490),
+        ("namespace", 0x6b6414),
+        ("constructor", 0x1f2328),
+        ("property", 0x86308a),
+        ("attribute", 0x6b6414),
+        ("label", 0x0b7276),
+        ("operator", 0x40464f),
+        ("punctuation", 0x40464f),
+        ("variable.parameter", 0x95500c),
+        ("variable.builtin", 0x8a3ab9),
+    ])
+}
+
+/// Highlight colours of the dark theme.
+fn dark_syntax() -> BTreeMap<String, Color> {
+    colors(&[
+        ("keyword", 0xcf8e6d),
+        ("string", 0x6aab73),
+        ("escape", 0xcf8e6d),
+        ("comment", 0x7a7e85),
+        ("number", 0x2aacb8),
+        ("constant", 0xc77dbb),
+        ("function", 0x56a8f5),
+        ("function.macro", 0x57aaf7),
+        ("type", 0xbcbec4),
+        ("type.builtin", 0xcf8e6d),
+        ("type.user", 0x79b8c9),
+        ("namespace", 0xb3ae60),
+        ("constructor", 0xbcbec4),
+        ("property", 0xc77dbb),
+        ("attribute", 0xb3ae60),
+        ("label", 0x20999d),
+        ("operator", 0xbcbec4),
+        ("punctuation", 0xbcbec4),
+        ("variable.parameter", 0xd5a97b),
+        ("variable.builtin", 0xcf8e6d),
+    ])
 }
 
 impl Theme {
@@ -71,29 +126,6 @@ impl Theme {
 
     /// Built-in light theme.
     pub fn light() -> Self {
-        let syntax = [
-            ("keyword", 0x8a3ab9),
-            ("string", 0x2f7d32),
-            ("escape", 0xa8500f),
-            ("comment", 0x7b828c),
-            ("number", 0x0f6cbd),
-            ("constant", 0x86308a),
-            ("function", 0x1557b0),
-            ("function.macro", 0x0b6e99),
-            ("type", 0x1f2328),
-            ("type.builtin", 0x8a3ab9),
-            ("type.user", 0x0e7490),
-            ("namespace", 0x6b6414),
-            ("constructor", 0x1f2328),
-            ("property", 0x86308a),
-            ("attribute", 0x6b6414),
-            ("label", 0x0b7276),
-            ("operator", 0x40464f),
-            ("punctuation", 0x40464f),
-            ("variable.parameter", 0x95500c),
-            ("variable.builtin", 0x8a3ab9),
-        ];
-
         Self {
             name: "AIDE Light".to_string(),
             editor_bg: Color::hex(0xffffff),
@@ -113,39 +145,18 @@ impl Theme {
             pressed: Color::rgba(0, 0, 0, 44),
             error: Color::hex(0xc62f3e),
             warning: Color::hex(0x946200),
+            notice_bg: Color::hex(0xffefa6),
+            notice_text: Color::hex(0x1f1900),
             info: Color::hex(0x1a66c9),
             success: Color::hex(0x2a7d3c),
             gutter_text: Color::hex(0x959ca6),
             ruler: Color::hex(0xe3e6ea),
-            syntax: colors(&syntax),
+            syntax: light_syntax(),
         }
     }
 
     /// Built-in dark theme.
     pub fn dark() -> Self {
-        let syntax = [
-            ("keyword", 0xcf8e6d),
-            ("string", 0x6aab73),
-            ("escape", 0xcf8e6d),
-            ("comment", 0x7a7e85),
-            ("number", 0x2aacb8),
-            ("constant", 0xc77dbb),
-            ("function", 0x56a8f5),
-            ("function.macro", 0x57aaf7),
-            ("type", 0xbcbec4),
-            ("type.builtin", 0xcf8e6d),
-            ("type.user", 0x79b8c9),
-            ("namespace", 0xb3ae60),
-            ("constructor", 0xbcbec4),
-            ("property", 0xc77dbb),
-            ("attribute", 0xb3ae60),
-            ("label", 0x20999d),
-            ("operator", 0xbcbec4),
-            ("punctuation", 0xbcbec4),
-            ("variable.parameter", 0xd5a97b),
-            ("variable.builtin", 0xcf8e6d),
-        ];
-
         Self {
             name: "AIDE Dark".to_string(),
             editor_bg: Color::hex(0x1e1f22),
@@ -165,11 +176,13 @@ impl Theme {
             pressed: Color::rgba(0, 0, 0, 96),
             error: Color::hex(0xf75464),
             warning: Color::hex(0xf2c55c),
+            notice_bg: Color::hex(0xf7e6a1),
+            notice_text: Color::hex(0x1f1900),
             info: Color::hex(0x56a8f5),
             success: Color::hex(0x5fad65),
             gutter_text: Color::hex(0x4b5059),
             ruler: Color::hex(0x313438),
-            syntax: colors(&syntax),
+            syntax: dark_syntax(),
         }
     }
 

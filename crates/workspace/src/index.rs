@@ -1,7 +1,7 @@
 use crate::fuzzy::{fuzzy_score, is_subsequence};
 use crate::paths::{file_name_of, parent_of, relative_to};
 use crate::scan::{ScanEntry, PROJECT_MARKERS};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -60,6 +60,11 @@ impl Paths {
         self.entries.iter().filter(|entry| !entry.is_dir).map(|entry| self.path(entry))
     }
 
+    /// Every path, and whether it is a folder.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, bool)> + Clone {
+        self.entries.iter().map(|entry| (self.path(entry), entry.is_dir))
+    }
+
     /// Bytes the paths take in memory.
     fn bytes(&self) -> usize {
         self.arena.capacity() + self.entries.capacity() * std::mem::size_of::<IndexEntry>()
@@ -99,6 +104,26 @@ impl FileIndex {
             paths.push(&entry.path, entry.is_dir);
         }
 
+        Self::of(root, paths)
+    }
+
+    /// The files of `paths` without those `removed`, nor what was below
+    /// them, and with those `added`.
+    pub fn with_changes(root: &str, paths: &Paths, added: &[ScanEntry], removed: &HashSet<String>) -> Self {
+        let is_gone = |path: &str| std::iter::successors(Some(path), |path| parent_of(path)).any(|path| removed.contains(path));
+        let left = paths.iter().filter(|(path, _)| removed.is_empty() || !is_gone(path));
+        let all = || left.clone().chain(added.iter().map(|entry| (entry.path.as_str(), entry.is_dir)));
+        let (count, bytes) = all().fold((0, 0), |(count, bytes), (path, _)| (count + 1, bytes + path.len()));
+        let mut changed = Paths { arena: String::with_capacity(bytes), entries: Vec::with_capacity(count) };
+
+        for (path, is_dir) in all() {
+            changed.push(path, is_dir);
+        }
+
+        Self::of(root, changed)
+    }
+
+    fn of(root: &str, paths: Paths) -> Self {
         let mut index = Self { root: root.to_string(), paths: Arc::new(paths), ..Self::default() };
         index.rebuild();
         index

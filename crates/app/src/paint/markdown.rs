@@ -132,6 +132,17 @@ pub(super) fn paint_switch(ide: &Ide, painter: &mut Painter, area: Rect) {
     }
 }
 
+/// The selected part of a line; `at` is its top left corner on screen.
+fn paint_selection(ide: &Ide, painter: &mut Painter, (index, line): (usize, &Line), (at, clip): (Point, Rect)) {
+    let Some(selection) = &ide.editors.previews.selection else {
+        return;
+    };
+
+    if let Some((from, to)) = line.span(&selection.columns(index, usize::MAX), painter.measurer) {
+        painter.fill(Rect::new(at.x + from, at.y, to - from, line.height).intersect(&clip), painter.theme.selection);
+    }
+}
+
 /// Paints the rendered view, when one is shown, where it was laid out.
 pub(super) fn paint(ide: &Ide, painter: &mut Painter) {
     let previews = &ide.editors.previews;
@@ -145,7 +156,7 @@ pub(super) fn paint(ide: &Ide, painter: &mut Painter) {
     painter.scene.node("markdown-view", &format!("{} lines", laid.lines.len()), area);
     let from = laid.lines.partition_point(|line| area.y + MARGIN + line.y + line.height - scroll < area.y);
 
-    for line in &laid.lines[from..] {
+    for (index, line) in laid.lines.iter().enumerate().skip(from) {
         let at = Point::new(area.x + MARGIN, area.y + MARGIN + line.y - scroll);
 
         if at.y > area.bottom() {
@@ -153,6 +164,7 @@ pub(super) fn paint(ide: &Ide, painter: &mut Painter) {
         }
 
         paint_deco(painter, line, at, (width, area));
+        paint_selection(ide, painter, (index, line), (at, area));
         paint_line(ide, painter, line, (at, area));
     }
 }

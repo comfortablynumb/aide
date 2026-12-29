@@ -66,7 +66,7 @@ fn moves_words(press: &KeyPress) -> bool {
     press.modifiers.ctrl || (ALT_WORDS && press.modifiers.alt)
 }
 
-fn is_word(c: char) -> bool {
+pub(crate) fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 

@@ -3,6 +3,7 @@
 
 pub(crate) mod layout;
 mod links;
+mod select;
 mod shots;
 mod view;
 

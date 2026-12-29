@@ -58,6 +58,14 @@ impl Clipboard for Remembering {
         self.inner.set(text);
     }
 
+    fn files(&mut self) -> Vec<String> {
+        self.inner.files()
+    }
+
+    fn set_files(&mut self, paths: &[String]) {
+        self.inner.set_files(paths);
+    }
+
     fn recent(&self) -> Vec<&str> {
         self.texts.iter().map(String::as_str).collect()
     }

@@ -16,6 +16,9 @@ pub struct ScanEntry {
 /// Lists the files of a workspace root.
 pub trait WorkspaceScanner: Send + Sync {
     fn scan(&self, root: &str) -> Vec<ScanEntry>;
+    /// Lists one folder of a workspace, without what is below its folders;
+    /// `None` when it cannot be read.
+    fn list(&self, folder: &str) -> Option<Vec<ScanEntry>>;
 }
 
 /// Gitignore-aware scanner built on the `ignore` crate (as ripgrep uses).
@@ -27,17 +30,27 @@ pub struct IgnoreScanner;
 /// fraction, and more than these gain little.
 const WALKERS: usize = 6;
 
+/// A walk that skips what the ignore rules of the folder and of those
+/// above it leave out.
+fn walk(folder: &str) -> WalkBuilder {
+    let mut builder = WalkBuilder::new(folder);
+    builder.hidden(false).git_ignore(true).git_exclude(true).require_git(false).parents(true).filter_entry(|entry| entry.file_name() != ".git");
+    builder
+}
+
+fn entry_of(entry: &DirEntry) -> ScanEntry {
+    let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+    ScanEntry { path: normalize_path(&entry.path().to_string_lossy()), is_dir }
+}
+
 impl WorkspaceScanner for IgnoreScanner {
+    fn list(&self, folder: &str) -> Option<Vec<ScanEntry>> {
+        let found: Result<Vec<DirEntry>, ignore::Error> = walk(folder).max_depth(Some(1)).build().collect();
+        Some(found.ok()?.iter().filter(|entry| entry.depth() > 0).map(entry_of).collect())
+    }
+
     fn scan(&self, root: &str) -> Vec<ScanEntry> {
-        let walker = WalkBuilder::new(root)
-            .hidden(false)
-            .git_ignore(true)
-            .git_exclude(true)
-            .require_git(false)
-            .parents(true)
-            .threads(WALKERS)
-            .filter_entry(|entry| entry.file_name() != ".git")
-            .build_parallel();
+        let walker = walk(root).threads(WALKERS).build_parallel();
         let found = Mutex::new(Vec::new());
         walker.run(|| {
             let mut batch = Batch { entries: Vec::new(), found: &found };
@@ -64,8 +77,7 @@ impl Batch<'_> {
         let Some(entry) = entry.ok().filter(|entry| entry.depth() > 0) else {
             return;
         };
-        let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
-        self.entries.push(ScanEntry { path: normalize_path(&entry.path().to_string_lossy()), is_dir });
+        self.entries.push(entry_of(&entry));
     }
 }
 

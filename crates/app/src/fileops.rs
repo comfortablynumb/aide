@@ -4,7 +4,7 @@
 use crate::ide::{Focus, Ide};
 use crate::popup::{Popup, PopupMode};
 use crate::text_field::TextField;
-use aide_workspace::{copy_tree, extension_of, file_name_of, free_path, parent_of, relative_to, FileKind, ScanEntry, TRASH_NAME};
+use aide_workspace::{extension_of, file_name_of, parent_of, relative_to, FileKind, ScanEntry, TRASH_NAME};
 
 /// Whether a file can hold C; a header may be one of C++.
 pub(crate) fn is_c_file(path: &str) -> bool {
@@ -204,32 +204,6 @@ impl Ide {
         Ok(path)
     }
 
-    /// Remembers the selection for Paste and puts its path on the clipboard.
-    pub fn copy_in_tree(&mut self) -> Result<String, String> {
-        let path = self.tree_selection()?;
-        self.services.clipboard.set(&path);
-        self.tree.copied = Some(path.clone());
-        Ok(path)
-    }
-
-    /// Copies the remembered file or folder into the selected folder,
-    /// under a new name when one of that name is already there.
-    pub fn paste_in_tree(&mut self) -> Result<String, String> {
-        let from = self.tree.copied.clone().ok_or("nothing was copied in the Project tree")?;
-        let folder = self.tree_folder()?;
-
-        if format!("{folder}/").starts_with(&format!("{from}/")) {
-            return Err("a folder cannot be pasted into itself".to_string());
-        }
-
-        let fs = self.services.fs.clone();
-        let to = free_path(fs.as_ref(), &folder, file_name_of(&from));
-        let is_folder = self.is_folder(&from);
-        copy_tree(fs.as_ref(), &from, &to).map_err(|error| error.to_string())?;
-        self.tree_changed(None, Some((&to, is_folder)));
-        Ok(to)
-    }
-
     /// Puts the selection's path on the clipboard, absolute or relative to
     /// the project folder.
     pub fn copy_tree_path(&mut self, relative: bool) -> Result<String, String> {
@@ -263,12 +237,25 @@ impl Ide {
                 entries.extend(self.services.scanner.scan(path));
             }
 
-            workspace.index.insert_all(&entries);
-            let root = workspace.root.clone();
-            self.tree.reveal(path, &root);
+            self.tree_added(&entries);
         }
 
         self.request_redraw();
+    }
+
+    /// Takes files that are new on disk into the index and shows the
+    /// first of them, which holds the others.
+    pub(crate) fn tree_added(&mut self, entries: &[ScanEntry]) {
+        let Some((workspace, first)) = self.workspace.as_mut().zip(entries.first()) else {
+            return;
+        };
+
+        // Another folder may have been opened since.
+        if first.path.starts_with(&format!("{}/", workspace.root)) {
+            workspace.index.insert_all(entries);
+            self.tree.reveal(&first.path, &workspace.root);
+            self.request_redraw();
+        }
     }
 }
 

@@ -177,7 +177,7 @@ pub enum Target {
 impl Target {
     /// Whether the mouse is over text that it can select.
     pub fn is_text(&self) -> bool {
-        matches!(self, Target::EditorText | Target::OtherPane | Target::TextField(_))
+        matches!(self, Target::EditorText | Target::OtherPane | Target::MarkdownView | Target::TextField(_))
     }
 
     /// Whether the target is a part of the Debug tool window.

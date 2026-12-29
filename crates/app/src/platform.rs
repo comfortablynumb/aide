@@ -1,4 +1,4 @@
-use crate::services::{Clipboard, Pick, Services, System};
+use crate::services::{as_text, Clipboard, Pick, Services, System};
 use aide_text::SystemClock;
 use aide_workspace::{normalize_path, IgnoreScanner, RealFs};
 use std::sync::Arc;
@@ -20,12 +20,23 @@ impl Default for SystemClipboard {
 
 impl Clipboard for SystemClipboard {
     fn get(&mut self) -> Option<String> {
-        self.0.as_mut()?.get_text().ok()
+        self.0.as_mut()?.get_text().ok().or_else(|| as_text(&self.files()))
     }
 
     fn set(&mut self, text: &str) {
         if let Some(clipboard) = &mut self.0 {
             let _ = clipboard.set_text(text.to_string());
+        }
+    }
+
+    fn files(&mut self) -> Vec<String> {
+        let copied = self.0.as_mut().and_then(|clipboard| clipboard.get().file_list().ok()).unwrap_or_default();
+        copied.iter().map(|path| normalize_path(&path.to_string_lossy())).collect()
+    }
+
+    fn set_files(&mut self, paths: &[String]) {
+        if let Some(clipboard) = &mut self.0 {
+            let _ = clipboard.set().file_list(paths);
         }
     }
 }
@@ -130,6 +141,11 @@ impl System for RealSystem {
     #[cfg(target_os = "macos")]
     fn watch_projects(&self, source: crate::taskbar::ProjectSource) {
         crate::taskbar_mac::watch_projects(source);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn watch_icon(&self, last_used: crate::taskbar::LastUsed) {
+        crate::taskbar_mac::watch_icon(last_used);
     }
 
     #[cfg(target_os = "macos")]

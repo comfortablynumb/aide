@@ -5,6 +5,7 @@ use super::layout::{lay_out, Laid, Page};
 use super::parse_lines;
 use super::shots::Shots;
 use crate::ide::{Focus, Ide};
+use crate::place_selection::PlaceSelection;
 use crate::tabs::DocId;
 use aide_ui::Rect;
 use std::cell::Cell;
@@ -49,11 +50,16 @@ pub struct Previews {
     pub(crate) go_to: Option<String>,
     /// The line at the top of the text beside the view, which it follows.
     followed: Option<(DocId, usize)>,
+    /// What is selected in the view; there is one, maybe empty, once the
+    /// view was clicked.
+    pub(crate) selection: Option<PlaceSelection>,
+    /// The link the mouse button is held on.
+    pub(super) pressed_link: Option<usize>,
 }
 
 impl Previews {
     fn close(&mut self) {
-        (self.laid, self.source, self.followed) = (None, None, None);
+        (self.laid, self.source, self.followed, self.selection) = (None, None, None, None);
         self.shots.clear();
     }
 }
@@ -168,6 +174,8 @@ impl Ide {
         let previews = &mut self.editors.previews;
         let before = previews.laid.replace(laid).filter(|_| previews.source.is_some_and(|known| known.doc == doc));
         previews.source = Some(source);
+        // It named lines that are laid out anew.
+        previews.selection = None;
 
         // What was read stays where it is when something above it grew.
         if let (Some(before), Some(laid), Some(scroll)) = (before, &previews.laid, previews.scroll.get_mut(&doc)) {
@@ -229,6 +237,7 @@ impl Ide {
         let (line, page) = (40.0, self.geometry.editor_area.h * 0.9);
 
         match press.key {
+            Key::Escape if self.has_markdown_selection() => self.editors.previews.selection = None,
             Key::Escape => drop(self.toggle_markdown_preview()),
             Key::Up => self.scroll_markdown(-line),
             Key::Down => self.scroll_markdown(line),

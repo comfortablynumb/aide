@@ -7,6 +7,10 @@ use std::sync::Arc;
 pub trait Clipboard {
     fn get(&mut self) -> Option<String>;
     fn set(&mut self, text: &str);
+    /// The files and folders that were copied, here or in another program.
+    fn files(&mut self) -> Vec<String>;
+    /// Puts files and folders on the clipboard in place of a text.
+    fn set_files(&mut self, paths: &[String]);
     /// What was copied last, the newest first, as far as it is remembered.
     fn recent(&self) -> Vec<&str> {
         Vec::new()
@@ -15,17 +19,33 @@ pub trait Clipboard {
     fn forget(&mut self) {}
 }
 
+/// Copied files where a text is pasted: their paths, one on each line.
+pub(crate) fn as_text(files: &[String]) -> Option<String> {
+    (!files.is_empty()).then(|| files.join("\n"))
+}
+
 /// Clipboard that lives in memory (headless mode and tests).
 #[derive(Debug, Default)]
-pub struct MemoryClipboard(Option<String>);
+pub struct MemoryClipboard {
+    text: Option<String>,
+    files: Vec<String>,
+}
 
 impl Clipboard for MemoryClipboard {
     fn get(&mut self) -> Option<String> {
-        self.0.clone()
+        self.text.clone().or_else(|| as_text(&self.files))
     }
 
     fn set(&mut self, text: &str) {
-        self.0 = Some(text.to_string());
+        (self.text, self.files) = (Some(text.to_string()), Vec::new());
+    }
+
+    fn files(&mut self) -> Vec<String> {
+        self.files.clone()
+    }
+
+    fn set_files(&mut self, paths: &[String]) {
+        (self.text, self.files) = (None, paths.to_vec());
     }
 }
 
@@ -141,6 +161,9 @@ pub trait System: Send + Sync {
     /// Where that menu is built each time it opens (the Dock of macOS):
     /// what to ask for the projects then.
     fn watch_projects(&self, _source: crate::taskbar::ProjectSource) {}
+    /// For a system where the icon of the app always calls the instance
+    /// that started first: what to ask for the one to show instead.
+    fn watch_icon(&self, _last_used: crate::taskbar::LastUsed) {}
     /// Whether the process `pid` is an instance of the app with a window.
     fn has_window(&self, _pid: u32) -> bool {
         false
@@ -170,6 +193,8 @@ pub(crate) struct TestSystem {
     pub listed: std::sync::Mutex<Option<crate::taskbar::ProjectLists>>,
     /// What a menu built on demand asks for the projects.
     pub watched: std::sync::Mutex<Option<crate::taskbar::ProjectSource>>,
+    /// What a click on the icon asks for the instance to show.
+    pub icon: std::sync::Mutex<Option<crate::taskbar::LastUsed>>,
     /// Set for a system whose taskbar lists no projects.
     pub no_project_list: std::sync::Mutex<bool>,
     /// The other instances that have a window, by process id.
@@ -270,6 +295,10 @@ impl System for TestSystem {
         *self.watched.lock().unwrap() = Some(source);
     }
 
+    fn watch_icon(&self, last_used: crate::taskbar::LastUsed) {
+        *self.icon.lock().unwrap() = Some(last_used);
+    }
+
     fn has_window(&self, pid: u32) -> bool {
         self.windows.lock().unwrap().contains(&pid)
     }
@@ -345,6 +374,11 @@ pub(crate) struct FsScanner(pub Arc<dyn FileSystem>);
 
 #[cfg(test)]
 impl WorkspaceScanner for FsScanner {
+    fn list(&self, folder: &str) -> Option<Vec<aide_workspace::ScanEntry>> {
+        let depth = folder.matches('/').count() + 1;
+        Some(self.scan(folder).into_iter().filter(|entry| entry.path.matches('/').count() == depth).collect())
+    }
+
     fn scan(&self, root: &str) -> Vec<aide_workspace::ScanEntry> {
         let mut entries = Vec::new();
         let mut stack = vec![root.to_string()];

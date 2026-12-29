@@ -225,6 +225,30 @@ mod tests {
     }
 
     #[test]
+    fn a_selection_shows_on_the_pinned_lines_too() {
+        let mut ide = ide();
+        scroll(&mut ide, 40);
+        let selected = |ide: &Ide| {
+            let color = ide.theme.selection;
+            let mut rows: Vec<f32> = ide.scene.rects.iter().filter(|quad| quad.color == color).map(|quad| quad.rect.y).collect();
+            rows.dedup();
+            rows
+        };
+        assert!(selected(&ide).is_empty());
+        ide.edit(aide_editor::EditorAction::SelectAll);
+        scroll(&mut ide, 40);
+        let (rows, text) = (selected(&ide), ide.geometry.editor_text);
+
+        for index in 0..5 {
+            assert!(rows.iter().filter(|y| **y == text.y + index as f32 * ide.metrics.line).count() >= 1, "row {index} of {rows:?}");
+        }
+
+        let pinned = place_of(&ide, &Target::Pinned(0)).unwrap();
+        let over = |quad: &&aide_ui::DrawRect| quad.rect.y == pinned.y && quad.layer == aide_ui::Layer::Pinned && quad.color == ide.theme.selection;
+        assert_eq!(ide.scene.rects.iter().filter(over).count(), 1, "drawn over the background of the pinned line");
+    }
+
+    #[test]
     fn the_caret_is_never_left_under_the_pinned_lines() {
         let mut ide = ide();
         ide.caret_to_line(60);

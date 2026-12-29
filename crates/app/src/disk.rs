@@ -110,8 +110,10 @@ impl Ide {
         }
     }
 
-    /// Looks at the files every now and then.
+    /// Looks at the open files and at the project every now and then.
     pub(crate) fn watch_disk(&mut self) {
+        self.watch_tree();
+
         if self.services.clock.now_ms().saturating_sub(self.editors.disk.checked_ms) >= CHECK_EVERY_MS {
             self.check_disk();
         }
@@ -194,17 +196,10 @@ impl Ide {
         let root = self.workspace.as_ref().map(|workspace| workspace.root.clone()).ok_or("no folder is open")?;
         let entries = self.services.scanner.scan(&root);
         let index = aide_workspace::FileIndex::new(&root, &entries);
-        self.tree.keep_existing(|path| path == root || index.contains(path));
         self.set_status(format!("Reloaded {root} ({} files)", index.files().count()));
-
-        if let Some(workspace) = self.workspace.as_mut() {
-            workspace.index = index;
-        }
-
+        self.take_index(index);
         self.discover_run_configs();
-        self.vcs_refresh();
         self.check_disk();
-        self.request_redraw();
         Ok(())
     }
 }

@@ -13,12 +13,19 @@ use std::sync::Arc;
 const FILE: &str = "instances.json";
 /// How many recent projects the menu lists after the open ones.
 const RECENT_LISTED: usize = 10;
+/// A window in front for so long was looked at, even if no key was
+/// pressed in it. One that only hands over to another is gone sooner.
+const LOOKED_AT_MS: u64 = 2000;
 
 /// A running instance and the project it shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Instance {
     pub pid: u32,
     pub root: String,
+    /// When its window came to the front to be worked in, in
+    /// milliseconds since the Unix epoch.
+    #[serde(default)]
+    pub used: u64,
 }
 
 /// What the menu of the taskbar button lists: folders of projects.
@@ -30,6 +37,8 @@ pub struct ProjectLists {
 
 /// Gives the projects to list at the moment it is asked.
 pub type ProjectSource = Arc<dyn Fn() -> ProjectLists + Send + Sync>;
+/// Gives the process of the instance to show in place of this one.
+pub type LastUsed = Arc<dyn Fn() -> Option<u32> + Send + Sync>;
 
 /// What tells which instances run: the file they write themselves
 /// into, and the system, which knows whether each still has a window.
@@ -49,11 +58,34 @@ impl Registry {
         self.user_dir.as_ref().map(|dir| format!("{dir}/{FILE}"))
     }
 
+    /// The instances of the file, in the order they started in.
+    fn stored(&self) -> Vec<Instance> {
+        let text = self.file().and_then(|file| self.fs.read_to_string(&file).ok());
+        text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+    }
+
     /// The instances of the file that still have a window.
     fn running(&self) -> Vec<Instance> {
-        let stored = self.file().and_then(|file| self.fs.read_to_string(&file).ok());
-        let listed: Vec<Instance> = stored.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
-        listed.into_iter().filter(|instance| self.system.has_window(instance.pid)).collect()
+        self.stored().into_iter().filter(|instance| self.system.has_window(instance.pid)).collect()
+    }
+
+    /// Notes that the instance `pid` was worked with at `used`.
+    fn mark_used(&self, pid: u32, used: u64) {
+        let mut instances = self.stored();
+
+        if let Some(instance) = instances.iter_mut().find(|instance| instance.pid == pid && instance.used < used) {
+            instance.used = used;
+            self.write(&instances);
+        }
+    }
+
+    /// The instance that was worked with last, when a click on the icon
+    /// of the app called this one only because it started first.
+    fn last_used(&self) -> Option<u32> {
+        let (running, own) = (self.running(), self.system.pid());
+        let first = running.first().is_some_and(|instance| instance.pid == own);
+        let last = running.iter().max_by_key(|instance| instance.used)?;
+        (first && last.pid != own).then_some(last.pid)
     }
 
     /// The running instances other than this one.
@@ -100,8 +132,15 @@ pub(crate) fn project_root(services: &Services, folder: &str) -> String {
 /// front; `true` when there is one, and nothing is left to start.
 pub fn hand_over(services: &Services, folder: &str) -> bool {
     let root = project_root(services, folder);
-    let showing = Registry::of(services).others().into_iter().find(|instance| instance.root == root);
-    showing.is_some_and(|instance| services.system.show_window(instance.pid))
+    let registry = Registry::of(services);
+    let showing = registry.others().into_iter().find(|instance| instance.root == root);
+    let shown = showing.filter(|instance| services.system.show_window(instance.pid));
+
+    if let Some(instance) = &shown {
+        registry.mark_used(instance.pid, services.clock.now_ms());
+    }
+
+    shown.is_some()
 }
 
 impl Ide {
@@ -112,7 +151,9 @@ impl Ide {
 
         if self.os.taskbar {
             let registry = Registry::of(&self.services);
+            let icon = registry.clone();
             self.services.system.watch_projects(Arc::new(move || registry.lists()));
+            self.services.system.watch_icon(Arc::new(move || icon.last_used()));
         }
 
         self.join_taskbar();
@@ -121,7 +162,8 @@ impl Ide {
     /// Writes this instance with its project among the running ones and
     /// lists the projects again.
     pub(crate) fn join_taskbar(&mut self) {
-        let own = self.workspace.as_ref().map(|workspace| Instance { pid: self.services.system.pid(), root: workspace.root.clone() });
+        let (pid, used) = (self.services.system.pid(), self.services.clock.now_ms());
+        let own = self.workspace.as_ref().map(|workspace| Instance { pid, root: workspace.root.clone(), used });
         self.list_instances(own);
     }
 
@@ -131,13 +173,39 @@ impl Ide {
         self.os.taskbar = false;
     }
 
+    /// The window came to the front or left it. In front for a while, it
+    /// was looked at.
+    pub(crate) fn focused_instance(&mut self, focused: bool) {
+        let now = self.services.clock.now_ms();
+
+        if focused {
+            self.os.focused_ms = Some(now);
+        } else if self.os.focused_ms.is_some_and(|since| now.saturating_sub(since) >= LOOKED_AT_MS) {
+            self.used_instance();
+        } else {
+            self.os.focused_ms = None;
+        }
+    }
+
+    /// This instance is worked with: the first key or click after its
+    /// window came to the front notes when that was.
+    pub(crate) fn used_instance(&mut self) {
+        if let Some(since) = self.os.focused_ms.take().filter(|_| self.os.taskbar) {
+            Registry::of(&self.services).mark_used(self.services.system.pid(), since);
+        }
+    }
+
     fn list_instances(&self, own: Option<Instance>) {
         if !self.os.taskbar {
             return;
         }
 
         let registry = Registry::of(&self.services);
-        let instances: Vec<Instance> = registry.others().into_iter().chain(own).collect();
+        let mut instances = registry.others();
+        // Another project in this window keeps the place it has.
+        let pid = self.services.system.pid();
+        let place = registry.stored().iter().take_while(|instance| instance.pid != pid).filter(|instance| instances.contains(instance)).count();
+        instances.splice(place..place, own);
         registry.write(&instances);
         self.services.system.list_projects(&registry.lists_of(instances));
     }
@@ -147,6 +215,7 @@ impl Ide {
 mod tests {
     use super::*;
     use crate::services::{test_services, TestSystem};
+    use aide_text::Clock;
     use aide_workspace::MemoryFs;
 
     fn ide(fs: MemoryFs) -> (Ide, Arc<TestSystem>) {
@@ -200,6 +269,61 @@ mod tests {
         assert_eq!(*system.shown.lock().unwrap(), [7]);
         assert!(!hand_over(&ide.services, "/w/one"), "its instance has no window any more");
         assert!(!hand_over(&ide.services, "/w/three"));
+    }
+
+    #[test]
+    fn a_click_on_the_icon_shows_the_instance_worked_with_last() {
+        let stored = r#"[{"pid": 7, "root": "/w/two", "used": 5}]"#;
+        let (mut ide, system) = ide(MemoryFs::new().with_file("/w/one/a.rs", ""));
+        ide.open_folder("/w/one").unwrap();
+        ide.enable_taskbar();
+        system.windows.lock().unwrap().extend([1, 7]);
+        let icon = system.icon.lock().unwrap().clone().unwrap();
+        assert_eq!(icon(), None, "there is no other");
+        // Another instance started after this one, and was used later.
+        let registry = Registry::of(&ide.services);
+        let own = registry.stored()[0].used;
+        let with_other = |used: u64| [registry.stored()[..1].to_vec(), vec![Instance { pid: 7, root: "/w/two".into(), used }]].concat();
+        registry.write(&with_other(own + 100));
+        assert_eq!(icon(), Some(7));
+        registry.mark_used(1, own + 200);
+        assert_eq!(icon(), None, "this one was used last");
+        registry.mark_used(1, own);
+        assert_eq!(icon(), None, "an older use changes nothing");
+        // This one is not the first: its icon is its own.
+        ide.services.fs.write("/user/instances.json", stored.as_bytes()).unwrap();
+        ide.join_taskbar();
+        registry.mark_used(7, u64::MAX);
+        assert_eq!(icon(), None);
+    }
+
+    #[test]
+    fn a_window_that_only_comes_to_the_front_was_not_used() {
+        let clock = Arc::new(crate::services::ManualClock::default());
+        let system = Arc::new(TestSystem::default());
+        let mut services = test_services(MemoryFs::new().with_file("/w/one/a.rs", ""));
+        (services.system, services.clock) = (system.clone(), clock.clone());
+        clock.advance_ms(1000);
+        let mut ide = Ide::new(services);
+        ide.open_folder("/w/one").unwrap();
+        ide.enable_taskbar();
+        let start = clock.now_ms();
+        let used = |ide: &Ide| Registry::of(&ide.services).stored()[0].used;
+        let focus = |ide: &mut Ide, focused: bool| ide.handle_input(aide_ui::InputEvent::Focus(focused));
+        clock.advance_ms(5000);
+        focus(&mut ide, true);
+        clock.advance_ms(100);
+        focus(&mut ide, false);
+        assert_eq!(used(&ide), start, "it only handed over to another");
+        focus(&mut ide, true);
+        clock.advance_ms(50);
+        ide.handle_input(aide_ui::InputEvent::Scroll { position: aide_ui::Point::new(1.0, 1.0), dx: 0.0, dy: 1.0 });
+        assert_eq!(used(&ide), start + 5100, "from when it came to the front");
+        clock.advance_ms(10_000);
+        focus(&mut ide, true);
+        clock.advance_ms(LOOKED_AT_MS);
+        focus(&mut ide, false);
+        assert_eq!(used(&ide), start + 15_150, "it was looked at");
     }
 
     #[test]

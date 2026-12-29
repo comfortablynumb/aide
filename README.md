@@ -273,6 +273,7 @@ A Markdown file (`.md`, `.markdown`) has a **Preview** button at the top right o
 - Each open file remembers whether it is rendered and how far it is scrolled.
 - **Links** can be clicked: one to a heading scrolls there, one to a file opens it (`notes.md#setup`, `src/main.rs`), and a web address opens in your browser.
 - **Images** of the project are drawn (PNG, JPEG, GIF and WebP), also from `<img src="logo.png" width="96">`. Images on the web are not loaded: AIDE shows their description. Other HTML is shown as text.
+- **Select and copy**: drag over the rendered text, double-click a word or triple-click a paragraph (Shift+click extends), Ctrl+A for all of it, then Ctrl+C or the menu of a right click. It is copied as it reads: a wrapped paragraph is one line, table cells are divided by tabs, and there are no Markdown marks. A link opens with a click and can be selected by dragging. The rendered view cannot be edited, so pasting works in the text only. Agents: `markdown.select_all`, `markdown.copy`.
 - **Side by side**: **Markdown: Toggle Side by Side** (Alt+Shift+V; Ctrl+K V in the VS Code preset) shows the text on the left and the rendered view, which follows what you type and where you scroll, on the right.
 - Agents: `markdown.toggle_preview` returns `{"rendered": true}`, `markdown.toggle_side_by_side`, `markdown.open_link {"target": "#install"}`.
 
@@ -437,11 +438,13 @@ Folders show a folder icon (open when expanded) and an arrow; files show a page 
 
 Right-click a file or folder (or press Shift+F10) for its menu: New File, New Folder, Find in Folder, Copy, Paste, Copy Path, Copy Relative Path, Compare With, Local History, Rename, Delete, Open in Terminal, Show in Explorer (Reveal in Finder on macOS, Show in File Manager on Linux) and Reload from Disk. Arrow keys and Enter work in the menu; Escape or a click elsewhere closes it.
 
-**Reload from Disk** (also **Reload All from Disk** in Find Action, tool `workspace.reload`) reads the project folder again after files were added or removed outside AIDE. The tree stays as it is: open folders stay open and the selection stays, new files appear and deleted ones go; only a folder that no longer exists is forgotten. Open tabs stay too, and the ones whose file changed ask what to do (see [Files changed outside AIDE](#files-changed-outside-aide)).
+The tree follows the disk by itself: files and folders that another program adds, renames or deletes (a script, a `git pull` in a terminal, the file manager) appear and go within about two seconds, and at once when you come back to the AIDE window. Open folders and the selection stay. Files left out by `.gitignore` stay out, and a changed `.gitignore` is applied. When files came or went, and when you come back to the window, the Git status is refreshed too. This runs in the background and only asks each folder when it last changed; the more folders a project has, the longer the pause between two looks, so that it takes a fiftieth of one processor core at most, and less while another program is in front.
+
+**Reload from Disk** (also **Reload All from Disk** in Find Action, tool `workspace.reload`) reads the whole project folder again right away, should you not want to wait. The tree stays as it is; only a folder that no longer exists is forgotten. Open tabs stay too, and the ones whose file changed ask what to do (see [Files changed outside AIDE](#files-changed-outside-aide)).
 
 - New File takes a name that may include folders (`util/text.rs`) and opens the file.
-- Paste copies the copied file or folder into the selected folder; when the name is taken the copy is named `notes copy.md`, `notes copy 2.md`, ...
-- A click on a file shows it in a preview tab (see [Editor tabs](#editor-tabs)); a double click or Enter opens it to stay.
+- **Copy and Paste** (Ctrl+C, Ctrl+V; Cmd on macOS) use the system's clipboard for files. What you copy in the tree can be pasted in Explorer, Finder or another AIDE window, and files and folders copied there, one or many, can be pasted into the tree. They go into the selected folder; when a name is taken the copy is named `notes copy.md`, `notes copy 2.md`, ... Large folders are copied in the background. Pasted into a text, copied files become their paths.
+- A click on a file shows it in a preview tab (see [Editor tabs](#editor-tabs)) and leaves the keyboard in the tree, so Ctrl+C right after it copies the file; Escape or a click in the text goes to the editor. A double click or Enter opens the file to stay, with the caret in it.
 - **Drag** a file or folder onto another folder to move it; AIDE asks first.
 - Rename and move take open editors along, and what names the file:
   - **C and C++**: the `#include` lines that led to it are corrected in every file of the project, and so are the includes inside a file that moved. `#include "stats.h"` becomes `#include "numbers.h"`; after moving `stats.h` into `math/`, `#include "math/stats.h"`.
@@ -602,7 +605,7 @@ days = 30         # user settings only
 
 ![A bar under the tabs says main.rs was changed outside AIDE and offers Reload from disk and Keep my version](docs/screens/changed-on-disk.png)
 
-When a file that is open in a tab is written by another program (another editor, a script, `git` in a terminal), the tab shows a bar under the tab row:
+When a file that is open in a tab is written by another program (another editor, a script, `git` in a terminal), the tab shows a yellow bar under the tab row:
 
 ```
 main.rs was changed outside AIDE. You have unsaved changes in it.   Reload from disk   Keep my version
@@ -759,6 +762,7 @@ Every project has its own AIDE window, and every window is its own process:
 - A window that has no project yet opens the folder itself; otherwise a new window starts for it. Running `aide <folder>` again does the same from a shell.
 - **Pinning on macOS**: AIDE is installed as an application, `AIDE.app`. Start it from `~/Applications`, Spotlight or with `aide`, then choose **Options › Keep in Dock** on its icon: the icon stays whichever window you close. (A release before 0.4.2 installed a bare program, whose icon left the Dock with its window: run the install command again.) Started from the Dock, AIDE takes the `PATH` your shell sets up, so `cargo`, `go` and the language servers are found. The Dock menu also has **New Window**.
 - **Projects on the taskbar and the Dock**: right-click the AIDE button of the Windows taskbar (also when it is pinned and nothing runs) or the AIDE icon in the macOS Dock. **Open projects** lists the project of every running window; a click brings that window to the front. **Recent projects** lists up to ten others; a click opens one. Each entry shows the folder name and, as a tooltip, its path. Linux desktops have no such list.
+- **A click on the icon in the macOS Dock** shows the project you worked with last, not the one that was opened first. A window counts as worked with once you press a key, click or scroll in it, or have it in front for two seconds. On Windows a click on the button shows the previews of all open projects to pick from.
 - A project is open in one window only: starting `aide <folder>` for a project that already has a window brings that window to the front instead (`aide D:/work/api` twice gives one window). The running windows are kept in `instances.json` of the user folder; headless instances are not listed and never handed over to.
 - The window title is `<folder> – AIDE`. On Windows all AIDE windows share one taskbar button (one application id), so the taskbar lists every open project to pick from; Linux desktops group them by program. On macOS each window is a separate process and gets its own Dock icon — AIDE does not yet run as one multi-window application there.
 - **Open File...** (Ctrl+O) shows the system's file dialog and opens the chosen file, from any folder, in a tab of the current window; the project stays as it is. Files outside the project can also be given on the command line (see Command line).

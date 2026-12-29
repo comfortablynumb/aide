@@ -1,12 +1,13 @@
 //! Paints the breadcrumb bar over the text, and the first lines of the
 //! blocks in view that are kept at its top.
 
-use super::editor::{cut_pieces, line_pieces, EditorFrame};
+use super::editor::{cut_pieces, line_pieces, selected_part, selected_ranges, EditorFrame};
 use super::painter::Painter;
 use crate::ide::Ide;
 use crate::outline::PaneScopes;
 use crate::target::Target;
-use aide_editor::display_line_prefix;
+use aide_editor::{display_line_prefix, visual_column};
+use aide_text::RopeExt;
 use aide_ui::{Color, Layer, Point, Rect, TextSpan};
 
 const PADDING: f32 = 12.0;
@@ -85,12 +86,26 @@ pub(super) fn paint_pinned(scopes: &PaneScopes, frame: &EditorFrame, painter: &m
             painter.highlight(row, &Target::Pinned(index));
         }
 
+        paint_selection(frame, painter, (scope.line, row));
         paint_line(frame, painter, (scope.line, row));
     }
 
     let last = row(scopes.pinned.len() - 1);
     painter.fill(Rect::new(last.x, last.bottom() - 1.0, last.w, 1.0), painter.theme.border);
     painter.scene.set_layer(Layer::Base);
+}
+
+/// What is selected of a pinned line, as on the lines below it.
+fn paint_selection(frame: &EditorFrame, painter: &mut Painter, (line, row): (usize, Rect)) {
+    let rope = frame.document.rope();
+    let text = Rect::new(frame.text.x, row.y, frame.text.w, row.h);
+
+    for part in selected_ranges(frame).filter_map(|range| selected_part(rope, range, line)) {
+        let cell = |column: usize| visual_column(&rope.line_prefix(line, column), column, frame.tab_width());
+        let (from, to) = (cell(part.columns.start), cell(part.columns.end) + usize::from(part.goes_on));
+        let x = text.x + (from as f32 - frame.view.scroll_column as f32) * painter.metrics.cell;
+        painter.fill(Rect::new(x, row.y, (to - from) as f32 * painter.metrics.cell, row.h).intersect(&text), painter.theme.selection);
+    }
 }
 
 fn paint_line(frame: &EditorFrame, painter: &mut Painter, (line, row): (usize, Rect)) {

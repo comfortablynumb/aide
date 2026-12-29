@@ -123,6 +123,14 @@ pub fn register(registry: &mut Registry<Ide>) {
     registry.add(ToolSpec::new("markdown.toggle_side_by_side", Level::Edit, beside).command("Markdown: Toggle Side by Side"), |ide: &mut Ide, _: NoArgs| {
         ide.toggle_markdown_beside().map(|shown| json!({ "side_by_side": shown })).map_err(ToolError::failed)
     });
+    let copy = "Copies the text selected in the rendered view of a Markdown file, as it reads.";
+    registry.add(ToolSpec::new("markdown.copy", Level::Edit, copy).command("Markdown: Copy from Rendered View"), |ide: &mut Ide, _: NoArgs| {
+        ide.copy_markdown().map_err(ToolError::failed)
+    });
+    let all = "Selects all of the rendered view of the active Markdown file; markdown.copy copies it.";
+    registry.add(ToolSpec::new("markdown.select_all", Level::Edit, all).command("Markdown: Select All of Rendered View"), |ide: &mut Ide, _: NoArgs| {
+        ide.select_all_markdown().map_err(ToolError::failed)
+    });
     let open = "Follows a link of the active Markdown file: a web address (opened in the user's browser), `#heading`, or the path of a file relative to it.";
     registry.add(ToolSpec::new("markdown.open_link", Level::Execute, open), |ide: &mut Ide, args: LinkArgs| {
         ide.open_markdown_link(&args.target).map_err(ToolError::failed)

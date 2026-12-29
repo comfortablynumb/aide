@@ -18,8 +18,6 @@ pub struct TreeRow {
 pub struct ProjectTree {
     expanded: BTreeSet<String>,
     pub selected: Option<String>,
-    /// The file or folder that was copied, for Paste.
-    pub copied: Option<String>,
     /// What is to be moved, and the folder, while that is asked.
     pub(crate) moving: Option<(String, String)>,
     pub scroll: usize,

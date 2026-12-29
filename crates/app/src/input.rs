@@ -22,6 +22,7 @@ impl Ide {
 
         if matches!(event, InputEvent::Key(_) | InputEvent::MouseDown { .. } | InputEvent::Scroll { .. }) {
             self.note_use();
+            self.used_instance();
         }
 
         match event {
@@ -48,10 +49,12 @@ impl Ide {
             InputEvent::Resize { width, height } => self.size = Point::new(width, height),
             InputEvent::Focus(focused) => {
                 self.input.pending_strokes.clear();
+                self.focused_instance(focused);
+
+                self.os.tree_watch.in_front(focused);
 
                 match focused {
-                    // Back from another program, which may have written files.
-                    true => self.check_disk(),
+                    true => self.back_from_elsewhere(),
                     false => {
                         self.hold_modifiers(Modifiers::NONE);
                         self.auto_save();
@@ -132,6 +135,10 @@ impl Ide {
     }
 
     fn run_bound(&mut self, command: &str) {
+        if self.markdown_command(command) {
+            return;
+        }
+
         // The rendered view of a Markdown file has no caret to edit at.
         if command.starts_with("editor.") && self.markdown_previewed().is_some() && self.focus == Focus::Editor {
             return self.set_status("This is the rendered view; Escape returns to the text");
@@ -412,8 +419,8 @@ impl Ide {
             Some(Target::Scrollbar) => self.press_scrollbar(down.position),
             Some(Target::Minimap) => self.press_minimap(down.position),
             Some(Target::Pinned(_) | Target::Crumb(_)) => self.click_outline(target),
-            Some(Target::MarkdownLink(index)) => self.click_markdown_link(index),
-            Some(Target::PictureArea | Target::MarkdownView) => self.focus = Focus::Editor,
+            Some(Target::MarkdownView | Target::MarkdownLink(_)) => self.press_markdown((target, down.clicks), down.position, down.modifiers.shift),
+            Some(Target::PictureArea) => self.focus = Focus::Editor,
             Some(Target::OtherPane) => {
                 self.focus_other_pane();
                 self.click_editor(down);
@@ -549,6 +556,7 @@ impl Ide {
             Some(Target::ChangeMark(line)) => self.open_change_menu(position, line),
             Some(Target::Gutter(line)) => self.open_breakpoint_menu(position, line + 1),
             Some(Target::EditorText) => self.open_editor_menu(position),
+            Some(Target::MarkdownView | Target::MarkdownLink(_)) => self.open_markdown_menu(position),
             Some(Target::PanelRow { window, index }) => self.open_panel_menu(position, (window, Some(index))),
             Some(Target::PanelArea(window)) => self.open_panel_menu(position, (window, None)),
             Some(Target::AgentArea) if self.agent.term.session.is_some() => self.open_terminal_menu(position, TermPlace::Agent),
@@ -572,14 +580,19 @@ impl Ide {
         self.focus = Focus::Editor;
     }
 
-    /// A click opens a folder, or shows a file as a preview; two open
-    /// the file for good.
+    /// A click opens a folder, or shows a file as a preview; the tree
+    /// keeps the keyboard, so its Copy and Paste act on the file. Two
+    /// open the file for good.
     pub(crate) fn click_tree(&mut self, path: &str, clicks: u8) {
         let done = match self.is_folder(path) || clicks >= 2 {
             true => crate::commands::activate_tree_path(self, path).map_err(|error| error.to_string()),
             false => self.preview_file(path).map(|_| ()).map_err(|error| error.to_string()),
         };
         self.status_of(done);
+
+        if clicks == 1 {
+            self.focus = Focus::Tree;
+        }
     }
 
     fn click_popup_row(&mut self, index: usize) {
@@ -595,6 +608,7 @@ impl Ide {
             return;
         };
         self.focus = Focus::Editor;
+        self.editors.previews.selection = None;
         self.input.dragging = Some(Target::EditorText);
         let add_caret = down.modifiers.alt && down.modifiers.shift;
         // Dragging with Alt selects a rectangle.
@@ -643,6 +657,7 @@ impl Ide {
 
         match self.input.dragging.clone() {
             Some(Target::EditorText) => self.drag_selection(position),
+            Some(Target::MarkdownView) => self.drag_markdown(position),
             Some(Target::Scrollbar) => self.drag_scrollbar(position),
             Some(Target::Minimap) => self.drag_minimap(position),
             Some(Target::Tab(index)) => self.drag_tab(index, position),
@@ -699,6 +714,7 @@ impl Ide {
         self.input.field = None;
         self.input.pressed = None;
         self.modals.end_drag();
+        self.release_markdown();
     }
 
     /// The shape of the mouse pointer: arrows over an edge that is, or
@@ -711,7 +727,7 @@ impl Ide {
             Some(Target::Splitter(DockSide::Bottom)) => Pointer::ResizeRows,
             Some(Target::Splitter(_) | Target::DebugSplitter | Target::GitSplitter) => Pointer::ResizeColumns,
             None if self.input.over_text => Pointer::Text,
-            Some(Target::EditorText) => Pointer::Text,
+            Some(Target::EditorText | Target::MarkdownView) => Pointer::Text,
             Some(Target::MarkdownLink(_)) => Pointer::Hand,
             _ => Pointer::Arrow,
         }

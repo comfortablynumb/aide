@@ -7,7 +7,7 @@ use crate::metrics::Metrics;
 use crate::semantic::CellRange;
 use crate::target::Target;
 use aide_editor::{display_line_prefix, Document, LineRows, StyledRun, View};
-use aide_text::RopeExt;
+use aide_text::{Rope, RopeExt};
 use aide_ui::{Color, Point, Rect, TextSpan};
 use std::ops::Range;
 
@@ -326,21 +326,40 @@ fn paint_current_line(frame: &EditorFrame, painter: &mut Painter) {
     }
 }
 
+/// The columns of a line that a selection covers, and whether it goes on
+/// in the next line.
+pub(super) struct SelectedPart {
+    pub columns: Range<usize>,
+    pub goes_on: bool,
+}
+
+/// The part of `line` that the selection from `start` to `end` covers.
+pub(super) fn selected_part(rope: &Rope, (start, end): (aide_text::Point, aide_text::Point), line: usize) -> Option<SelectedPart> {
+    let part = || {
+        let from = if line == start.line { start.column } else { 0 };
+        let to = if line == end.line { end.column } else { rope.line_len(line) };
+        SelectedPart { columns: from..to, goes_on: line < end.line }
+    };
+    (start.line..=end.line).contains(&line).then(part)
+}
+
+/// Where each selection that holds text starts and ends.
+pub(super) fn selected_ranges<'a>(frame: &'a EditorFrame) -> impl Iterator<Item = (aide_text::Point, aide_text::Point)> + 'a {
+    let rope = frame.document.rope();
+    let filled = frame.view.selections.items().iter().filter(|selection| !selection.is_empty());
+    filled.map(|selection| (rope.offset_to_point(selection.start()), rope.offset_to_point(selection.end())))
+}
+
 fn paint_selections(frame: &EditorFrame, painter: &mut Painter) {
     let rope = frame.document.rope();
     let metrics = painter.metrics;
 
-    for selection in frame.view.selections.items().iter().filter(|selection| !selection.is_empty()) {
-        let start = rope.offset_to_point(selection.start());
-        let end = rope.offset_to_point(selection.end());
-
-        for line in frame.lines().filter(|line| (start.line..=end.line).contains(line)) {
-            let from = if line == start.line { start.column } else { 0 };
-            let to = if line == end.line { end.column } else { rope.line_len(line) };
-            let mut spans = frame.spans(line, from..to, &metrics);
+    for range in selected_ranges(frame) {
+        for (line, part) in frame.lines().filter_map(|line| Some((line, selected_part(rope, range, line)?))) {
+            let mut spans = frame.spans(line, part.columns, &metrics);
 
             // The line break is selected too.
-            if let Some(last) = spans.last_mut().filter(|_| line < end.line) {
+            if let Some(last) = spans.last_mut().filter(|_| part.goes_on) {
                 *last = Rect::new(last.x, last.y, last.w + metrics.cell, last.h).intersect(&frame.text);
             }
 

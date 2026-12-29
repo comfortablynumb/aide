@@ -307,6 +307,7 @@ impl Ide {
         self.workspace = Some(Workspace { root, index });
         self.editors.snippets = Default::default();
         self.tree = ProjectTree::default();
+        self.os.tree_watch = Default::default();
         self.say_loading(&format!("Preparing {name}\u{2026}"));
         self.load_plugins();
         self.discover_run_configs();
@@ -564,6 +565,7 @@ impl Ide {
         laps.lap("tick.vcs");
         self.apply_auto_hide();
         self.drain_coverage();
+        self.drain_pastes();
         self.drain_profiles();
         self.drain_terminal();
         self.drain_shells();
