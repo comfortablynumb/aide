@@ -1,5 +1,6 @@
 //! Preview tabs: a click in the Project tree shows a file in a tab that
 //! the next click uses again, so looking around leaves no row of tabs.
+//! Only when the settings ask for it: otherwise every file gets its tab.
 //! It becomes a tab like any other when it is edited, pinned or opened with a double click.
 
 use crate::error::IdeError;
@@ -75,6 +76,7 @@ mod tests {
         let fs = ["a", "b", "c", "d"].iter().fold(MemoryFs::new(), |fs, name| fs.with_file(&format!("/w/{name}.rs"), "x\n"));
         let mut ide = Ide::new(test_services(fs));
         ide.open_folder("/w").unwrap();
+        ide.settings.user.editor.preview_tabs = Some(true);
         ide
     }
 
@@ -114,11 +116,13 @@ mod tests {
     }
 
     #[test]
-    fn they_can_be_turned_off() {
+    fn every_file_gets_its_own_tab_unless_previews_are_turned_on() {
         let mut ide = ide();
-        ide.settings.user.editor.preview_tabs = Some(false);
+        ide.settings.user.editor.preview_tabs = None;
         ide.preview_file("/w/a.rs").unwrap();
         ide.preview_file("/w/b.rs").unwrap();
         assert_eq!(tabs(&ide), row(&[("a", false), ("b", false)]));
+        assert_eq!(ide.preview_file("/w/a.rs").unwrap(), 0);
+        assert_eq!((tabs(&ide).len(), ide.editors.active), (2, Some(0)), "a file that has a tab is shown there");
     }
 }

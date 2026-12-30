@@ -76,6 +76,12 @@ impl TextField {
         Self { anchor: 0, ..text.into() }
     }
 
+    /// Holds `text` with the first `end` bytes selected, such as a file
+    /// name without its extension: typing replaces that part.
+    pub fn selected_to(text: String, end: usize) -> Self {
+        Self { caret: end, anchor: 0, text }
+    }
+
     pub fn as_str(&self) -> &str {
         &self.text
     }

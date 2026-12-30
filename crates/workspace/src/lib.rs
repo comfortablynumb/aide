@@ -19,7 +19,7 @@ mod watch;
 pub use editorconfig::{parse_editorconfig, EditorConfig};
 pub use encoding::{decode, is_binary, Encoding};
 pub use error::WorkspaceError;
-pub use fileops::{copy_tree, free_path, free_path_unless, FileMask};
+pub use fileops::{copy_tree, free_path, free_path_unless, split_extension, FileMask};
 pub use fs::{FileKind, FileStat, FileSystem, MemoryFs, RealFs};
 pub use fuzzy::{fuzzy_score, FuzzyMatch};
 pub use indent::{detect_indent, Indent};

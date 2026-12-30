@@ -328,20 +328,27 @@ mod tests {
         assert_eq!((ide.editors.tabs.len(), ide.tree.selected.as_deref()), (1, Some("/w")));
     }
 
+    /// Pastes under the names the dialog suggests; tells what was done.
+    fn paste(ide: &mut Ide) -> String {
+        ide.paste_in_tree().unwrap();
+        ide.drive_form(|_| Ok(crate::form::FormEvent::Button("paste"))).unwrap();
+        ide.status.clone()
+    }
+
     #[test]
     fn copy_and_paste_duplicate_files_and_folders() {
         let mut ide = ide();
         assert!(ide.paste_in_tree().is_err());
         select(&mut ide, "/w/notes.md");
         ide.copy_in_tree().unwrap();
-        assert_eq!(ide.paste_in_tree().unwrap(), "/w/notes copy.md");
+        assert_eq!(paste(&mut ide), "Pasted as /w/notes copy.md");
         select(&mut ide, "/w/src");
-        assert_eq!(ide.paste_in_tree().unwrap(), "/w/src/notes.md");
+        assert_eq!(paste(&mut ide), "Pasted as /w/src/notes.md");
         select(&mut ide, "/w/src");
         ide.copy_in_tree().unwrap();
         assert!(ide.paste_in_tree().unwrap_err().contains("into itself"));
         select(&mut ide, "/w");
-        assert_eq!(ide.paste_in_tree().unwrap(), "/w/src copy");
+        assert_eq!(paste(&mut ide), "Pasted as /w/src copy");
         assert_eq!(ide.services.fs.read_to_string("/w/src copy/ui/a.rs").unwrap(), "a");
         assert!(ide.workspace.as_ref().unwrap().index.contains("/w/src copy/ui/a.rs"));
         select(&mut ide, "/w/src/main.rs");

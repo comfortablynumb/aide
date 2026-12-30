@@ -1,7 +1,7 @@
 //! File operations built on [`FileSystem`]: copying trees, names that do
 //! not collide, and file masks for searches.
 
-use crate::{extension_of, glob_match, FileKind, FileSystem, WorkspaceError};
+use crate::{glob_match, FileKind, FileSystem, WorkspaceError};
 
 /// Copies a file, or a folder with everything below it. Returns the
 /// number of files written.
@@ -42,13 +42,15 @@ pub fn free_path(fs: &dyn FileSystem, dir: &str, name: &str) -> String {
     free_path_unless(dir, name, |path| fs.exists(path))
 }
 
+/// A file name without its extension, and the extension with its dot;
+/// a name such as `.gitignore` has none.
+pub fn split_extension(name: &str) -> (&str, &str) {
+    name.split_at(name.rfind('.').filter(|at| *at > 0).unwrap_or(name.len()))
+}
+
 /// The same with `taken` telling which paths cannot be used.
 pub fn free_path_unless(dir: &str, name: &str, taken: impl Fn(&str) -> bool) -> String {
-    let extension = extension_of(name);
-    let (stem, suffix) = match extension.is_empty() || name.len() == extension.len() + 1 {
-        true => (name, String::new()),
-        false => (&name[..name.len() - extension.len() - 1], format!(".{extension}")),
-    };
+    let (stem, suffix) = split_extension(name);
     let candidates = std::iter::once(name.to_string())
         .chain(std::iter::once(format!("{stem} copy{suffix}")))
         .chain((2..).map(|number| format!("{stem} copy {number}{suffix}")));

@@ -177,6 +177,8 @@ pub enum FormKind {
     ReplaceFiles,
     /// Asks before a file is moved to another folder.
     MovePath,
+    /// Asks for the names of pasted files.
+    Paste,
 }
 
 /// What the person did with the form, for the dialog that owns it.
@@ -207,6 +209,8 @@ pub struct Form {
     pub note: String,
     /// What is wrong with what was entered.
     pub error: String,
+    /// The row the error is about, marked in the form.
+    pub wrong: Option<usize>,
     /// True while the suggestions of the focused field are listed, and
     /// the one the keyboard is on.
     pub listing: bool,
@@ -217,7 +221,7 @@ impl Form {
     pub fn new(kind: FormKind, title: &str) -> Self {
         let (side, fields, buttons) = (Vec::new(), Vec::new(), Vec::new());
         let (note, error) = (String::new(), String::new());
-        Self { kind, title: title.into(), side, side_selected: 0, fields, focus: 0, buttons, note, error, listing: false, picked: None }
+        Self { kind, title: title.into(), side, side_selected: 0, fields, focus: 0, buttons, note, error, wrong: None, listing: false, picked: None }
     }
 
     /// Replaces the rows and puts the keyboard on the first usable one.
@@ -565,6 +569,7 @@ impl Ide {
             (event, Some(FormKind::Unsaved)) => self.unsaved_form_event(event),
             (event, Some(FormKind::ReplaceFiles)) => self.replace_form_event(event),
             (event, Some(FormKind::MovePath)) => self.move_form_event(event),
+            (event, Some(FormKind::Paste)) => self.paste_form_event(event),
         }
 
         self.request_redraw();

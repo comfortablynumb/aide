@@ -69,7 +69,7 @@ impl Default for EditorSettings {
             minimap: true,
             sticky_scroll: true,
             breadcrumbs: true,
-            preview_tabs: true,
+            preview_tabs: false,
             build_flags: true,
             auto_save: false,
         }

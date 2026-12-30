@@ -288,6 +288,6 @@ mod tests {
         drag(&mut ide, from, beside);
         assert!(ide.modals.form.is_none() && ide.editors.tabs.is_empty(), "neither moved nor opened");
         drag(&mut ide, beside, beside);
-        assert_eq!((ide.editors.title(0).as_str(), ide.editors.tabs[0].preview), ("b.c", true));
+        assert_eq!((ide.editors.title(0).as_str(), ide.editors.tabs.len()), ("b.c", 1));
     }
 }

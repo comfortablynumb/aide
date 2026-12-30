@@ -189,11 +189,15 @@ fn paint_fields(painter: &mut Painter, mut area: Rect, form: &Form) -> Option<Re
         }
 
         let top = Rect::new(row.x, row.y, row.w, ROW);
-        painter.ui_text(top, row.x + MARGIN, &field.label, painter.theme.text);
+        painter.ui_text(top, row.x + MARGIN, &tail(painter, &field.label, LABEL - 10.0), painter.theme.text);
         // The row first: the arrows of a choice are clicked over it.
         painter.widget(row, Target::FormField(index), "field", &format!("{}: {}", field.label, form.value(&field.key)));
         let control = Rect::new(row.x + MARGIN + LABEL, row.y + 4.0, row.w - LABEL - MARGIN * 2.0, ROW - 8.0);
         paint_control(painter, control, (index, field, focused));
+
+        if form.wrong == Some(index) {
+            paint_frame(painter, control, painter.theme.error);
+        }
 
         if has_help(field) {
             paint_help(painter, Rect::new(control.x, control.bottom(), control.w, HELP + 4.0), &field.hint);
@@ -221,6 +225,18 @@ fn paint_corner(painter: &mut Painter, line: Rect, (index, field, form): (usize,
     painter.widget(whole, Target::FormField(index), "field", &format!("{}: {}", field.label, form.value(&field.key)));
     paint_control(painter, control, (index, field, index == form.focus));
     painter.fill(Rect::new(line.x + MARGIN, line.bottom() - 1.0, line.w - MARGIN * 2.0, 1.0), painter.theme.separator);
+}
+
+/// A frame around a field, over the one it has.
+fn paint_frame(painter: &mut Painter, field: Rect, color: Color) {
+    for edge in [
+        Rect::new(field.x, field.y, field.w, 1.0),
+        Rect::new(field.x, field.bottom() - 1.0, field.w, 1.0),
+        Rect::new(field.x, field.y, 1.0, field.h),
+        Rect::new(field.right() - 1.0, field.y, 1.0, field.h),
+    ] {
+        painter.fill(edge, color);
+    }
 }
 
 /// The part of a row that holds its value.

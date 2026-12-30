@@ -443,8 +443,8 @@ The tree follows the disk by itself: files and folders that another program adds
 **Reload from Disk** (also **Reload All from Disk** in Find Action, tool `workspace.reload`) reads the whole project folder again right away, should you not want to wait. The tree stays as it is; only a folder that no longer exists is forgotten. Open tabs stay too, and the ones whose file changed ask what to do (see [Files changed outside AIDE](#files-changed-outside-aide)).
 
 - New File takes a name that may include folders (`util/text.rs`) and opens the file.
-- **Copy and Paste** (Ctrl+C, Ctrl+V; Cmd on macOS) use the system's clipboard for files. What you copy in the tree can be pasted in Explorer, Finder or another AIDE window, and files and folders copied there, one or many, can be pasted into the tree. They go into the selected folder; when a name is taken the copy is named `notes copy.md`, `notes copy 2.md`, ... Large folders are copied in the background. Pasted into a text, copied files become their paths.
-- A click on a file shows it in a preview tab (see [Editor tabs](#editor-tabs)) and leaves the keyboard in the tree, so Ctrl+C right after it copies the file; Escape or a click in the text goes to the editor. A double click or Enter opens the file to stay, with the caret in it.
+- **Copy and Paste** (Ctrl+C, Ctrl+V; Cmd on macOS) use the system's clipboard for files. What you copy in the tree can be pasted in Explorer, Finder or another AIDE window, and files and folders copied there, one or many, can be pasted into the tree. They go into the selected folder. A dialog asks for the name of the copy first, or for one name per file when there are several (up to eight; the others keep their names, with `copy` added where one is taken). Where the own name is taken a free one is suggested (`notes copy.md`), and a name that is in use is marked in red and not accepted, so nothing is ever overwritten. Enter pastes, Escape cancels. Large folders are copied in the background. Pasted into a text, copied files become their paths.
+- A click on a file opens it in a tab of its own, or shows the tab it already has, and leaves the keyboard in the tree, so Ctrl+C right after it copies the file; Escape or a click in the text goes to the editor. A double click or Enter opens the file with the caret in it.
 - **Drag** a file or folder onto another folder to move it; AIDE asks first.
 - Rename and move take open editors along, and what names the file:
   - **C and C++**: the `#include` lines that led to it are corrected in every file of the project, and so are the includes inside a file that moved. `#include "stats.h"` becomes `#include "numbers.h"`; after moving `stats.h` into `math/`, `#include "math/stats.h"`.
@@ -559,7 +559,7 @@ An animated GIF shows its first picture. Images of more than 4 million pixels ar
 
 ### Editor tabs
 
-**Preview tabs.** A file clicked once in the Project tree opens in a tab with a dimmed title, and the next one clicked takes its place, so that looking around does not leave a row of tabs. It stays once you edit it, double-click the file or its tab, or pin it. `preview_tabs = false` (Preferences → Editor → General) opens a tab for every file.
+**Preview tabs.** Every file clicked in the Project tree opens in its own tab. With `preview_tabs = true` (Preferences → Editor → General) a file clicked once opens in a tab with a dimmed title instead, and the next one clicked takes its place, so that looking around does not leave a row of tabs. It stays once you edit it, double-click the file or its tab, or pin it.
 
 **Drag a tab** along the row to move it, or use Move Tab Left and Move Tab Right. **Pin or Unpin Tab**, in the menu of the tab, puts it before the others and shows a pin in place of its close button (click it to unpin). Pinned tabs stay open when several tabs are closed at once; the order and the pins are kept with the project.
 
@@ -1410,7 +1410,7 @@ word_wrap = false            # show long lines on several rows
 minimap = true               # the file in small beside the scroll bar
 sticky_scroll = true         # keep the lines that begin the blocks in view at the top
 breadcrumbs = true           # folders, file and function over the text
-preview_tabs = true          # files clicked in the Project tree share one tab until you keep it
+preview_tabs = false         # true: files clicked in the Project tree share one tab until you keep it
 build_flags = true           # ask CMake or make how C and C++ files are compiled, for clangd
 auto_save = false            # save when you switch to another program
 
