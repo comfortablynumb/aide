@@ -190,18 +190,24 @@ impl Ide {
     pub fn delete_in_tree(&mut self, how: Deletion) -> Result<String, String> {
         let path = self.tree_entry()?;
         self.delete_from_disk(&path, how)?;
+        self.forget_file(&path);
+        self.tree.selected = parent_of(&path).map(str::to_string);
+        Ok(path)
+    }
+
+    /// Closes the tabs of a file or folder that was deleted, and takes it
+    /// out of the tree.
+    pub(crate) fn forget_file(&mut self, path: &str) {
         let inside = format!("{path}/");
         let gone = |ide: &Ide, index: usize| {
-            ide.editors.document(index).and_then(|document| document.path.as_ref()).is_some_and(|open| open == &path || open.starts_with(&inside))
+            ide.editors.document(index).and_then(|document| document.path.as_ref()).is_some_and(|open| open == path || open.starts_with(&inside))
         };
 
         while let Some(index) = (0..self.editors.tabs.len()).find(|index| gone(self, *index)) {
             self.close_tab(index);
         }
 
-        self.tree_changed(Some(&path), None);
-        self.tree.selected = parent_of(&path).map(str::to_string);
-        Ok(path)
+        self.tree_changed(Some(path), None);
     }
 
     /// Puts the selection's path on the clipboard, absolute or relative to
@@ -222,6 +228,8 @@ impl Ide {
     /// everything below it leaves, `added` joins and is shown. Only what
     /// changed is read from disk, never the whole project.
     fn tree_changed(&mut self, removed: Option<&str>, added: Option<(&str, bool)>) {
+        removed.into_iter().chain(added.map(|(path, _)| path)).for_each(|path| self.note_user_move(path));
+
         let Some(workspace) = &mut self.workspace else {
             return;
         };

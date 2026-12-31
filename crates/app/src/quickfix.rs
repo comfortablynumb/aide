@@ -44,7 +44,7 @@ impl Ide {
             self.lsp.actions.clear();
             crate::commands::open_popup(self, PopupMode::QuickFix);
         } else if sent.is_none() {
-            self.set_status("No language server is ready for this file");
+            self.set_status(self.why_no_answer());
         }
     }
 

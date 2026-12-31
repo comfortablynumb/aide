@@ -80,7 +80,7 @@ More screens: [the Open dialog](#several-projects), [Preferences](#preferences),
 | Terminal | Your shell in a real terminal, in as many tabs as you like, where paths and web addresses are links; full-screen programs such as vim, htop and lazygit work |
 | Debugger | Debug Adapter Protocol client (lldb-dap, gdb, Delve for Go): gutter breakpoints that follow edits, conditional and log breakpoints, hit counts, a stop when a variable changes, stops at panics and exceptions, attaching to a running program, stepping, run to cursor, threads and frames, a variables tree with changed values marked, watches, expression evaluation, set value, values shown in the code, program console, memory, disassembly and registers |
 | Profiler | Runs Rust, Go and C programs and shows where the time goes as a flame graph and a list of functions |
-| Agents | Built-in MCP server exposing about 500 tools in 35 toolsets behind 5 meta-tools; an Agent tab the size of the editor that finds the coding agents installed (Claude, Codex, OpenCode, Gemini CLI, ...) and either runs the agent's own program in a terminal, with everything its interface offers, or hosts it through the Agent Client Protocol and shows its file changes as diffs to accept or reject |
+| Agents | Built-in MCP server exposing about 500 tools in 35 toolsets behind 5 meta-tools; an Agent tab the size of the editor that finds the coding agents installed (Claude, Codex, OpenCode, Gemini CLI, ...) and either runs the agent's own program in a terminal, with everything its interface offers, or hosts it through the Agent Client Protocol and shows its file changes as diffs to accept or reject; a list of everything the agent changed, to keep or undo piece by piece; several agents at once, each in a Git worktree; commit messages drafted by the agent |
 | Plugins | Sandboxed WebAssembly plugins with a capability manifest |
 | Keymaps | A default preset, plus VS Code and Emacs presets; every shortcut can be changed in Preferences |
 | Look | Dark and light theme, or the one of the system, and any installed font of one width for the code |
@@ -311,6 +311,7 @@ The icons of the buttons are drawn by AIDE itself, so they look the same on ever
 - **Bookmarks.** F11 marks the line of the caret (its number is highlighted) and Shift+F11 lists the marks; Next and Previous Bookmark are in Find Action. They move with the text and are kept with the project.
 - **Marks.** The bracket that belongs to the one at the caret is marked, and so are the other places of the selected text and every match of the last search (Escape clears those).
 - **Mouse.** Right-click the text for a menu with the common commands. The scroll bar can be dragged, Shift+wheel scrolls sideways, Ctrl+wheel zooms, and the view scrolls while you select past its edge. Drop a file on the window to open it, or a folder to open it as a project.
+- **Reformatting.** **Reformat Code** formats the selected lines when text is selected, else the whole file. **Reformat Changed Lines** (Find Action) formats only the lines that differ from the last commit, so that a commit holds no other changes. The language server does the formatting. While rust-analyzer still loads the project it does not know your last edits, so AIDE asks you to try again in a moment instead of applying an answer that does not fit. Agents: `editor.reformat_selection`, `editor.reformat_changed`.
 - **Accents and input methods.** Dead keys and input methods show what is being composed at the caret.
 - **Saving by itself.** With Preferences ▸ Editor ▸ Saving ▸ *Save when leaving the window*, changed files are saved when you switch to another program; not those that were also changed on disk, nor those without a name.
 - **Unsaved changes.** Closing a tab or the window asks first: Enter saves, Delete closes without saving, Escape goes back. **New File** (Ctrl+N) opens an empty tab without a name; saving it asks where to put it.
@@ -636,7 +637,7 @@ The gear button in the top bar (or Ctrl+Alt+S, or **Preferences...** in Find Act
 | Keymap | Keymap | default, vscode, emacs |
 | Editor ▸ General | Font size; Line numbers, Word wrap, Minimap, Sticky scroll, Breadcrumbs, Indent guides, Show white space | 8 to 40; On / Off |
 | Editor ▸ Code Insight | Inlay hints, Semantic highlighting, Usage counts | On / Off |
-| Editor ▸ Saving | Format on save, Trim trailing spaces; End files with a newline, Save when leaving the window | Language default / On / Off; On / Off |
+| Editor ▸ Saving | Format on save, Trim trailing spaces; End files with a newline, Save when leaving the window, Check on save | Language default / On / Off; On / Off |
 | Tools ▸ Agent | Review agent edits | On / Off |
 | Tools ▸ Debugger | Stop at panics and exceptions | Uncaught / All / Off |
 | Appearance | Theme; Code font | Dark / Light / System; Default or an installed font |
@@ -1042,6 +1043,34 @@ Only time on the processor counts, not waiting. A Go program that leaves through
 
 The Problems window (Alt+6) groups problems by file, in line order, and merges a compiler error with the same error from the language server. Two filters are in Find Action: **Problems: Show Errors Only** and **Problems: Show Current File Only** (tools `diagnostics.toggle_errors_only`, `diagnostics.toggle_current_file`).
 
+### Check on save
+
+When a file is saved, its linter runs in the background and what it finds is listed with the other problems and underlined in the text. AIDE uses the linters that are installed and installs none:
+
+| Files | Linter |
+|---|---|
+| Rust | Clippy, through rust-analyzer |
+| Go | `go vet` on the package |
+| Python | `ruff` |
+| JavaScript, TypeScript | `eslint`, the one of the project first |
+| Shell | `shellcheck` |
+| Ruby, Lua, YAML | `rubocop`, `luacheck`, `yamllint` |
+
+Any other linter that prints `file:line:column: message` can be set for a file extension in the user `settings.toml`; an empty command turns the check off for that extension:
+
+```toml
+[check]
+on_save = true
+
+[check.commands]
+py = "mypy {file}"
+sh = ""
+```
+
+These settings are read from the user file only, so that a project cannot make AIDE run a program. **Check File with Its Linter** runs it at once, **Toggle Check on Save** turns it on or off (also in Preferences ▸ Editor ▸ Saving). Agents: `diagnostics.check_file`, `diagnostics.toggle_check_on_save`.
+
+### Going through the problems
+
 **Go to Next Problem** (F2) and **Go to Previous Problem** (Shift+F2) move the caret from one error or warning to the next, through all files that have some, and show the message in the status bar, for example `use of undeclared identifier 'x' (2 of 5)`. The filters count here, too: with errors only, warnings are passed over. A language server mostly reports the files that are open; a build finds the others. Agents: `nav.next_problem`.
 
 On the scroll bar red marks show where in the file the errors are, yellow ones the warnings, and blue ones the matches of the last search, until Escape.
@@ -1078,7 +1107,8 @@ Alt+0 opens it. It has two halves; drag the edge between them.
 **Left: the changes as a tree.** Two groups, **Changes** (files git tracks) and **Unversioned Files**, with the folders inside them; a chain of folders holding one folder each is one row (`crates/app/src`). Names are blue for modified, green for new, grey for deleted, yellow for unversioned, red for conflicts.
 
 - The **checkbox** of a row says what goes into the next commit: ticked is staged, a bar means some of it is. Click it (or press Space) to stage or unstage the file, or everything in the folder or group.
-- Under the tree, type the **commit message** and press Enter or **Commit**. What is ticked is committed; when nothing is ticked, every changed tracked file.
+- Under the tree, type the **commit message** and press Enter or **Commit**; Shift+Enter starts a new line. What is ticked is committed; when nothing is ticked, every changed tracked file.
+- **Draft Message** lets an agent write the message; see [below](#a-drafted-commit-message).
 - Double-click or Enter opens a file; the right button offers Jump to Source, Stage or Unstage, Rollback, Show History and Annotate.
 - **Add to .gitignore**, in the same menu on an unversioned file or folder, adds a line for exactly that path (`/notes/`) to the `.gitignore` at the root of the repository, creating it when there is none. Files Git already follows are not offered it, because ignoring has no effect on them. Agents: `vcs.ignore {"path": "notes"}`.
 
@@ -1133,6 +1163,19 @@ A file with several changes need not go into one commit:
 - **In the diff of the Git window**, every change has a box to stage it and **Roll Back**.
 
 Agents: `vcs.stage_change`, `vcs.unstage_change` and `vcs.rollback_change` act at the caret.
+
+#### A drafted commit message
+
+**Draft Message** under the commit message (or **Git: Draft Commit Message with Agent**) sends the diff of what would be committed to the coding agent installed, Claude or Codex, and puts its answer into the field. Read it, change it, and commit as usual: nothing is committed by itself. Press the button again to stop waiting. The diff goes to the service your agent uses, under your account there.
+
+The agent runs once, without a conversation: Claude with no tools, Codex in its read-only sandbox. Another program can be set in the user `settings.toml`; it gets the question with the diff on its standard input and prints the message:
+
+```toml
+[agent]
+draft_command = ["my-agent", "--print"]
+```
+
+Agents: `vcs.draft_message`.
 
 #### Amend, stash, merge and rebase
 
@@ -1315,6 +1358,42 @@ With an agent in a terminal the question is pasted into its program, which is st
 
 Tools: `agent.ask`, `agent.explain_code`, `agent.change_code`, `agent.write_tests`, `agent.ask_about_code`, `agent.fix_problem`, `agent.ask_about_run`, `agent.ask_about_stop`. They write the question and do not send it.
 
+### Reviewing what the agent changed
+
+AIDE notes the state of the files when an agent starts, and lists every file that is different since then: also those an agent in a terminal wrote itself. **Review N changed files** in the header of the page (or **Review Agent Changes**) opens the list, the **Agent** tab of the Git window, with the diff of the selected file.
+
+- **Keep** takes a change, a file or, with **Keep All**, everything off the list. The files stay as they are.
+- **Undo** gives the lines, or the whole file, the text from before the agent; a file it created is deleted and one it deleted comes back. **Undo All** asks first. The version from the agent stays in [Local History](#local-history).
+
+This is apart from your commits: what you had changed before the agent started is not on the list and is not undone, and nothing is staged. When you edit a line right beside one of the agent's, both are one change. Files you create, move or change yourself with AIDE, and those Git changes when you switch branch, pull or merge, are not counted as the agent's.
+
+It needs a Git repository, does not list files Git ignores, and lasts until the window closes. Agents: `agent.changes`, `agent.keep_changes`, `agent.keep_all_changes`; `agent.undo_changes_prompt` asks the person at the screen.
+
+### Several agents at once
+
+**+ Worktree** in the header of the page (or **New Agent in a Worktree...**) asks for a branch name and starts another agent in a [Git worktree](https://git-scm.com/docs/git-worktree): a folder of its own beside the project, with that branch. Agents that work there do not get in each other's way, nor in yours. For the branch `fix/login` of `D:/work/api` it is `D:/work/api-worktrees/fix-login`. A branch or a worktree that exists already is used.
+
+With more than one agent the header shows them in a row: click one to see it. The others go on working; `…` stands for a working agent, a dot for one that waits for an answer, and a number for the files it changed. **Worktree ▾** has what can be done with the one in front:
+
+| Entry | Effect |
+|---|---|
+| Review Changes | The list of what this agent changed |
+| Merge into the Project's Branch... | Asks for a commit message if something is not committed yet, commits it all in the worktree, and merges the branch into the one of the project folder. Conflicts are resolved as after any [merge](#merge-conflicts) |
+| Open in New Window | The worktree as a project, to build or run it |
+| Close, Keep the Folder | Stops the agent and takes it off the row; the same branch name brings it back |
+| Remove Worktree... | Stops the agent and deletes the folder. Refused while something is not committed. The branch is deleted only if it is merged |
+
+A new worktree holds what is committed: build output, `.env` and other files Git does not follow are not in it. **Ask Agent** goes to the agent of the project folder, and only that one gets AIDE's own MCP server, whose tools work on the project folder. The row is not kept when the window closes; the worktrees are.
+
+```json
+{ "tool": "agent.new_worktree", "arguments": { "branch": "fix/login" } }
+{ "tool": "agent.crew", "arguments": {} }
+{ "tool": "agent.switch", "arguments": { "number": 0 } }
+{ "tool": "agent.merge_worktree", "arguments": { "message": "Fix the login" } }
+```
+
+`agent.remove_worktree` and `agent.close_worktree` end it. All `agent.*` tools act on the agent in front.
+
 ### The agent's own program in a terminal
 
 ![Claude Code running in the terminal of the Agent tab](docs/screens/agent-terminal.png)
@@ -1338,7 +1417,7 @@ terminal = true
 | Click a file tab | Returns to the files; the program keeps running, and the Agent tab brings it back |
 | **New session**, **Stop** in the header | Start the program again, or end it. When the program ends by itself its last screen stays, and Enter starts it again |
 
-In this mode the agent works on the files itself, as it does in any terminal: changes are not shown as diffs to accept first, and `agent.prompt` is not available. Open files without unsaved changes show what the agent wrote as soon as you return to them (they are read again from disk while the program is writing to its terminal); a file with unsaved changes keeps your text. Tools can still type and read the screen:
+In this mode the agent works on the files itself, as it does in any terminal: changes are not shown as diffs to accept first (you can [review them afterwards](#reviewing-what-the-agent-changed)), and `agent.prompt` is not available. Open files without unsaved changes show what the agent wrote as soon as you return to them (they are read again from disk while the program is writing to its terminal); a file with unsaved changes keeps your text. Tools can still type and read the screen:
 
 ```json
 { "tool": "agent.terminal_send", "arguments": { "text": "/help\r", "raw": true } }
@@ -1347,7 +1426,7 @@ In this mode the agent works on the files itself, as it does in any terminal: ch
 
 `agent.terminal_send` pastes its text, or with `raw` sends it byte for byte (`\r` is Enter, `\u001b` Escape); `agent.terminal_screen` returns the lines on screen, the cursor, the title and whether the program has ended.
 
-The terminal understands what such programs use: cursor movement, 16, 256 and true colours, bold/dim/italic/underline/inverse (bold is drawn in the regular weight), erasing and inserting, scrolling regions, the alternate screen, wide characters, window titles, and the questions programs ask (cursor position, terminal type, text and background colour, so that programs pick a light or dark look to match the theme). It does not report the mouse to the program, and text cannot be selected in it with the mouse yet.
+The terminal understands what such programs use: cursor movement, 16, 256 and true colours, bold/dim/italic/underline/inverse (bold is drawn in the regular weight), erasing and inserting, scrolling regions, the alternate screen, wide characters, window titles, and the questions programs ask (cursor position, terminal type, text and background colour, so that programs pick a light or dark look to match the theme). It does not report the mouse to the program.
 
 ### The conversation through ACP
 
@@ -1454,6 +1533,14 @@ format_on_save = true
 command = ["claude"]        # the coding agent of the Agent tab
 terminal = true             # run its own program in a terminal; false or absent: Agent Client Protocol
 review_edits = true         # ACP: show file changes as diffs to accept
+
+# draft_command = ["my-agent", "--print"]   # writes commit messages (user file only)
+
+[check]                                # user file only
+on_save = true                         # run the linter of a file when it is saved
+
+[check.commands]                       # another linter, by file extension
+py = "mypy {file}"
 
 [debug]
 adapter = ["gdb", "--interpreter=dap"]  # replaces auto-detection

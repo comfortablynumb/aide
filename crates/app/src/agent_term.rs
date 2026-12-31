@@ -46,7 +46,7 @@ impl Ide {
         let Some((program, args)) = command.split_first() else {
             return Err("the agent's command is empty".to_string());
         };
-        let root = self.workspace.as_ref().map(|workspace| workspace.root.clone()).ok_or("open a folder before starting the agent")?;
+        let root = self.agent_home().ok_or("open a folder before starting the agent")?;
         let found = self.services.processes.find_program(program).unwrap_or_else(|| program.clone());
         let spec = CommandSpec::new(&found).args(args.iter().cloned()).cwd(root);
         let mut session = self.spawn_term(&spec, TermPlace::Agent).map_err(|error| format!("could not start the agent: {error}"))?;
@@ -77,6 +77,7 @@ impl Ide {
         if self.agent.term.session.as_mut().is_some_and(TermSession::drain) {
             self.agent.term.files_stale = true;
             self.agent.term.wrote_ms = self.services.clock.now_ms();
+            self.agent.changes.look_later(self.agent.term.wrote_ms);
             self.request_redraw();
         }
 

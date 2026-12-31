@@ -257,6 +257,12 @@ impl Ide {
                 self.activate_agent_row(*index);
             }
             Some(Target::AgentChoice(index)) => self.choose_agent_at(*index),
+            Some(Target::AgentMember(number)) => {
+                self.show_agent_page();
+                let done = self.switch_agent(*number);
+                self.status_of(done);
+            }
+            Some(Target::AgentWorktree) => self.open_worktree_menu(self.input.pointer.unwrap_or_default()),
             _ => return false,
         }
 

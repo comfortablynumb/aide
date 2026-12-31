@@ -3,6 +3,7 @@
 
 mod build_options;
 mod cargo;
+mod check;
 mod cmake;
 mod cmake_model;
 mod config;
@@ -21,6 +22,7 @@ mod single;
 mod tests_parser;
 
 pub use build_options::{BuildOptions, Variant, CHECKS, CHECK_SETTINGS};
+pub use check::{check_for, check_problems, Check, Surroundings};
 pub use cmake::{CMakeProject, OneTest};
 pub use cmake_model::COMMANDS_FILE;
 pub use config::{Action, RunConfig, Toolchain};

@@ -202,6 +202,10 @@ impl Ide {
             PopupMode::AddRunConfig => self.add_run_config_from_prompt(text),
             PopupMode::Commit => self.vcs_commit(text, None).map(|_| ()),
             PopupMode::Rollback => self.finish_rollback(),
+            PopupMode::UndoAgentChanges => self.finish_undo_agent_changes(),
+            PopupMode::NewWorktree => self.new_worktree(text),
+            PopupMode::MergeWorktree => self.merge_worktree(Some(text)),
+            PopupMode::RemoveWorktree => self.remove_worktree(),
             PopupMode::AbortGit => self.abort_git(),
             PopupMode::Stash => self.stash_changes(text),
             PopupMode::NewBranch => self.finish_branch_at(text),
@@ -560,6 +564,14 @@ impl Ide {
             Some(Target::MarkdownView | Target::MarkdownLink(_)) => self.open_markdown_menu(position),
             Some(Target::PanelRow { window, index }) => self.open_panel_menu(position, (window, Some(index))),
             Some(Target::PanelArea(window)) => self.open_panel_menu(position, (window, None)),
+            Some(Target::AgentMember(number)) => {
+                let done = self.switch_agent(number);
+                self.status_of(done);
+
+                if self.agent.home.is_some() {
+                    self.open_worktree_menu(position);
+                }
+            }
             Some(Target::AgentArea) if self.agent.term.session.is_some() => self.open_terminal_menu(position, TermPlace::Agent),
             Some(Target::TermArea) => self.open_terminal_menu(position, TermPlace::Shell),
             _ => {}

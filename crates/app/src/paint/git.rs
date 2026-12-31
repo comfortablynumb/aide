@@ -46,6 +46,10 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
 
     match ui.tab {
         GitTab::Output => paint_lines(ide, painter, rects.content, &ide.git_lines()),
+        GitTab::Agent => {
+            paint_tree(ide, painter, rects.list);
+            super::git_diff::paint(ide, painter);
+        }
         GitTab::Changes => {
             paint_tree(ide, painter, rects.list);
             paint_message(ide, painter);
@@ -66,7 +70,10 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
 /// The tabs; returns where the buttons start.
 fn paint_tabs(ide: &Ide, painter: &mut Painter, toolbar: Rect) -> f32 {
     let output = matches!(ide.vcs.view, crate::vcs::GitView::Text(_));
-    let tabs = [(GitTab::Changes, "Changes", true), (GitTab::Log, "Log", true), (GitTab::Output, "Output", output)];
+    let count = ide.agent.changes.len();
+    let agent = if count == 0 { "Agent".to_string() } else { format!("Agent ({count})") };
+    let watched = ide.agent.changes.is_watching() || ide.vcs.ui.tab == GitTab::Agent;
+    let tabs = [(GitTab::Changes, "Changes", true), (GitTab::Agent, agent.as_str(), watched), (GitTab::Log, "Log", true), (GitTab::Output, "Output", output)];
     let mut x = toolbar.x + PADDING;
 
     for (tab, title, _) in tabs.into_iter().filter(|(_, _, shown)| *shown) {
@@ -86,7 +93,39 @@ fn paint_tabs(ide: &Ide, painter: &mut Painter, toolbar: Rect) -> f32 {
 }
 
 fn paint_toolbar(ide: &Ide, painter: &mut Painter, toolbar: Rect) {
-    let mut x = paint_tabs(ide, painter, toolbar);
+    let x = paint_tabs(ide, painter, toolbar);
+    let x = match ide.vcs.ui.tab {
+        GitTab::Agent => paint_agent_buttons(ide, painter, toolbar, x),
+        _ => paint_git_buttons(ide, painter, toolbar, x),
+    };
+    paint_branch(ide, painter, toolbar, x);
+    painter.fill(Rect::new(toolbar.x, toolbar.bottom() - 1.0, toolbar.w, 1.0), painter.theme.border);
+}
+
+/// A line between groups of buttons; returns where the next one starts.
+fn paint_separator(painter: &mut Painter, toolbar: Rect, x: f32) -> f32 {
+    painter.fill(Rect::new(x + 3.0, toolbar.y + 7.0, 1.0, toolbar.h - 14.0), painter.theme.separator);
+    x + 9.0
+}
+
+/// What can be done with the changes of the agent.
+fn paint_agent_buttons(ide: &Ide, painter: &mut Painter, toolbar: Rect, x: f32) -> f32 {
+    let some = ide.agent.changes.len() > 0;
+    let selected = some && ide.vcs.ui.selected.is_some();
+    let buttons = [
+        ("Refresh", "agent.refresh_changes", ide.agent.changes.is_watching()),
+        ("Keep", "agent.keep_changes", selected),
+        ("Undo", "agent.undo_changes_prompt", selected),
+        ("Keep All", "agent.keep_all_changes", some),
+        ("Undo All", "agent.undo_all_changes_prompt", some),
+    ];
+    let start = paint_separator(painter, toolbar, x);
+    buttons
+        .into_iter()
+        .fold(start, |x, (label, command, enabled)| paint_text_button(painter, toolbar, x, &TextButton { label, command, enabled, active: false }))
+}
+
+fn paint_git_buttons(ide: &Ide, painter: &mut Painter, toolbar: Rect, mut x: f32) -> f32 {
     let in_repository = ide.vcs.root.is_some();
     let selected = ide.vcs.ui.selected.is_some() && ide.vcs.ui.tab == GitTab::Changes;
     let stopped = ide.vcs.operation.is_some();
@@ -103,16 +142,14 @@ fn paint_toolbar(ide: &Ide, painter: &mut Painter, toolbar: Rect) {
     ];
 
     for group in groups {
-        painter.fill(Rect::new(x + 3.0, toolbar.y + 7.0, 1.0, toolbar.h - 14.0), painter.theme.separator);
-        x += 9.0;
+        x = paint_separator(painter, toolbar, x);
 
         for (label, command, enabled) in group {
             x = paint_text_button(painter, toolbar, x, &TextButton { label, command, enabled: *enabled, active: stopped && *label == "Continue" });
         }
     }
 
-    paint_branch(ide, painter, toolbar, x);
-    painter.fill(Rect::new(toolbar.x, toolbar.bottom() - 1.0, toolbar.w, 1.0), painter.theme.border);
+    x
 }
 
 /// The branch at the right end of the toolbar; a click switches branch.
@@ -128,6 +165,10 @@ fn paint_branch(ide: &Ide, painter: &mut Painter, toolbar: Rect, after: f32) {
 }
 
 fn empty_text(ide: &Ide) -> &'static str {
+    if ide.vcs.ui.tab == GitTab::Agent {
+        return ide.agent.changes.empty_text();
+    }
+
     match ide.vcs.root {
         Some(_) => "Nothing to commit: the files match the last commit",
         None => "This folder is not in a git repository",
@@ -155,7 +196,7 @@ fn paint_tree(ide: &Ide, painter: &mut Painter, area: Rect) {
             painter.fill(place, if focused { painter.theme.selection } else { painter.theme.hover });
         }
 
-        paint_tree_row(painter, place, (index, line));
+        paint_tree_row(painter, place, (index, line), ui.tab == GitTab::Changes);
     }
 }
 
@@ -182,7 +223,7 @@ pub(super) fn paint_check(painter: &mut Painter, place: Rect, check: Check) {
     }
 }
 
-fn paint_tree_row(painter: &mut Painter, place: Rect, (index, row): (usize, &ChangeRow)) {
+fn paint_tree_row(painter: &mut Painter, place: Rect, (index, row): (usize, &ChangeRow), staging: bool) {
     let x = place.x + 6.0 + row.depth as f32 * INDENT;
     let folder = row.node != ChangeNode::File;
     painter.widget(place, Target::GitRow(index), if folder { "folder" } else { "file" }, &row.key);
@@ -194,10 +235,15 @@ fn paint_tree_row(painter: &mut Painter, place: Rect, (index, row): (usize, &Cha
         painter.scene.hit(arrow, Target::GitArrow(index));
     }
 
-    let check = Rect::new(x + INDENT, place.y + ((place.h - CHECK) / 2.0).round(), CHECK, CHECK).intersect(&place);
-    paint_check(painter, check, row.check);
-    painter.widget(check.inset(-3.0).intersect(&place), Target::GitCheck(index), "checkbox", &row.key);
-    let label_x = x + INDENT + CHECK + 8.0;
+    let mut label_x = x + INDENT;
+
+    if staging {
+        let check = Rect::new(label_x, place.y + ((place.h - CHECK) / 2.0).round(), CHECK, CHECK).intersect(&place);
+        paint_check(painter, check, row.check);
+        painter.widget(check.inset(-3.0).intersect(&place), Target::GitCheck(index), "checkbox", &row.key);
+        label_x += CHECK + 8.0;
+    }
+
     painter.ui_text(place, label_x, &row.label, if folder { painter.theme.text } else { state_color(painter, row.state) });
 
     if folder {
@@ -206,29 +252,39 @@ fn paint_tree_row(painter: &mut Painter, place: Rect, (index, row): (usize, &Cha
     }
 }
 
-/// The commit message field and the Commit button.
+/// The commit message field and the buttons under it.
 fn paint_message(ide: &Ide, painter: &mut Painter) {
     let ui = &ide.vcs.ui;
     let rects = ui.rects;
-    painter.fill(Rect::new(rects.message.x, rects.message.y, rects.message.w + rects.commit.w, 1.0), painter.theme.border);
-    let amend = painter.ui_width("Amend") + 18.0;
-    let field = Rect::new(rects.message.x + 6.0, rects.message.y + 5.0, (rects.message.w - 10.0 - amend).max(0.0), rects.message.h - 9.0);
+    painter.fill(Rect::new(rects.message.x, rects.message.y, rects.message.w, 1.0), painter.theme.border);
+    let field = Rect::new(rects.message.x + 6.0, rects.message.y + 4.0, rects.message.w - 12.0, rects.message.h - 4.0);
     painter.fill(field, painter.theme.editor_bg);
     let typing = ui.typing && ide.focus == Focus::Panel("git".into());
     painter.fill(Rect::new(field.x, field.bottom() - 1.0, field.w, 1.0), if typing { painter.theme.accent } else { painter.theme.border });
-    let hint = "Commit message (Enter commits)";
+    let hint = "Commit message (Enter commits, Shift+Enter: new line)";
     painter.scene.hit(rects.message, Target::GitMessage);
-    let area = Rect::new(field.x + 8.0, field.y, field.w - 16.0, field.h);
-    text_field::paint(painter, area, &ui.message, FieldLook { id: FieldId::CommitMessage, focused: typing, hint });
+
+    if ui.message.is_empty() {
+        let shift = if typing { 5.0 } else { 0.0 };
+        painter.ui_text(rects.message_text, rects.message_text.x + shift, hint, painter.theme.text_dim);
+    }
+
+    text_field::paint_message(painter, rects.message_text, &ui.message, FieldLook { id: FieldId::CommitMessage, focused: typing, hint });
     painter.scene.node("git-message", if ui.message.is_empty() { hint } else { &ui.message }, rects.message);
-    let bar = Rect::new(field.right() + 2.0, rects.message.y + 2.0, amend, rects.message.h - 2.0);
-    paint_text_button(
-        painter,
-        bar,
-        bar.x,
-        &TextButton { label: "Amend", command: "vcs.toggle_amend", enabled: ide.vcs.root.is_some(), active: ui.amend.is_some() },
-    );
-    let button = Rect::new(rects.commit.x, rects.commit.y + 5.0, rects.commit.w - 6.0, rects.commit.h - 9.0);
+    paint_commit_buttons(ide, painter);
+}
+
+fn paint_commit_buttons(ide: &Ide, painter: &mut Painter) {
+    let (ui, in_repository) = (&ide.vcs.ui, ide.vcs.root.is_some());
+    let bar = Rect::new(ui.rects.buttons.x, ui.rects.buttons.y + 1.0, ui.rects.buttons.w, ui.rects.buttons.h);
+    let drafting = ui.draft.is_running();
+    let draft =
+        TextButton { label: if drafting { "Stop Drafting" } else { "Draft Message" }, command: "vcs.draft_message", enabled: in_repository, active: drafting };
+    let amend = TextButton { label: "Amend", command: "vcs.toggle_amend", enabled: in_repository, active: ui.amend.is_some() };
+    let after = paint_text_button(painter, bar, bar.x + 6.0, &draft);
+    paint_text_button(painter, bar, after, &amend);
+    let commit = ui.rects.commit;
+    let button = Rect::new(commit.x, commit.y + 4.0, commit.w - 6.0, commit.h - 9.0);
     painter.fill(button, painter.theme.accent);
     painter.ui_text_centered(button, "Commit", Color::rgb(255, 255, 255));
     painter.widget(button, Target::Command("vcs.commit_typed".into()), "button", "Commit");

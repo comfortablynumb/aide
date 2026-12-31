@@ -48,7 +48,7 @@ impl Ide {
     /// Handles a write request: queued for review, or done at once when
     /// review is off.
     pub(crate) fn agent_write_requested(&mut self, request: Value, path: &str, content: String) {
-        let path = match self.workspace_path(path) {
+        let path = match self.agent_path(path) {
             Ok(path) if self.review_enabled() => path,
             _ => {
                 let answer = self.agent_write(path, &content).map(|()| Value::Null);
@@ -77,8 +77,7 @@ impl Ide {
     }
 
     fn relative_path(&self, path: &str) -> String {
-        let root = self.workspace.as_ref().map(|workspace| workspace.root.as_str()).unwrap_or("");
-        aide_workspace::relative_to(path, root).to_string()
+        aide_workspace::relative_to(path, &self.agent_home().unwrap_or_default()).to_string()
     }
 
     /// Rows of the write under review; the second value is the option a

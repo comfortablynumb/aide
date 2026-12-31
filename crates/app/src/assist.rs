@@ -84,7 +84,7 @@ impl Ide {
         let sent = self.caret_params().and_then(|(index, path, position)| self.lsp_request(index, request, build(&path, position), false));
 
         if sent.is_none() {
-            self.set_status("No language server is ready for this file");
+            self.set_status(self.why_no_answer());
         }
 
         sent.is_some()
@@ -137,15 +137,26 @@ impl Ide {
         self.request_at_caret(Request::Symbols, |path, _| serde_json::json!({ "textDocument": aide_lsp::text_document(path) }));
     }
 
+    /// What a formatter is asked for the active file, and its tab.
+    pub(crate) fn formatting_params(&mut self) -> Option<(usize, serde_json::Value)> {
+        let (index, path, _) = self.caret_params()?;
+        let settings = self.editors.document(index).map(|document| document.settings.clone()).unwrap_or_default();
+        Some((index, aide_lsp::formatting(&path, settings.indent_width, settings.indent_style == aide_workspace::IndentStyle::Spaces)))
+    }
+
+    /// Reformats the selected lines, or the whole file when nothing is
+    /// selected.
     pub fn reformat(&mut self) {
-        let Some((index, path, _)) = self.caret_params() else {
+        if self.has_selection() {
+            return self.reformat_selection();
+        }
+
+        let Some((index, params)) = self.formatting_params() else {
             return;
         };
-        let settings = self.editors.document(index).map(|document| document.settings.clone()).unwrap_or_default();
-        let params = aide_lsp::formatting(&path, settings.indent_width, settings.indent_style == aide_workspace::IndentStyle::Spaces);
 
         if self.lsp_request(index, Request::Formatting, params, false).is_none() {
-            self.set_status("No language server is ready for this file");
+            self.set_status(self.why_no_answer());
         }
     }
 
@@ -173,7 +184,7 @@ impl Ide {
         let sent = self.editors.find_path(&path).and_then(|index| self.lsp_request(index, Request::Rename, aide_lsp::rename(&path, position, new_name), false));
 
         if sent.is_none() {
-            self.set_status("No language server is ready for this file");
+            self.set_status(self.why_no_answer());
         }
     }
 
@@ -415,6 +426,12 @@ impl Ide {
     }
 
     fn apply_server_edits(&mut self, pending: &Pending, files: &[aide_lsp::FileEdits]) {
+        self.lsp_sync();
+
+        if !self.lsp.is_current(pending) {
+            return self.set_status("The text changed meanwhile: try again");
+        }
+
         let mut edits = 0;
 
         for file in files {

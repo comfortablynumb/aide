@@ -86,8 +86,9 @@ impl Ide {
 
     fn collect_problems(&self, wanted: impl Fn(&str) -> bool) -> Vec<Problem> {
         let known = self.run.problems.iter().filter(|problem| wanted(&problem.path));
+        let checked = self.run.checks.problems().filter(|problem| wanted(&problem.path));
         let served = self.lsp.diagnostics.iter().filter(|(path, _)| wanted(path)).flat_map(|(_, problems)| problems);
-        let mut problems: Vec<Problem> = known.chain(served).cloned().collect();
+        let mut problems: Vec<Problem> = known.chain(checked).chain(served).cloned().collect();
 
         for index in self.editors.document_tabs() {
             let Some(document) = self.editors.document(index) else {
@@ -212,7 +213,7 @@ impl Ide {
     fn copy_git_content(&mut self) -> Result<usize, String> {
         use crate::git::GitTab;
         let rows = match self.vcs.ui.tab {
-            GitTab::Changes => self.vcs.ui.diff.as_text(),
+            GitTab::Changes | GitTab::Agent => self.vcs.ui.diff.as_text(),
             GitTab::Log => self.vcs.ui.log.lines.clone(),
             GitTab::Output => self.git_lines(),
         };

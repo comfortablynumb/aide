@@ -47,6 +47,8 @@ pub(crate) enum Message {
 
 pub struct RunState {
     pub configs: Vec<RunConfig>,
+    /// The linters that run when a file is saved.
+    pub checks: crate::check_on_save::Checks,
     pub warnings: Vec<String>,
     /// Name of the configuration the toolbar runs.
     pub selected: Option<String>,
@@ -74,6 +76,7 @@ impl Default for RunState {
         let (outbox, inbox) = channel();
         Self {
             configs: Vec::new(),
+            checks: Default::default(),
             warnings: Vec::new(),
             selected: None,
             running: None,

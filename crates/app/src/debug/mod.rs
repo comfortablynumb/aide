@@ -539,7 +539,7 @@ impl Ide {
         self.save_session();
         self.forget_all_unsaved();
         self.kill_debug();
-        self.stop_agent();
+        self.for_each_agent(Ide::stop_agent);
         self.stop_terminal();
         self.stop_shells();
         self.stop_run();

@@ -91,6 +91,14 @@ pub enum PopupMode {
     DeleteForever,
     /// Asks before discarding uncommitted changes; what is typed is ignored.
     Rollback,
+    /// Question before the changes of the agent are undone.
+    UndoAgentChanges,
+    /// The branch of a new agent.
+    NewWorktree,
+    /// The message for what an agent did in its worktree.
+    MergeWorktree,
+    /// Question before a worktree is removed.
+    RemoveWorktree,
     /// Asks before giving up a merge or rebase, or deleting a stash; what
     /// is typed is ignored.
     AbortGit,
@@ -168,6 +176,10 @@ impl PopupMode {
                     | PopupMode::GoToLine
                     | PopupMode::Commit
                     | PopupMode::Rollback
+                    | PopupMode::UndoAgentChanges
+                    | PopupMode::NewWorktree
+                    | PopupMode::MergeWorktree
+                    | PopupMode::RemoveWorktree
                     | PopupMode::AbortGit
                     | PopupMode::DropStash
                     | PopupMode::Stash
@@ -233,6 +245,16 @@ impl PopupMode {
             PopupMode::Rollback => {
                 ("Press Enter to roll back, Escape to keep the changes", "Enter restores the files from the last commit; their changes are lost")
             }
+            PopupMode::UndoAgentChanges => {
+                ("Press Enter to undo, Escape to keep the changes", "Enter gives the files the text they had before; new files go to the trash")
+            }
+            PopupMode::NewWorktree => ("Branch name, e.g. fix-login", "Enter makes a folder with that branch beside the project and starts an agent there"),
+            PopupMode::MergeWorktree => {
+                ("Commit message for the changes in the worktree", "Enter commits them and merges the branch into the one of the project folder")
+            }
+            PopupMode::RemoveWorktree => {
+                ("Press Enter to remove the worktree, Escape to keep it", "Enter stops its agent and deletes the folder; a branch that is not merged stays")
+            }
             PopupMode::AbortGit => {
                 ("Press Enter to give it up, Escape to go on", "Enter puts files and branch back as they were before; conflicts resolved so far are lost")
             }
@@ -261,6 +283,10 @@ const TRASH_HINT: &str = "Enter moves it to the Trash, where it can be put back 
 fn git_title(mode: PopupMode) -> &'static str {
     match mode {
         PopupMode::Rollback => "Rollback Changes",
+        PopupMode::UndoAgentChanges => "Undo the Agent's Changes",
+        PopupMode::NewWorktree => "New Agent in a Worktree",
+        PopupMode::MergeWorktree => "Merge the Agent's Worktree",
+        PopupMode::RemoveWorktree => "Remove the Agent's Worktree",
         PopupMode::AbortGit => "Abort Merge or Rebase",
         PopupMode::DropStash => "Drop Stash",
         PopupMode::Stash => "Stash Changes",

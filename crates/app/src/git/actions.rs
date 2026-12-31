@@ -5,12 +5,21 @@ use crate::ide::{Focus, Ide};
 use crate::target::Target;
 use crate::util::{reveal, rows_in};
 use aide_ui::Rect;
-use aide_vcs::{change_tree, paths_of, ChangeNode, ChangeRow, Check, FileState};
+use aide_vcs::{change_tree, paths_of, ChangeNode, ChangeRow, Check, FileState, StatusEntry};
 
 impl Ide {
+    /// The files the window lists, and the folder their paths start at:
+    /// the uncommitted ones, or those the agent changed.
+    pub(crate) fn git_listing(&self) -> Option<(&str, &[StatusEntry])> {
+        match self.vcs.ui.tab {
+            GitTab::Agent => self.agent.changes.listing(),
+            _ => Some((self.vcs.root.as_deref()?, &self.vcs.status.entries)),
+        }
+    }
+
     /// The rows of the tree of changes.
     pub fn git_rows(&self) -> Vec<ChangeRow> {
-        change_tree(&self.vcs.status.entries, &self.vcs.ui.collapsed)
+        change_tree(self.git_listing().map_or(&[], |(_, entries)| entries), &self.vcs.ui.collapsed)
     }
 
     pub(crate) fn selected_git_row(&self) -> Option<ChangeRow> {
@@ -46,6 +55,12 @@ impl Ide {
     /// Keeps a row selected after the repository was read again, and
     /// has the diff and the commits read again.
     pub(crate) fn git_status_changed(&mut self) {
+        self.keep_git_selection();
+        self.vcs.ui.log.asked = false;
+    }
+
+    /// Selects the first file when the selected row is gone.
+    pub(crate) fn keep_git_selection(&mut self) {
         let rows = self.git_rows();
         let ui = &mut self.vcs.ui;
 
@@ -55,7 +70,6 @@ impl Ide {
         }
 
         ui.stale = true;
-        ui.log.asked = false;
     }
 
     /// Rows of the list on the left, and lines on the right.
@@ -63,7 +77,7 @@ impl Ide {
         let ui = &self.vcs.ui;
 
         match ui.tab {
-            GitTab::Changes => (self.git_rows().len(), ui.diff.len()),
+            GitTab::Changes | GitTab::Agent => (self.git_rows().len(), ui.diff.len()),
             GitTab::Log => (self.git_commit_count(), ui.log.lines.len()),
             GitTab::Output => (0, self.git_lines().len()),
         }
@@ -76,6 +90,10 @@ impl Ide {
         let ui = &mut self.vcs.ui;
         ui.rects = GitRects::new(body, ui.share, row, ui.tab);
 
+        if ui.tab == GitTab::Changes {
+            ui.rects.place_message(&ui.message, (line, self.metrics.cell));
+        }
+
         self.sync_git();
         let (list, content) = self.git_lengths();
         let ui = &mut self.vcs.ui;
@@ -87,7 +105,12 @@ impl Ide {
         let ui = &mut self.vcs.ui;
         ui.tab = tab;
         ui.content_scroll = 0;
-        ui.stale = true;
+        ui.list_scroll = 0;
+
+        if tab.has_diff() {
+            self.keep_git_selection();
+        }
+
         self.focus_git(GitPane::List);
     }
 
@@ -107,8 +130,10 @@ impl Ide {
 
     /// The files of the row `key`, as full paths.
     pub(crate) fn git_paths(&self, key: &str) -> Vec<String> {
-        let root = self.vcs.root.clone().unwrap_or_default();
-        paths_of(&self.vcs.status.entries, key).iter().map(|path| format!("{root}/{path}")).collect()
+        let Some((root, entries)) = self.git_listing() else {
+            return Vec::new();
+        };
+        paths_of(entries, key).iter().map(|path| format!("{root}/{path}")).collect()
     }
 
     /// Stages the files of the row `key`, or takes them out of the next
@@ -227,6 +252,14 @@ impl Ide {
             }
             Some(Target::GitRollbackChange(index)) => {
                 let done = self.rollback_shown_change(*index);
+                self.status_of(done);
+            }
+            Some(Target::AgentKeepChange(index)) => {
+                let done = self.keep_agent_change(*index);
+                self.status_of(done);
+            }
+            Some(Target::AgentUndoChange(index)) => {
+                let done = self.undo_agent_change(*index);
                 self.status_of(done);
             }
             Some(Target::GitCommitRow(index)) => self.select_git_commit(*index),

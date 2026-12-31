@@ -139,6 +139,23 @@ const CHANGE_MENU: [(&str, &str, bool); 7] = [
     ("Refresh", "vcs.refresh", true),
 ];
 
+/// The same for the files the agent changed.
+const AGENT_CHANGE_MENU: [(&str, &str, bool); 4] = [
+    ("Jump to Source", "vcs.open_change", false),
+    ("Keep", "agent.keep_changes", true),
+    ("Undo...", "agent.undo_changes_prompt", false),
+    ("Refresh", "agent.refresh_changes", true),
+];
+
+/// What can be done with the worktree of an agent.
+const WORKTREE_MENU: [(&str, &str, bool); 5] = [
+    ("Review Changes", "agent.review_changes", false),
+    ("Merge into the Project's Branch...", "agent.merge_worktree_prompt", false),
+    ("Open in New Window", "agent.open_worktree", true),
+    ("Close, Keep the Folder", "agent.close_worktree", false),
+    ("Remove Worktree...", "agent.remove_worktree_prompt", false),
+];
+
 /// What the right button offers on a commit, and on one of the plan of an
 /// interactive rebase.
 const COMMIT_MENU: [(&str, &str, bool); 7] = [
@@ -361,11 +378,21 @@ impl Ide {
     pub(crate) fn open_git_menu(&mut self, origin: Point, index: usize) {
         if let Some(row) = self.git_rows().get(index) {
             self.select_git_row(&row.key);
+
+            if self.vcs.ui.tab == crate::git::GitTab::Agent {
+                return self.open_menu(origin, &AGENT_CHANGE_MENU);
+            }
+
             let ignorable = crate::git::unversioned_path(row).is_some();
             let rows: Vec<_> = CHANGE_MENU.iter().filter(|(_, command, _)| ignorable || *command != IGNORE).copied().collect();
             self.menu = Some(ContextMenu::new(origin, &rows));
             self.request_redraw();
         }
+    }
+
+    /// Opens the menu of the worktree of the agent in front.
+    pub(crate) fn open_worktree_menu(&mut self, origin: Point) {
+        self.open_menu(origin, &WORKTREE_MENU);
     }
 
     /// Opens the menu of a commit, which becomes the selected one.

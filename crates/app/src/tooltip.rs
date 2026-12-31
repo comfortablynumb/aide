@@ -17,6 +17,8 @@ fn git_tip(target: &Target) -> Option<String> {
         Target::GitCheck(_) => Some("Stage for the next commit, or take out of it".to_string()),
         Target::GitStageChange(_) => Some("Put only this change into the next commit, or take it out".to_string()),
         Target::GitRollbackChange(_) => Some("Give these lines the text of the last commit".to_string()),
+        Target::AgentKeepChange(_) => Some("Take this change off the list; the file stays as it is".to_string()),
+        Target::AgentUndoChange(_) => Some("Give these lines the text from before the agent".to_string()),
         Target::GitMessage => Some("The message of the next commit\nEnter commits what is staged, or every changed tracked file when nothing is".to_string()),
         Target::GitRow(_) => Some("Double-click opens the file\nRight-click for more actions".to_string()),
         _ => None,
@@ -104,11 +106,20 @@ impl Ide {
             Target::CompareTab => self.compared_titles(),
             Target::ProfileTab => self.command_tip("profile.focus"),
             Target::ProfileFrame(node) => self.profile_tip(*node),
+            target if target.is_agent() => self.agent_tip(target),
+            _ => self.debug_tip(target),
+        }
+    }
+
+    fn agent_tip(&self, target: &Target) -> Option<String> {
+        match target {
             Target::AgentTab => self.command_tip("agent.focus").map(|tip| format!("{tip}\nThe conversation with the coding agent, over the whole editor area")),
+            Target::AgentMember(number) => self.member_tip(*number),
+            Target::AgentWorktree => Some("Merge, open or remove the worktree of this agent".to_string()),
             Target::AgentChoice(index) => {
                 self.agent_choices().get(*index).map(|choice| format!("Work with {}\nRuns: {}", choice.name, choice.command.join(" ")))
             }
-            _ => self.debug_tip(target),
+            _ => None,
         }
     }
 
@@ -183,6 +194,7 @@ impl Ide {
             self.overview_wait(),
             self.recovery_wait(),
             self.question_wait(),
+            self.agent_changes_wait(),
         ]
         .into_iter()
         .flatten()

@@ -220,6 +220,7 @@ impl Ide {
     pub(crate) fn drain_pastes(&mut self) {
         while let Ok(pasted) = self.os.pasting.inbox.try_recv() {
             pasted.added.iter().for_each(|entries| self.tree_added(entries));
+            pasted.added.iter().filter_map(|entries| entries.first()).for_each(|entry| self.note_user_move(&entry.path));
             let paths: Vec<String> = pasted.added.iter().filter_map(|entries| entries.first()).map(|entry| entry.path.clone()).collect();
             self.set_status(match (pasted.error, paths.as_slice()) {
                 (Some(error), _) => format!("Could not paste everything: {error}"),

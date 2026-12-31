@@ -3,7 +3,9 @@
 use crate::cpp_build::CLANGD;
 use crate::ide::Ide;
 use crate::run::Location;
-use aide_lsp::{CompletionItem, Diagnostic, DiagnosticSeverity, FileEdits, LanguageServer, LspEvent, LspLocation, LspPosition, Outbox, Request, SymbolInfo};
+use aide_lsp::{
+    CompletionItem, Diagnostic, DiagnosticSeverity, FileEdits, LanguageServer, LspEvent, LspLocation, LspPosition, Outbox, Pending, Request, SymbolInfo,
+};
 use aide_process::{CommandSpec, JsonStream, StreamEvent};
 use aide_runner::{Problem, Severity};
 use aide_text::{Edit, EditSelections, Rope, RopeExt, Transaction};
@@ -87,6 +89,8 @@ pub struct LspState {
     pub workspace_symbols: Vec<SymbolInfo>,
     /// Formatting requests after which the file is saved.
     pub(crate) save_after: BTreeSet<(String, u64)>,
+    /// Those made for some lines of a file only.
+    pub(crate) format_lines: crate::format_lines::FormatRequests,
     /// Where the pending rename prompt applies.
     pub rename_at: Option<(String, LspPosition)>,
     /// Requests made by tools: their answers are kept for the waiting tool.
@@ -123,6 +127,7 @@ impl Default for LspState {
             signature: None,
             workspace_symbols: Vec::new(),
             save_after: BTreeSet::new(),
+            format_lines: Default::default(),
             rename_at: None,
             tool_requests: BTreeSet::new(),
             tool_results: BTreeMap::new(),
@@ -152,6 +157,11 @@ impl LspState {
 
     fn session_mut(&mut self, language: &str) -> Option<&mut Session> {
         self.sessions.get_mut(self.shared.get(language).map_or(language, String::as_str))
+    }
+
+    /// Whether no file was edited since the request about it was sent.
+    pub(crate) fn is_current(&self, pending: &Pending) -> bool {
+        self.sessions.values().all(|session| session.server.is_current(pending))
     }
 
     pub fn is_ready(&self, language: &str) -> bool {
@@ -294,7 +304,7 @@ impl Ide {
                 waker();
             }),
         ));
-        let server = LanguageServer::new(Box::new(StreamOutbox(stream.clone())), root.as_deref(), std::process::id());
+        let server = LanguageServer::with_options(Box::new(StreamOutbox(stream.clone())), root.as_deref(), std::process::id(), self.server_options(&command));
         self.set_status(format!("Starting {command}…"));
         self.lsp.sessions.insert(language.to_string(), Session { server, stream, command, generation });
     }
@@ -409,7 +419,7 @@ impl Ide {
         let document = self.editors.document(index)?;
         let (path, language) = (document.path.clone()?, document.language.clone()?);
         let host = self.lsp.host_of(&language).to_string();
-        let session = self.lsp.sessions.get_mut(&host).filter(|session| session.server.is_ready())?;
+        let session = self.lsp.sessions.get_mut(&host).filter(|session| session.server.is_ready() && !session.server.is_behind(request, &path))?;
         let key = (host, session.server.request(request, &path, params));
 
         if from_tool {
@@ -419,10 +429,20 @@ impl Ide {
         Some(key)
     }
 
+    /// Why no server took a request about the active file.
+    pub(crate) fn why_no_answer(&self) -> &'static str {
+        let language = self.editors.active_document().and_then(|document| document.language.as_deref());
+
+        match language.is_some_and(|language| self.lsp.is_ready(language)) {
+            true => "The language server is still loading the project: try again in a moment",
+            false => "No language server is ready for this file",
+        }
+    }
+
     /// Asks the server of `language` something that is about no tab.
     pub(crate) fn ask_server(&mut self, language: &str, request: Request, (path, params): (&str, Value)) -> Option<u64> {
         self.lsp_sync();
-        let session = self.lsp.session_mut(language).filter(|session| session.server.is_ready())?;
+        let session = self.lsp.session_mut(language).filter(|session| session.server.is_ready() && !session.server.is_behind(request, path))?;
         Some(session.server.request(request, path, params))
     }
 
@@ -499,6 +519,10 @@ impl Ide {
 
         if key.as_ref().is_some_and(|key| self.lens_event(key, &event)) {
             return;
+        }
+
+        if let Some(asked) = key.as_ref().and_then(|key| self.lsp.format_lines.remove(key)) {
+            return self.finish_format_lines(event, &asked);
         }
 
         let save_after = key.as_ref().is_some_and(|key| self.lsp.save_after.remove(key));

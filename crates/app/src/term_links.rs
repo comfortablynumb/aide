@@ -49,10 +49,11 @@ fn split_place(text: &str) -> Option<(&str, usize, usize)> {
 impl Ide {
     /// A path as a program wrote it: absolute, from the project folder,
     /// or the end of the path of exactly one file.
-    fn written_path(&self, path: &str) -> Option<String> {
+    fn written_path(&self, path: &str, place: TermPlace) -> Option<String> {
         let path = path.replace('\\', "/");
         let workspace = self.workspace.as_ref();
-        let direct = workspace.map(|workspace| format!("{}/{path}", workspace.root)).into_iter().chain([path.clone()]);
+        let root = if place == TermPlace::Agent { self.agent_home() } else { workspace.map(|workspace| workspace.root.clone()) };
+        let direct = root.map(|root| format!("{root}/{path}")).into_iter().chain([path.clone()]);
 
         if let Some(found) = direct.map(|path| aide_workspace::normalize_path(&path)).find(|path| path.contains('/') && self.services.fs.is_file(path)) {
             return Some(found);
@@ -105,7 +106,7 @@ impl Ide {
             true => Goal::Page(text.to_string()),
             false => {
                 let (path, line, column) = split_place(text)?;
-                Goal::File(Location { path: self.written_path(path)?, line, column })
+                Goal::File(Location { path: self.written_path(path, place)?, line, column })
             }
         };
         Some(TermLink { place, line, columns, goal })

@@ -2,6 +2,7 @@
 //! The binary in `main.rs` only wires services together and starts a host.
 
 mod agent;
+mod agent_changes;
 mod agent_page;
 mod agent_review;
 mod agent_term;
@@ -12,6 +13,7 @@ mod assist;
 mod bookmarks;
 mod c_code;
 mod calls;
+mod check_on_save;
 pub mod cli;
 mod clips;
 mod close;
@@ -34,6 +36,7 @@ mod fileops;
 mod find;
 mod find_files;
 mod form;
+mod format_lines;
 pub mod git;
 mod hints;
 mod history;
@@ -124,6 +127,7 @@ mod unsaved;
 mod updates;
 mod util;
 mod vcs;
+mod worktrees;
 
 pub use error::IdeError;
 pub use host::{run_windowed, HeadlessHost, WindowHost};

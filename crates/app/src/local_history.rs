@@ -169,6 +169,10 @@ impl Ide {
     /// Keeps the text the file `path` has on disk; to be called right
     /// before something else is written there.
     pub(crate) fn keep_version(&mut self, path: &str, reason: Reason) {
+        if reason != Reason::Agent {
+            self.note_user_edit(path);
+        }
+
         if self.history_home().is_none() || !self.services.fs.stat(path).is_ok_and(|stat| (1..=MAX_BYTES as u64).contains(&stat.len)) {
             return;
         }

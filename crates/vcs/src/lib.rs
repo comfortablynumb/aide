@@ -14,6 +14,7 @@ mod stash;
 mod status;
 mod tags;
 mod tree;
+mod worktree;
 
 pub use change::{changes, take_lines, touches, Change, Versions};
 pub use commands::{amend_args, blame_args, checkout_args, commit_args, diff_args, log_args, DiffTarget, STATUS_ARGS};
@@ -29,3 +30,4 @@ pub use stash::{parse_stashes, stash_args, stash_use_args, Operation, Stash, Sta
 pub use status::{parse_status, FileState, Status, StatusEntry};
 pub use tags::{parse_tags, tag_args, tag_use_args, Tag, TagUse, TAG_LIST};
 pub use tree::{change_tree, paths_of, ChangeNode, ChangeRow, Check};
+pub use worktree::{parse_worktrees, worktree_add_args, worktree_folder, Worktree, WORKTREE_LIST};

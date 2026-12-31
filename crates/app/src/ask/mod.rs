@@ -161,6 +161,8 @@ impl Ide {
     /// it. Before an agent is chosen it waits in the message field.
     fn hand_to_agent(&mut self, question: &str) -> Result<(), String> {
         self.show_agent_page();
+        // What is asked about is in the project folder.
+        self.switch_agent(0)?;
 
         if self.agent.term.is_running() {
             self.agent.term.waiting = Some(append(self.agent.term.waiting.as_deref().unwrap_or_default(), question));

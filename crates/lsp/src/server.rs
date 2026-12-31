@@ -4,7 +4,7 @@ use crate::types::{
 use crate::{params, parse};
 use aide_text::Change;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Where the client's messages go (the server's standard input).
 pub trait Outbox {
@@ -50,6 +50,12 @@ pub enum Request {
 }
 
 impl Request {
+    /// Whether the answer is a change of text: one that was made for an
+    /// older text would garble the file.
+    fn changes_text(self) -> bool {
+        matches!(self, Request::Formatting | Request::Rename | Request::RenameFiles | Request::CodeAction | Request::OrganizeImports | Request::ExecuteCommand)
+    }
+
     fn method(self) -> &'static str {
         match self {
             Request::Completion => "textDocument/completion",
@@ -188,6 +194,11 @@ pub struct LanguageServer {
     queued: Vec<Value>,
     pending: BTreeMap<u64, Pending>,
     open: BTreeMap<String, u64>,
+    /// The server loads the project. rust-analyzer goes on answering
+    /// meanwhile, for the text from before the last edits.
+    loading: bool,
+    /// Files with edits that it has not looked at.
+    behind: BTreeSet<String>,
     trigger_characters: Vec<String>,
     /// Token type names of the server's semantic token legend.
     token_legend: Vec<String>,
@@ -196,6 +207,11 @@ pub struct LanguageServer {
 impl LanguageServer {
     /// Starts the handshake by sending `initialize`.
     pub fn new(outbox: Box<dyn Outbox>, root: Option<&str>, process_id: u32) -> Self {
+        Self::with_options(outbox, root, process_id, Value::Null)
+    }
+
+    /// The same, with options only this server knows.
+    pub fn with_options(outbox: Box<dyn Outbox>, root: Option<&str>, process_id: u32, options: Value) -> Self {
         let server = Self {
             outbox,
             next_id: 2,
@@ -205,10 +221,18 @@ impl LanguageServer {
             queued: Vec::new(),
             pending: BTreeMap::new(),
             open: BTreeMap::new(),
+            loading: true,
+            behind: BTreeSet::new(),
             trigger_characters: Vec::new(),
             token_legend: Vec::new(),
         };
-        server.outbox.send(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params::initialize(root, process_id) }));
+        let mut params = params::initialize(root, process_id);
+
+        if !options.is_null() {
+            params["initializationOptions"] = options;
+        }
+
+        server.outbox.send(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params }));
         server
     }
 
@@ -251,11 +275,36 @@ impl LanguageServer {
         };
         *version += 1;
         let version = *version;
+
+        if self.loading {
+            self.behind.insert(path.to_string());
+        }
+
         let params = match self.incremental && self.ready {
             true => params::did_change_incremental(path, version, changes),
             false => params::did_change_full(path, version, &full_text()),
         };
         self.notify("textDocument/didChange", params);
+    }
+
+    /// Whether the answer to a request about `path` would change text that
+    /// the server does not know yet. Other files count for all but
+    /// formatting.
+    pub fn is_behind(&self, request: Request, path: &str) -> bool {
+        request.changes_text() && if request == Request::Formatting { self.behind.contains(path) } else { !self.behind.is_empty() }
+    }
+
+    /// Whether the text of a file is still what the request was made for.
+    pub fn is_current(&self, pending: &Pending) -> bool {
+        self.open.get(&pending.path).is_none_or(|version| *version == pending.version)
+    }
+
+    fn set_loading(&mut self, loading: bool) {
+        self.loading = loading;
+
+        if !loading {
+            self.behind.clear();
+        }
     }
 
     pub fn did_save(&mut self, path: &str) {
@@ -317,6 +366,10 @@ impl LanguageServer {
     fn notification(&mut self, method: &str, params: &Value) -> Vec<LspEvent> {
         match method {
             "$/progress" if params.get("value").and_then(|value| value.get("kind")).and_then(Value::as_str) == Some("end") => vec![LspEvent::WorkDone],
+            "experimental/serverStatus" => {
+                self.set_loading(params.get("quiescent").and_then(Value::as_bool) == Some(false));
+                Vec::new()
+            }
             "textDocument/publishDiagnostics" => parse::diagnostics(params).map(|(path, items)| LspEvent::Diagnostics { path, items }).into_iter().collect(),
             "window/showMessage" | "window/logMessage" => {
                 let text = params.get("message").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -359,6 +412,9 @@ impl LanguageServer {
         self.trigger_characters = triggers.into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
         let legend = capabilities.get("semanticTokensProvider").and_then(|provider| provider.get("legend")?.get("tokenTypes")?.as_array());
         self.token_legend = legend.into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+        // The one server that tells when it is done.
+        let name = result.get("serverInfo").and_then(|info| info.get("name")).and_then(Value::as_str);
+        self.set_loading(name == Some("rust-analyzer"));
         self.ready = true;
         self.outbox.send(json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
 
@@ -427,6 +483,39 @@ mod tests {
         let events = server.handle(&json!({ "jsonrpc": "2.0", "id": 1, "result": { "capabilities": capabilities } }));
         assert_eq!(events, [LspEvent::Ready]);
         (server, sent)
+    }
+
+    #[test]
+    fn a_server_that_loads_the_project_is_behind_after_an_edit() {
+        let mut server = LanguageServer::new(Box::new(Sent::default()), Some("/w"), 7);
+        server.did_open("/w/a.rs", "rust", "int x;");
+        server.did_open("/w/b.rs", "rust", "");
+        server.handle(&json!({ "id": 1, "result": { "serverInfo": { "name": "rust-analyzer" } } }));
+        assert!(!server.is_behind(Request::Formatting, "/w/a.rs"), "it read the file as it is");
+        server.did_change("/w/a.rs", &[change()], String::new);
+        assert!(server.is_behind(Request::Formatting, "/w/a.rs") && !server.is_behind(Request::Formatting, "/w/b.rs"));
+        assert!(server.is_behind(Request::Rename, "/w/b.rs"), "a rename changes other files too");
+        assert!(!server.is_behind(Request::Hover, "/w/a.rs"));
+        server.handle(&json!({ "method": "experimental/serverStatus", "params": { "health": "ok", "quiescent": true } }));
+        server.did_change("/w/a.rs", &[change()], String::new);
+        assert!(!server.is_behind(Request::Formatting, "/w/a.rs"));
+    }
+
+    #[test]
+    fn an_answer_for_an_older_text_is_told_apart() {
+        let (mut server, _) = started(json!(2));
+        let id = server.request(Request::Formatting, "/w/a.c", json!({}));
+        let pending = server.pending[&id].clone();
+        assert!(server.is_current(&pending));
+        server.did_change("/w/a.c", &[change()], String::new);
+        assert!(!server.is_current(&pending));
+    }
+
+    #[test]
+    fn other_servers_are_never_behind() {
+        let (mut server, _) = started(json!(2));
+        server.did_change("/w/a.c", &[change()], String::new);
+        assert!(!server.is_behind(Request::Formatting, "/w/a.c"));
     }
 
     fn change() -> Change {

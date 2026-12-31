@@ -64,6 +64,8 @@ fn register_commands(registry: &mut Registry<Ide>) {
     command(registry, "editor.complete", "Basic Code Completion", Ide::request_completion);
     command(registry, "editor.quick_documentation", "Quick Documentation", Ide::request_hover);
     command(registry, "editor.reformat", "Reformat Code", Ide::reformat);
+    command(registry, "editor.reformat_selection", "Reformat Selected Lines", Ide::reformat_selection);
+    command(registry, "editor.reformat_changed", "Reformat Changed Lines", Ide::reformat_changed);
     command(registry, "refactor.organize_imports", "Organize Imports", Ide::organize_imports);
     command(registry, "nav.go_to_definition", "Go to Declaration or Usages", Ide::go_to_definition);
     command(registry, "nav.go_to_implementation", "Go to Implementation", Ide::go_to_implementation);
@@ -74,6 +76,16 @@ fn register_commands(registry: &mut Registry<Ide>) {
     command(registry, "nav.show_subtypes", "Type Hierarchy: Subtypes", Ide::show_subtypes);
     command(registry, "nav.find_usages", "Find Usages", Ide::find_usages);
     command(registry, "nav.file_structure", "File Structure", Ide::file_structure);
+    let check = "Runs the linter of the active file in the background; what it finds is listed with the other problems.";
+    registry.add(ToolSpec::new("diagnostics.check_file", Level::Execute, check).command("Check File with Its Linter"), |ide: &mut Ide, _: NoArgs| {
+        ide.check_active_file().map_err(ToolError::failed)
+    });
+    let on_save = "Turns the check of files when they are saved on or off, for all projects.";
+    registry.add(ToolSpec::new("diagnostics.toggle_check_on_save", Level::Edit, on_save).command("Toggle Check on Save"), |ide: &mut Ide, _: NoArgs| {
+        let on = ide.toggle_check_on_save().map_err(ToolError::failed)?;
+        ide.set_status(if on { "Files are checked when they are saved" } else { "Files are not checked when they are saved" });
+        Ok(json!({ "on": on }))
+    });
     let restart = ToolSpec::new("lsp.restart", Level::Execute, "Stops every language server and starts fresh ones for the open files.")
         .command("Restart Language Servers");
     registry.add(restart, |ide: &mut Ide, _: NoArgs| {
@@ -148,7 +160,8 @@ pub(super) fn ask(ide: &mut Ide, query: Query) -> Result<Outcome<Ide>, ToolError
 
         if ide.lsp.is_ready(&language) {
             sent = ide.lsp_request(query.index, query.request, query.params.clone(), true);
-            return sent.is_none().then(|| Err(ToolError::failed("the language server refused the request")));
+            let over = ide.services.clock.now_ms() > deadline || ide.editors.document(query.index).is_none();
+            return (sent.is_none() && over).then(|| Err(ToolError::failed("the language server is still loading the project")));
         }
 
         let starting = ide.lsp.status().iter().any(|(name, _)| *name == ide.lsp.host_of(&language));

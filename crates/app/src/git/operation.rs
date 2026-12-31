@@ -47,6 +47,8 @@ impl GitPick {
 pub struct GitJob {
     /// What it does: `Merge topic`.
     pub running: Option<String>,
+    /// The repositories whose files it changes.
+    pub(crate) folders: Vec<String>,
     /// Commands finished, and how the last one ended.
     pub done: u64,
     pub result: Option<Result<String, String>>,
@@ -65,7 +67,7 @@ fn reason(message: &str) -> &str {
 
 /// Runs git and returns what it printed; on failure on both streams,
 /// since git tells of conflicts on the one and of the rest on the other.
-fn run_job(processes: &dyn ProcessHost, cwd: &str, args: Vec<String>) -> Result<String, String> {
+pub(crate) fn run_job(processes: &dyn ProcessHost, cwd: &str, args: Vec<String>) -> Result<String, String> {
     let captured = processes.capture(&CommandSpec::new("git").args(args).cwd(cwd)).map_err(|error| error.to_string())?;
     let (out, err) = (captured.stdout.trim(), captured.stderr.trim());
 
@@ -86,23 +88,39 @@ fn last_line(output: &str) -> &str {
 impl Ide {
     /// Starts a git command that may take a while.
     pub fn start_git(&mut self, title: &str, args: Vec<String>) -> Result<(), String> {
+        let root = self.workspace.as_ref().map(|workspace| workspace.root.clone()).ok_or("no folder is open")?;
+        let folders = self.vcs.root.iter().filter(|_| crate::agent_changes::changes_files(&args)).cloned().collect();
+        self.start_git_job(title, folders, move |processes| run_job(processes, &root, args))
+    }
+
+    /// The same for more than one command, which change the files of the
+    /// repositories `folders`.
+    pub(crate) fn start_git_job(
+        &mut self,
+        title: &str,
+        folders: Vec<String>,
+        work: impl FnOnce(&dyn ProcessHost) -> Result<String, String> + Send + 'static,
+    ) -> Result<(), String> {
         if let Some(running) = &self.vcs.ui.job.running {
             return Err(format!("git is busy: {running}"));
         }
 
-        let root = self.workspace.as_ref().map(|workspace| workspace.root.clone()).ok_or("no folder is open")?;
         self.services.processes.find_program("git").ok_or("git is not installed")?;
         self.vcs.ui.job.running = Some(title.to_string());
+        self.vcs.ui.job.folders = folders;
         self.set_status(format!("{title}\u{2026}"));
-        self.spawn_git_load(move |processes, _| Loaded::Job(run_job(processes, &root, args)));
+        self.spawn_git_load(move |processes, _| Loaded::Job(work(processes)));
         self.request_redraw();
         Ok(())
     }
 
     /// The command in the background ended: files may be others now.
     pub(crate) fn finish_git(&mut self, result: Result<String, String>) {
+        let title = self.vcs.ui.job.running.take().unwrap_or_default();
+
+        let folders = std::mem::take(&mut self.vcs.ui.job.folders);
+        self.note_for_agents(&folders);
         let job = &mut self.vcs.ui.job;
-        let title = job.running.take().unwrap_or_default();
         job.done += 1;
         let said = match &result {
             Ok(output) => format!("{title}: {}", last_line(output)),
@@ -272,7 +290,9 @@ impl Ide {
             return Err("There is another last commit by now; press Amend again to change that one".to_string());
         }
 
-        let message = format!("{}{}", typed.trim(), &last[subject(last).len()..]);
+        // More than one line is the whole message.
+        let rest = if typed.trim().contains('\n') { "" } else { &last[subject(last).len()..] };
+        let message = format!("{}{rest}", typed.trim());
         self.vcs_amend((message != last).then_some(message.as_str())).map(|_| ())
     }
 
@@ -301,8 +321,9 @@ pub(super) mod test_support {
     use std::sync::Arc;
 
     pub fn ide(rules: &[(&str, MockRun)], files: &[(&str, &str)]) -> (Ide, Arc<MockProcessHost>) {
-        let base = MockProcessHost::new().installed("git").on("git rev-parse", MockRun::ok("/w\n/w/.git\n")).on("git diff", MockRun::ok(""));
-        let git = Arc::new(rules.iter().fold(base, |git, (command, run)| git.on(command, run.clone())));
+        let base = MockProcessHost::new().installed("git").on("git rev-parse", MockRun::ok("/w\n/w/.git\n"));
+        let git = rules.iter().fold(base, |git, (command, run)| git.on(command, run.clone()));
+        let git = Arc::new(git.on("git diff", MockRun::ok("")));
         let fs = files.iter().fold(MemoryFs::new().with_file("/w/a.txt", "one\n"), |fs, (path, text)| fs.with_file(path, text));
         let mut services = test_services_with(fs, MockProcessHost::new());
         services.processes = git.clone();

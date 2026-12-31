@@ -4,7 +4,7 @@
 use super::compare::Sides;
 use super::git::{paint_check, paint_text_button, TextButton, CHECK};
 use super::painter::Painter;
-use crate::git::GitPane;
+use crate::git::{GitPane, GitTab};
 use crate::ide::Ide;
 use crate::target::Target;
 use aide_ui::{Color, Point, Rect, TextSpan};
@@ -59,9 +59,33 @@ pub(super) fn paint(ide: &Ide, painter: &mut Painter) {
         paint_row(painter, place, (row, columns));
 
         if let Ok(change) = ui.diff.starts.binary_search(&(ui.content_scroll + slot)) {
-            paint_change_buttons(painter, place, (change, ui.diff.staged.get(change).copied()));
+            paint_buttons(ide, painter, place, change);
         }
     }
+}
+
+/// What can be done with a change, at the end of its first line.
+fn paint_buttons(ide: &Ide, painter: &mut Painter, row: Rect, change: usize) {
+    match ide.vcs.ui.tab {
+        GitTab::Agent => paint_agent_change_buttons(painter, row, change),
+        _ => paint_change_buttons(painter, row, (change, ide.vcs.ui.diff.staged.get(change).copied())),
+    }
+}
+
+/// Keep and Undo for a change of the agent.
+fn paint_agent_change_buttons(painter: &mut Painter, row: Rect, change: usize) {
+    if row.h < CHECK {
+        return;
+    }
+
+    let (keep, undo) = (painter.ui_width("Keep") + 16.0, painter.ui_width("Undo") + 16.0);
+    let area = Rect::new(row.right() - keep - undo - 6.0, row.y, keep + undo, row.h).intersect(&row);
+    painter.fill(area, painter.theme.popup_bg);
+    let (left, right) = (Rect::new(area.x, area.y, keep, area.h).intersect(&row), Rect::new(area.x + keep, area.y, undo, area.h).intersect(&row));
+    painter.ui_text_centered(left, "Keep", painter.theme.success);
+    painter.widget(left, Target::AgentKeepChange(change), "button", &format!("Keep change {}", change + 1));
+    painter.ui_text_centered(right, "Undo", painter.theme.error);
+    painter.widget(right, Target::AgentUndoChange(change), "button", &format!("Undo change {}", change + 1));
 }
 
 /// The last commit on the left, the file on the right.
@@ -77,7 +101,7 @@ fn paint_sides(ide: &Ide, painter: &mut Painter, area: Rect) {
             break;
         }
 
-        paint_change_buttons(painter, Rect::new(area.x, y, area.w, line).intersect(&area), (change, diff.staged.get(change).copied()));
+        paint_buttons(ide, painter, Rect::new(area.x, y, area.w, line).intersect(&area), change);
     }
 }
 

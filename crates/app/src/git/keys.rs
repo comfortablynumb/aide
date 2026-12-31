@@ -37,12 +37,13 @@ impl Ide {
 
     fn git_message_key(&mut self, press: &KeyPress) -> bool {
         match (press.key, press.modifiers.is_command()) {
+            (Key::Enter, _) if press.modifiers.shift => self.vcs.ui.message.insert("\n"),
             (Key::Enter, _) => {
                 let done = self.commit_typed();
                 self.status_of(done);
             }
             (Key::Escape, _) => self.vcs.ui.typing = false,
-            (Key::Up, false) => {
+            (Key::Up, false) if !self.vcs.ui.message.contains('\n') => {
                 self.vcs.ui.typing = false;
                 self.move_git_selection(-1);
             }
@@ -63,7 +64,7 @@ impl Ide {
             Key::Home => self.vcs.ui.content_scroll = 0,
             Key::End => self.vcs.ui.content_scroll = usize::MAX,
             Key::Tab => self.vcs.ui.pane = GitPane::List,
-            Key::Left | Key::Right if !self.vcs.ui.diff.sides.is_empty() && self.vcs.ui.tab == GitTab::Changes => {
+            Key::Left | Key::Right if !self.vcs.ui.diff.sides.is_empty() && self.vcs.ui.tab.has_diff() => {
                 let column = &mut self.vcs.ui.content_column;
                 *column = column.saturating_add_signed(if press.key == Key::Right { COLUMN_STEP } else { -COLUMN_STEP });
             }
@@ -74,7 +75,8 @@ impl Ide {
     }
 
     fn git_list_key(&mut self, press: &KeyPress) -> bool {
-        let changes = self.vcs.ui.tab == GitTab::Changes;
+        let changes = self.vcs.ui.tab.has_diff();
+        let commits = self.vcs.ui.tab == GitTab::Changes;
 
         match (press.key, &press.text) {
             (Key::Up, _) => self.move_git_selection(-1),
@@ -84,14 +86,14 @@ impl Ide {
             (Key::Tab, _) => self.vcs.ui.pane = GitPane::Content,
             (Key::Left, _) if changes => self.open_selected_git_row(false),
             (Key::Right, _) if changes => self.open_selected_git_row(true),
-            (Key::Space, _) if changes => self.toggle_selected_git_check(),
+            (Key::Space, _) if commits => self.toggle_selected_git_check(),
             (Key::Enter, _) if changes => {
                 if let Some(row) = self.selected_git_row() {
                     self.activate_git_row(&row);
                 }
             }
             (Key::Escape | Key::Enter | Key::Left | Key::Right | Key::Space | Key::Delete | Key::Backspace, _) => return false,
-            (_, Some(text)) if changes => {
+            (_, Some(text)) if commits => {
                 self.vcs.ui.typing = true;
                 self.vcs.ui.message.insert(text);
             }

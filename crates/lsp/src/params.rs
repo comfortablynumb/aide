@@ -42,6 +42,7 @@ pub fn initialize(root: Option<&str>, process_id: u32) -> Value {
                 "codeAction": { "codeActionLiteralSupport": { "codeActionKind": { "valueSet": ["quickfix", "refactor", "source"] } } },
             },
             "window": { "workDoneProgress": true },
+            "experimental": { "serverStatusNotification": true },
             "workspace": {
                 "workspaceFolders": true,
                 "applyEdit": true,

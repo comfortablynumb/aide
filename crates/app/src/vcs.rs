@@ -44,6 +44,8 @@ pub struct VcsState {
     pub refreshes: u64,
     /// The Git tool window.
     pub ui: crate::git::GitUi,
+    /// The agents that work in other worktrees, behind the one in front.
+    pub crew: crate::worktrees::Crew,
     generation: u64,
     inbox: Receiver<(u64, Option<Snapshot>)>,
     outbox: Sender<(u64, Option<Snapshot>)>,
@@ -61,6 +63,7 @@ impl Default for VcsState {
             view: GitView::Changes,
             refreshes: 0,
             ui: crate::git::GitUi::default(),
+            crew: Default::default(),
             generation: 0,
             inbox,
             outbox,
@@ -135,6 +138,7 @@ impl Ide {
     /// Runs a git command that changes the repository, then refreshes.
     pub fn git_change(&mut self, args: &[String]) -> Result<String, String> {
         let output = self.git(args);
+        self.note_git_command(args);
         self.reload_clean_tabs();
         self.vcs_refresh();
         output

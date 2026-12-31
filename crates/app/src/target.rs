@@ -130,6 +130,9 @@ pub enum Target {
     /// Beside a change of the diff: into the next commit, or undone.
     GitStageChange(usize),
     GitRollbackChange(usize),
+    /// The same for a change of the agent.
+    AgentKeepChange(usize),
+    AgentUndoChange(usize),
     GitMessage,
     GitSplitter,
     GitPane(crate::git::GitPane),
@@ -137,6 +140,9 @@ pub enum Target {
     /// row that can be clicked, the message field, an agent to choose.
     AgentTab,
     AgentArea,
+    /// One of several agents, and what can be done with its worktree.
+    AgentMember(usize),
+    AgentWorktree,
     /// The Terminal tool window: a tab (`None` is Commands), its close
     /// button, and the terminal itself.
     TermTab(Option<usize>),
@@ -199,13 +205,14 @@ impl Target {
     /// Whether the target is a part of the Git tool window.
     pub fn is_git(&self) -> bool {
         let row = matches!(self, Target::GitRow(_) | Target::GitArrow(_) | Target::GitCheck(_) | Target::GitCommitRow(_) | Target::GitPlanStep(_));
-        let change = matches!(self, Target::GitStageChange(_) | Target::GitRollbackChange(_));
+        let change = matches!(self, Target::GitStageChange(_) | Target::GitRollbackChange(_) | Target::AgentKeepChange(_) | Target::AgentUndoChange(_));
         row || change || matches!(self, Target::GitTab(_) | Target::GitMessage | Target::GitSplitter | Target::GitPane(_))
     }
 
     /// Whether the target is the Agent tab or a part of its page.
     pub fn is_agent(&self) -> bool {
-        matches!(self, Target::AgentTab | Target::AgentArea | Target::AgentRow(_) | Target::AgentInput | Target::AgentChoice(_))
+        let page = matches!(self, Target::AgentTab | Target::AgentArea | Target::AgentRow(_) | Target::AgentInput | Target::AgentChoice(_));
+        page || matches!(self, Target::AgentMember(_) | Target::AgentWorktree)
     }
 
     /// Whether the target is a part of a form dialog.

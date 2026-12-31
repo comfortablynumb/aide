@@ -9,6 +9,7 @@ use crate::fields::FieldId;
 use crate::ide::{Focus, Ide};
 use crate::panels::{PanelLine, Tone};
 use crate::target::Target;
+use crate::worktrees::Member;
 use aide_ui::{Color, Point, Rect, TextSpan};
 
 const PADDING: f32 = 12.0;
@@ -57,14 +58,96 @@ fn paint_header(ide: &Ide, painter: &mut Painter, header: Rect) {
         (true, true, false) => ("ready", theme.success),
     };
     painter.ui_text(header, x, status, color);
-    painter.scene.node("agent-status", status, Rect::new(x, header.y, painter.ui_width(status), header.h));
+    let width = painter.ui_width(status);
+    painter.scene.node("agent-status", status, Rect::new(x, header.y, width, header.h));
+    let right = paint_header_buttons(ide, painter, header);
+    let left = x + width + 2.0 * PADDING;
+    paint_crew(ide, painter, Rect::new(left, header.y, (right - left - PADDING).max(0.0), header.h));
+}
+
+fn member_label(member: &Member) -> String {
+    let state = match (member.wants_attention, member.busy) {
+        (true, _) => " \u{25CF}",
+        (false, true) => " \u{2026}",
+        (false, false) => "",
+    };
+    let changed = if member.changed > 0 { format!(" ({})", member.changed) } else { String::new() };
+    format!("{}{changed}{state}", crate::util::truncate(&member.label, 28))
+}
+
+/// The agents of the window, when there is more than one.
+fn paint_crew(ide: &Ide, painter: &mut Painter, area: Rect) {
+    let crew = ide.crew();
+    let mut x = area.x;
+
+    // The one in front goes first when there is no room for all.
+    let widths: f32 = crew.iter().map(|member| painter.ui_width(&member_label(member)) + 2.0 * PADDING + 4.0).sum();
+    let shown = |member: &&Member| crew.len() > 1 && (widths <= area.w || member.in_front);
+
+    for member in crew.iter().filter(shown).chain(crew.iter().filter(|member| !shown(member) && crew.len() > 1)) {
+        let label = member_label(member);
+        let width = painter.ui_width(&label) + 2.0 * PADDING;
+
+        if x + width > area.right() {
+            break;
+        }
+
+        let place = Rect::new(x, area.y + 4.0, width, area.h - 9.0);
+
+        if member.in_front {
+            painter.fill(place, painter.theme.selection);
+        }
+
+        let color = match (member.wants_attention, member.running) {
+            (true, _) => painter.theme.warning,
+            (false, true) => painter.theme.text,
+            (false, false) => painter.theme.text_dim,
+        };
+        painter.ui_text_centered(place, &label, color);
+        painter.widget(place, Target::AgentMember(member.number), "tab", &label);
+        x += width + 4.0;
+    }
+}
+
+/// The buttons at the right end; returns where they start.
+fn paint_header_buttons(ide: &Ide, painter: &mut Painter, header: Rect) -> f32 {
+    let (agent, theme) = (&ide.agent, painter.theme);
+    let shown = agent.is_running() || agent.term.session.is_some();
     let buttons = [("\u{21BB} New session", "agent.restart", theme.text), ("\u{25A0} Stop", "agent.stop", theme.error)];
     let mut right = header.right() - PADDING;
+    let count = agent.changes.len();
+    // The row of agents tells the number when there is one.
+    let review = match agent.home.is_some() {
+        true => "Review".to_string(),
+        false => format!("Review {}", crate::util::count_of(count, "changed file", "s")),
+    };
 
-    for button in buttons.into_iter().rev().filter(|_| agent.is_running() || terminal.is_some()) {
+    for button in buttons.into_iter().rev().filter(|_| shown) {
         right -= painter.ui_width(button.0) + 2.0 * PADDING;
         header_button(painter, Point::new(right, header.y), header.h, button);
     }
+
+    if count > 0 {
+        right -= painter.ui_width(&review) + 2.0 * PADDING;
+        header_button(painter, Point::new(right, header.y), header.h, (&review, "agent.review_changes", theme.accent));
+    }
+
+    if ide.vcs.root.is_some() {
+        let label = "+ Worktree";
+        right -= painter.ui_width(label) + 2.0 * PADDING;
+        header_button(painter, Point::new(right, header.y), header.h, (label, "agent.new_worktree_prompt", theme.text));
+    }
+
+    if agent.home.is_some() {
+        let label = "Worktree \u{25BE}";
+        let width = painter.ui_width(label) + 2.0 * PADDING;
+        right -= width;
+        let area = Rect::new(right, header.y + 4.0, width, header.h - 9.0);
+        painter.ui_text_centered(area, label, theme.text);
+        painter.widget(area, Target::AgentWorktree, "button", label);
+    }
+
+    right
 }
 
 fn tone_color(painter: &Painter, tone: Tone) -> Color {

@@ -81,6 +81,12 @@ pub struct AgentState {
     pub chosen: Option<crate::agents::AgentRun>,
     /// The agent's own program in a terminal, instead of a conversation.
     pub term: crate::agent_term::TermState,
+    /// What the agent changed since it was looked at last.
+    pub changes: crate::agent_changes::AgentChanges,
+    /// Tells the agents of the window apart; 0 is the first one.
+    pub number: usize,
+    /// The worktree it works in, instead of the project folder.
+    pub home: Option<crate::worktrees::Home>,
     generation: u64,
     inbox: Receiver<(u64, StreamEvent)>,
     outbox: Arc<Mutex<Sender<(u64, StreamEvent)>>>,
@@ -103,6 +109,9 @@ impl Default for AgentState {
             page: Default::default(),
             chosen: None,
             term: Default::default(),
+            changes: Default::default(),
+            number: 0,
+            home: None,
             generation: 0,
             inbox,
             outbox: Arc::new(Mutex::new(outbox)),
@@ -242,6 +251,7 @@ impl Ide {
         }
 
         let run = self.agent_run();
+        self.watch_agent_changes();
 
         if let Some(run) = run.as_ref().filter(|run| run.terminal) {
             return self.start_agent_terminal(&run.command);
@@ -251,7 +261,7 @@ impl Ide {
         let Some([program, args @ ..]) = command.as_deref() else {
             return Err("no agent is chosen: pick one in the Agent tab, or set `command` under [agent] in settings.toml".to_string());
         };
-        let root = self.workspace.as_ref().map(|workspace| workspace.root.clone()).ok_or("open a folder before starting the agent")?;
+        let root = self.agent_home().ok_or("open a folder before starting the agent")?;
         // The full path lets Windows start launchers such as `npx.cmd`.
         let found = self.services.processes.find_program(program).unwrap_or_else(|| program.clone());
         let mut spec = CommandSpec::new(&found).args(args.iter().cloned());
@@ -398,6 +408,7 @@ impl Ide {
                 self.agent.turns += 1;
                 self.agent.permission = None;
                 self.agent.reviews.clear();
+                self.agent.changes.stale = true;
 
                 if stop_reason != "end_turn" {
                     self.agent.say(Speaker::Info, format!("Turn ended: {stop_reason}"));
@@ -433,8 +444,7 @@ impl Ide {
         }
     }
 
-    /// Normalized `path` if it lies inside the open folder. Agents may
-    /// only change files there.
+    /// Normalized `path` if it lies inside the open folder.
     pub(crate) fn workspace_path(&self, path: &str) -> Result<String, String> {
         let path = self.services.fs.absolute(path);
         let root = self.workspace.as_ref().map(|workspace| workspace.root.as_str()).unwrap_or_default();
@@ -447,7 +457,7 @@ impl Ide {
 
     /// File text for the agent: the editor's unsaved text if the file is open.
     fn agent_read(&mut self, path: &str, line: Option<usize>, limit: Option<usize>) -> Result<String, String> {
-        let path = self.workspace_path(path)?;
+        let path = self.agent_path(path)?;
         let text = match self.rope_of(&path) {
             Some(rope) => rope.to_string(),
             None => self.services.fs.read_to_string(&path).map_err(|error| error.to_string())?,
@@ -464,13 +474,16 @@ impl Ide {
     /// Writes a file for the agent; an open file changes in its editor, as
     /// one undoable edit, and is saved.
     pub(crate) fn agent_write(&mut self, path: &str, content: &str) -> Result<(), String> {
-        let path = self.workspace_path(path)?;
+        let path = self.agent_path(path)?;
         self.keep_version(&path, crate::local_history::Reason::Agent);
 
         if let Some(index) = self.editors.find_path(&path) {
             let end = self.editors.document(index).map_or(0, |document| document.rope().len_chars());
             self.apply_edits_to_tab(index, vec![Edit::new(0, end, content)]).map_err(|error| error.to_string())?;
-            return self.save_tab(index).map_err(|error| error.to_string());
+            self.agent.changes.agent_writes = true;
+            let saved = self.save_tab(index).map_err(|error| error.to_string());
+            self.agent.changes.agent_writes = false;
+            return saved;
         }
 
         self.services.fs.write(&path, content.as_bytes()).map_err(|error| error.to_string())

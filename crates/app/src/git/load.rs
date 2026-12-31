@@ -5,7 +5,7 @@ use super::{FileDiff, GitTab, CONTEXT};
 use crate::ide::Ide;
 use crate::panels::PanelLine;
 use crate::vcs::{diff_line, run_git};
-use aide_process::ProcessHost;
+use aide_process::{CommandSpec, ProcessHost};
 use aide_vcs::{changes, diff_rows, parse_log, side_by_side, side_starts, Commit, DiffRow, FileState, LineKind, Versions};
 use aide_workspace::FileSystem;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -20,6 +20,8 @@ pub(crate) enum Loaded {
     Commit(u64, Vec<PanelLine>),
     /// A command that changes the repository ended.
     Job(Result<String, String>),
+    /// An agent wrote a commit message.
+    Draft(u64, Result<String, String>),
 }
 
 /// The channel the answers come back through; an answer is used only
@@ -49,6 +51,24 @@ struct DiffRequest {
     /// States of the index and of the disk, when changes can be staged
     /// one by one.
     parts: Option<(FileState, FileState)>,
+    /// The index to compare with instead of the last commit.
+    index: Option<String>,
+}
+
+impl DiffRequest {
+    /// Runs git on the text the file is compared with.
+    fn git(&self, processes: &dyn ProcessHost, command: [&str; 2]) -> Result<String, String> {
+        let object = format!("{}:{}", if self.index.is_some() { "" } else { "HEAD" }, self.old_path);
+        let mut spec = CommandSpec::new("git").args([command[0], command[1], &object]).cwd(&self.root);
+        spec.env.extend(self.index.iter().map(|index| ("GIT_INDEX_FILE".to_string(), index.clone())));
+        let captured = processes.capture(&spec).map_err(|error| error.to_string())?;
+
+        if captured.success() {
+            Ok(captured.stdout)
+        } else {
+            Err(captured.stderr)
+        }
+    }
 }
 
 const TOO_LARGE: &str = "The file is too large to compare here";
@@ -66,13 +86,12 @@ fn text_of(bytes: &[u8]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(bytes).into_owned())
 }
 
-/// The file on disk and the one in the last commit as texts; a file
+/// The file on disk and the one it is compared with as texts; a file
 /// missing on either side counts as empty. Sizes are asked for first, so
 /// that a large file is not read at all.
 fn texts_of(processes: &dyn ProcessHost, fs: &dyn FileSystem, request: &DiffRequest) -> Result<(String, String), String> {
     let on_disk = format!("{}/{}", request.root, request.path);
-    let old_name = format!("HEAD:{}", request.old_path);
-    let git = |args: [&str; 2]| run_git(processes, &request.root, &[args[0].to_string(), args[1].to_string(), old_name.clone()]);
+    let git = |command: [&str; 2]| request.git(processes, command);
     let old_size = git(["cat-file", "-s"]).ok().and_then(|size| size.trim().parse::<usize>().ok()).unwrap_or(0);
 
     if fs.stat(&on_disk).is_ok_and(|stat| stat.len as usize > MAX_BYTES) || old_size > MAX_BYTES {
@@ -114,7 +133,7 @@ fn load_diff(processes: &dyn ProcessHost, fs: &dyn FileSystem, request: &DiffReq
         Ok((old, new)) => {
             let rows = diff_rows(&old, &new, request.context);
             let count = |kind: LineKind| rows.iter().filter(|row| row.kind == kind).count();
-            let note = rows.is_empty().then(|| "The text of the file is the same as in the last commit".to_string());
+            let note = rows.is_empty().then(|| "The text of the file is the same as before".to_string());
             let sides = if request.sides { side_by_side(&rows) } else { Vec::new() };
             let starts = if request.sides { side_starts(&sides) } else { starts_of(&rows) };
             let changes = changes(&old, &new);
@@ -151,16 +170,17 @@ impl Ide {
     }
 
     fn diff_request(&self) -> Option<DiffRequest> {
-        let root = self.vcs.root.clone()?;
+        let (root, entries) = self.git_listing()?;
+        let index = self.compared_index();
         let path = self.vcs.ui.selected.as_deref()?.strip_prefix("file:")?.to_string();
-        let entry = self.vcs.status.entries.iter().find(|entry| entry.path == path)?;
+        let entry = entries.iter().find(|entry| entry.path == path)?;
         let old_path = entry.renamed_from.clone().unwrap_or_else(|| path.clone());
-        let parts = super::partial::has_parts(entry).then_some((entry.staged, entry.unstaged));
-        Some(DiffRequest { root, path, old_path, context: self.diff_context(), sides: self.git_side_by_side(), parts })
+        let parts = (index.is_none() && super::partial::has_parts(entry)).then_some((entry.staged, entry.unstaged));
+        Some(DiffRequest { root: root.to_string(), index, path, old_path, context: self.diff_context(), sides: self.git_side_by_side(), parts })
     }
 
     /// Unchanged lines around each change in the diff; `None` is all.
-    pub(super) fn diff_context(&self) -> Option<usize> {
+    pub(crate) fn diff_context(&self) -> Option<usize> {
         (!self.vcs.ui.whole_file).then_some(CONTEXT)
     }
 
@@ -225,7 +245,7 @@ impl Ide {
         }
 
         match self.vcs.ui.tab {
-            GitTab::Changes if self.vcs.ui.stale => self.load_git_diff(),
+            GitTab::Changes | GitTab::Agent if self.vcs.ui.stale => self.load_git_diff(),
             GitTab::Log if !self.vcs.ui.log.asked => self.load_git_log(),
             _ => {}
         }
@@ -249,6 +269,7 @@ impl Ide {
                     self.load_git_commit();
                 }
                 Loaded::Job(result) => self.finish_git(result),
+                Loaded::Draft(asked, result) => self.finish_draft(asked, result),
                 Loaded::Diff(..) | Loaded::Commit(..) => {}
             }
 

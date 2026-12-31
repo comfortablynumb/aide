@@ -206,7 +206,7 @@ impl Ide {
 
         match params.and_then(|params| self.lsp_request(index, Request::OrganizeImports, params, false)) {
             Some((_, id)) => self.lsp.imports.organizing = Some((id, version)),
-            None => self.set_status("No language server is ready for this file"),
+            None => self.set_status(self.why_no_answer()),
         }
     }
 

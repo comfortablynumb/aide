@@ -2,6 +2,7 @@
 //! palette entry, the keybinding target and the MCP tool.
 
 mod agent;
+mod agent_changes;
 mod c_code;
 mod compare;
 mod coverage;
@@ -36,6 +37,7 @@ mod vcs;
 mod view;
 mod window;
 mod workspace;
+mod worktrees;
 
 use crate::ide::Ide;
 use aide_tools::{Registry, ToolError};
@@ -74,6 +76,8 @@ pub fn build_registry() -> Registry<Ide> {
     plugins::register(&mut registry);
     project::register(&mut registry);
     agent::register(&mut registry);
+    agent_changes::register(&mut registry);
+    worktrees::register(&mut registry);
     find::register(&mut registry);
     history::register(&mut registry);
     form::register(&mut registry);

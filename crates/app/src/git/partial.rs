@@ -169,6 +169,25 @@ impl Ide {
         Ok((inside, document.buffer().text(), head))
     }
 
+    /// The lines of the active file that differ from the last commit;
+    /// all of them when git does not know the file yet.
+    pub(crate) fn lines_changed_since_commit(&self) -> Result<Vec<std::ops::Range<usize>>, String> {
+        let (_, text, head) = match self.active_against_head() {
+            Ok(texts) => texts,
+            Err(_) if self.active_is_unversioned() => {
+                (String::new(), self.editors.active_document().map(|document| document.buffer().text()).unwrap_or_default(), String::new())
+            }
+            Err(message) => return Err(message),
+        };
+        Ok(changes(&head, &text).into_iter().map(|change| change.new).filter(|lines| !lines.is_empty()).collect())
+    }
+
+    fn active_is_unversioned(&self) -> bool {
+        let path = self.editors.active_document().and_then(|document| document.path.as_deref()).and_then(|path| self.repository_path(path).ok());
+        let fresh = |entry: &StatusEntry| [entry.staged, entry.unstaged].iter().any(|state| matches!(state, FileState::Untracked | FileState::Added));
+        path.is_some_and(|path| self.vcs.status.entries.iter().any(|entry| entry.path == path && fresh(entry)))
+    }
+
     /// Gives the passage at the caret the text of the last commit. The
     /// file is not saved, so that Undo brings the change back.
     pub fn rollback_change_at_caret(&mut self) -> Result<(), String> {

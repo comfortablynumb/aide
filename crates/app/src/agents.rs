@@ -21,14 +21,17 @@ pub struct KnownAgent {
     launch: Launch,
     /// The program whose own interface runs in a terminal, if it has one.
     cli: Option<&'static str>,
+    /// Arguments with which that program answers the question on its
+    /// standard input once, without tools that change anything.
+    once: Option<&'static [&'static str]>,
 }
 
 const fn native(id: &'static str, name: &'static str, program: &'static str, args: &'static [&'static str]) -> KnownAgent {
-    KnownAgent { id, name, launch: Launch::Native { program, args }, cli: None }
+    KnownAgent { id, name, launch: Launch::Native { program, args }, cli: None, once: None }
 }
 
 const fn adapted(id: &'static str, name: &'static str, needs: &'static str, adapter: (&'static str, &'static str)) -> KnownAgent {
-    KnownAgent { id, name, launch: Launch::Adapter { needs, adapter: adapter.0, package: adapter.1 }, cli: Some(needs) }
+    KnownAgent { id, name, launch: Launch::Adapter { needs, adapter: adapter.0, package: adapter.1 }, cli: Some(needs), once: None }
 }
 
 impl KnownAgent {
@@ -37,12 +40,31 @@ impl KnownAgent {
         self.cli = Some(program);
         self
     }
+
+    const fn once(mut self, args: &'static [&'static str]) -> Self {
+        self.once = Some(args);
+        self
+    }
 }
 
 /// Every agent AIDE looks for, in the order they are offered.
 pub const KNOWN: [KnownAgent; 14] = [
-    adapted("claude", "Claude", "claude", ("claude-agent-acp", "@agentclientprotocol/claude-agent-acp")),
-    adapted("codex", "Codex", "codex", ("codex-acp", "@agentclientprotocol/codex-acp")),
+    adapted("claude", "Claude", "claude", ("claude-agent-acp", "@agentclientprotocol/claude-agent-acp")).once(&[
+        "-p",
+        "--tools",
+        "",
+        "--no-session-persistence",
+    ]),
+    adapted("codex", "Codex", "codex", ("codex-acp", "@agentclientprotocol/codex-acp")).once(&[
+        "exec",
+        "--sandbox",
+        "read-only",
+        "--skip-git-repo-check",
+        "--ephemeral",
+        "--color",
+        "never",
+        "-",
+    ]),
     native("gemini", "Gemini CLI", "gemini", &["--acp"]).cli("gemini"),
     native("opencode", "OpenCode", "opencode", &["acp"]).cli("opencode"),
     native("copilot", "GitHub Copilot", "copilot", &["--acp"]).cli("copilot"),
@@ -136,6 +158,16 @@ pub fn detect_terminal(installed: &dyn Fn(&str) -> bool) -> Vec<AgentChoice> {
     KNOWN.iter().filter_map(choice).collect()
 }
 
+/// The command that answers one question: with the agent called
+/// `preferred`, else with the first installed one that can.
+pub fn answering(preferred: &str, installed: &dyn Fn(&str) -> bool) -> Option<Vec<String>> {
+    let command = |agent: &KnownAgent| {
+        let (cli, args) = agent.cli.filter(|cli| installed(cli)).zip(agent.once)?;
+        Some(std::iter::once(cli).chain(args.iter().copied()).map(str::to_string).collect())
+    };
+    KNOWN.iter().find(|agent| agent.name == preferred).and_then(command).or_else(|| KNOWN.iter().find_map(command))
+}
+
 /// Names of the known agents that were not found.
 pub fn missing(installed: &dyn Fn(&str) -> bool) -> Vec<&'static str> {
     KNOWN.iter().filter(|agent| agent.command(installed).is_none()).map(|agent| agent.name).collect()
@@ -188,6 +220,16 @@ mod tests {
         assert_eq!((choices[0].command.join(" ").as_str(), choices[0].terminal, choices[0].title().as_str()), ("claude", true, "Claude \u{2014} terminal"));
         let command = |words: &[&str]| words.iter().map(|word| word.to_string()).collect::<Vec<_>>();
         assert_eq!((name_of(&command(&["claude", "--model", "x"])), name_of(&command(&["C:/bin/codex.exe"]))), ("Claude".to_string(), "Codex".to_string()));
+    }
+
+    #[test]
+    fn a_question_goes_to_the_agent_in_use_or_to_one_that_can_answer() {
+        let program = |preferred: &str, found: &dyn Fn(&str) -> bool| answering(preferred, found).map(|command| command[..2].join(" "));
+        let both = found(&["claude", "codex"]);
+        assert_eq!(program("Codex", &both).as_deref(), Some("codex exec"));
+        assert_eq!(program("Goose", &both).as_deref(), Some("claude -p"));
+        assert_eq!(program("Claude", &found(&["codex", "goose"])).as_deref(), Some("codex exec"));
+        assert_eq!(program("Goose", &found(&["goose"])), None);
     }
 
     #[test]

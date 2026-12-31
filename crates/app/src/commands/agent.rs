@@ -32,7 +32,7 @@ fn status(ide: &Ide, first: usize) -> Value {
     let run = ide.agent_run();
     let name = run.as_ref().map(|run| crate::agents::name_of(&run.command));
     let (command, terminal) = (run.as_ref().map(|run| &run.command), run.as_ref().is_some_and(|run| run.terminal));
-    json!({ "agent": name, "command": command, "terminal": terminal, "running": agent.is_running(), "ready": agent.is_ready(), "busy": agent.is_busy(), "permission": permission, "review": review, "transcript": entries })
+    json!({ "agent": name, "number": agent.number, "folder": ide.agent_home(), "command": command, "terminal": terminal, "running": agent.is_running(), "ready": agent.is_ready(), "busy": agent.is_busy(), "permission": permission, "review": review, "transcript": entries })
 }
 
 #[derive(Deserialize, JsonSchema)]

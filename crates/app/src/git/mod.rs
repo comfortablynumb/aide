@@ -3,6 +3,7 @@
 
 mod actions;
 mod commits;
+mod draft;
 mod ignore;
 mod keys;
 mod load;
@@ -21,11 +22,18 @@ use std::collections::BTreeSet;
 pub use commits::{LogOf, Planning};
 pub(crate) use ignore::unversioned_path;
 pub(crate) use load::Loads;
+pub(crate) use operation::run_job;
 pub use operation::{GitJob, GitPick};
 
 pub const TOOLBAR: f32 = 30.0;
-/// Width of the Commit button beside the message field.
+/// Width of the Commit button.
 pub const COMMIT_WIDTH: f32 = 84.0;
+/// Height of the buttons under the commit message.
+const BUTTONS: f32 = 32.0;
+/// Rows the commit message field grows to.
+const MESSAGE_ROWS: usize = 8;
+/// Room around the message in its field.
+const MESSAGE_PADDING: f32 = 5.0;
 const MIN_LIST: f32 = 200.0;
 const MIN_CONTENT: f32 = 260.0;
 /// Unchanged lines shown around each change.
@@ -38,6 +46,8 @@ pub enum GitTab {
     /// The changed files and the diff of the selected one.
     #[default]
     Changes,
+    /// What the agent changed, to keep or undo.
+    Agent,
     /// The commits and what the selected one changed.
     Log,
     /// Output of a command: an annotation, the history of a file.
@@ -58,8 +68,10 @@ pub struct GitRects {
     pub toolbar: Rect,
     /// The tree of changes, or the commits.
     pub list: Rect,
-    /// The commit message field and the button beside it.
+    /// The commit message field, its text, and the buttons under it.
     pub message: Rect,
+    pub message_text: Rect,
+    pub buttons: Rect,
     pub commit: Rect,
     pub splitter: Rect,
     /// The line over the diff: the file and its counts.
@@ -68,6 +80,13 @@ pub struct GitRects {
     pub content: Rect,
     /// Everything below the toolbar.
     pub body: Rect,
+}
+
+impl GitTab {
+    /// It shows changed files and the diff of the selected one.
+    pub fn has_diff(self) -> bool {
+        matches!(self, GitTab::Changes | GitTab::Agent)
+    }
 }
 
 impl GitRects {
@@ -83,10 +102,21 @@ impl GitRects {
         let widest = (body.w - MIN_CONTENT).max(MIN_LIST);
         let mut list = body.take_left((body.w * share).clamp(MIN_LIST, widest).round());
         let splitter = Rect::new(list.right() - 3.0, list.y, 6.0, list.h);
-        let mut message = if tab == GitTab::Changes { list.take_bottom(row + 10.0) } else { Rect::default() };
-        let commit = message.take_right(COMMIT_WIDTH.min(message.w));
+        let mut buttons = if tab == GitTab::Changes { list.take_bottom(BUTTONS) } else { Rect::default() };
+        let commit = buttons.take_right(COMMIT_WIDTH.min(buttons.w));
         let header = body.take_top(row + 2.0);
-        Self { toolbar, list, message, commit, splitter, header, content: body, body: whole }
+        Self { toolbar, list, buttons, commit, splitter, header, content: body, body: whole, ..Self::default() }
+    }
+
+    /// Gives the commit message the room its text needs, at the end of
+    /// the list; `line` and `cell` are the sizes of a line and a letter.
+    pub fn place_message(&mut self, message: &str, (line, cell): (f32, f32)) {
+        let width = self.list.w - 2.0 * (MESSAGE_PADDING + 6.0);
+        let rows = crate::text_field::wrapped_rows(message, ((width / cell) as usize).max(1)).len().clamp(1, MESSAGE_ROWS);
+        let wanted = rows as f32 * line + 2.0 * MESSAGE_PADDING + 6.0;
+        self.message = self.list.take_bottom(wanted.min(self.list.h));
+        let text = self.message.inset(MESSAGE_PADDING + 6.0);
+        self.message_text = Rect::new(text.x, self.message.y + MESSAGE_PADDING + 3.0, text.w.max(0.0), (self.message.h - 2.0 * MESSAGE_PADDING - 6.0).max(0.0));
     }
 }
 
@@ -186,6 +216,8 @@ pub struct GitUi {
     /// The stash a question about deleting it is open for.
     pub dropping: usize,
     pub job: GitJob,
+    /// The commit message an agent is writing.
+    pub(crate) draft: draft::Draft,
     pub rects: GitRects,
     pub(crate) loads: Loads,
 }
@@ -215,6 +247,7 @@ impl Default for GitUi {
             choices: Vec::new(),
             dropping: 0,
             job: GitJob::default(),
+            draft: Default::default(),
             rects: GitRects::default(),
             loads: Loads::default(),
         }

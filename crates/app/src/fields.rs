@@ -47,7 +47,7 @@ impl FieldId {
 
     /// Fields drawn in the code font, wrapped over several rows.
     fn is_message(self) -> bool {
-        matches!(self, FieldId::AgentMessage | FieldId::Command)
+        matches!(self, FieldId::AgentMessage | FieldId::Command | FieldId::CommitMessage)
     }
 }
 
@@ -104,7 +104,7 @@ impl Ide {
         };
         let clipboard = self.services.clipboard.as_mut();
         let done = match id {
-            FieldId::AgentMessage => field.key(press, clipboard),
+            FieldId::AgentMessage | FieldId::CommitMessage => field.key(press, clipboard),
             // Paths and commands: a break inside them is no separator.
             FieldId::Form(_) => field.line_key(press, clipboard, ""),
             _ => field.line_key(press, clipboard, " "),

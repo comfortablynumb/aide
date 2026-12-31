@@ -51,6 +51,7 @@ pub enum Pref {
     TrimTrailingWhitespace,
     InsertFinalNewline,
     AutoSave,
+    CheckOnSave,
     ReviewAgentEdits,
     Exceptions,
     Theme,
@@ -59,7 +60,7 @@ pub enum Pref {
 }
 
 impl Pref {
-    pub const ALL: [Pref; 23] = [
+    pub const ALL: [Pref; 24] = [
         Pref::Keymap,
         Pref::FontSize,
         Pref::LineNumbers,
@@ -78,6 +79,7 @@ impl Pref {
         Pref::TrimTrailingWhitespace,
         Pref::InsertFinalNewline,
         Pref::AutoSave,
+        Pref::CheckOnSave,
         Pref::ReviewAgentEdits,
         Pref::Exceptions,
         Pref::Theme,
@@ -110,6 +112,9 @@ impl Pref {
             Pref::TrimTrailingWhitespace => ("Saving", "Trim trailing spaces", "Remove spaces at line ends when saving; by default each language decides"),
             Pref::InsertFinalNewline => ("Saving", "End files with a newline", "Add a final line break when saving"),
             Pref::AutoSave => ("Saving", "Save when leaving the window", "Save changed files when you switch to another program"),
+            Pref::CheckOnSave => {
+                ("Saving", "Check on save", "Run the linter of the file (Clippy, go vet, Ruff, ESLint ...) and list what it finds under Problems")
+            }
             Pref::ReviewAgentEdits => ("Agent", "Review agent edits", "Show an agent's file changes as diffs to accept or reject"),
             Pref::Exceptions => ("Debugger", "Stop at panics and exceptions", "Uncaught ones, all of them (also those the program handles), or none"),
             Pref::Theme => ("Appearance", "Theme", "Colours of the whole window: dark, light, or as the system is set"),
@@ -125,7 +130,7 @@ impl Pref {
 
     /// What a setting that was never touched is.
     fn starts_on(self) -> bool {
-        !matches!(self, Pref::ShowWhitespace | Pref::WordWrap | Pref::AutoSave)
+        !matches!(self, Pref::ShowWhitespace | Pref::WordWrap | Pref::AutoSave | Pref::CheckOnSave)
     }
 
     /// Drawn as a value between two arrows instead of an on/off switch.
@@ -198,6 +203,7 @@ fn flag_of(file: &mut SettingsFile, pref: Pref) -> Option<&mut Option<bool>> {
         Pref::FormatOnSave => &mut file.editor.format_on_save,
         Pref::TrimTrailingWhitespace => &mut file.editor.trim_trailing_whitespace,
         Pref::InsertFinalNewline => &mut file.editor.insert_final_newline,
+        Pref::CheckOnSave => &mut file.check.on_save,
         Pref::ReviewAgentEdits => &mut file.agent.review_edits,
         Pref::CheckUpdates => &mut file.updates.check,
         Pref::Keymap | Pref::FontSize | Pref::Exceptions | Pref::Theme | Pref::CodeFont => return None,
@@ -258,6 +264,7 @@ impl Ide {
             Pref::Exceptions => return self.step_exceptions(forward),
             Pref::Theme => return self.step_theme(forward),
             Pref::CodeFont => return self.step_font(forward),
+            Pref::CheckOnSave => return self.toggle_check_on_save().map(|_| ()),
             Pref::FontSize => {
                 let size = self.font_size().round() as i32 + if forward { 1 } else { -1 };
                 self.settings.user.editor.font_size = Some(size.clamp(*FONT_SIZES.start(), *FONT_SIZES.end()) as f32);
@@ -429,12 +436,12 @@ mod tests {
         let mut prefs = Preferences::default();
         assert_eq!(prefs.shown(), [Pref::Keymap]);
         prefs.step(1);
-        assert_eq!((prefs.category, prefs.shown().len()), (1, 17), "Editor shows its three sections");
+        assert_eq!((prefs.category, prefs.shown().len()), (1, 18), "Editor shows its three sections");
         prefs.choose(4);
-        assert_eq!(prefs.shown(), [Pref::FormatOnSave, Pref::TrimTrailingWhitespace, Pref::InsertFinalNewline, Pref::AutoSave]);
+        assert_eq!(prefs.shown(), [Pref::FormatOnSave, Pref::TrimTrailingWhitespace, Pref::InsertFinalNewline, Pref::AutoSave, Pref::CheckOnSave]);
         prefs.in_tree = false;
         prefs.step(5);
-        assert_eq!(prefs.current(), Some(Pref::AutoSave));
+        assert_eq!(prefs.current(), Some(Pref::CheckOnSave));
         assert!(CATEGORIES.iter().all(|category| Pref::ALL.iter().any(|pref| category.sections.contains(&pref.describe().0))));
     }
 

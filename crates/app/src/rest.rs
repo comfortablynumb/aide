@@ -31,7 +31,7 @@ impl Ide {
     /// shows that it is in use: a program running, a debug session, the
     /// agent at work.
     fn works_alone(&self) -> bool {
-        self.run.running.is_some() || self.debug.is_active() || self.agent.is_busy() || !self.pending.is_empty()
+        self.run.running.is_some() || self.debug.is_active() || self.agents().any(|agent| agent.is_busy()) || !self.pending.is_empty()
     }
 
     /// The instance was used: by a key, a click, the wheel or a tool.

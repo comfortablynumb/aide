@@ -65,7 +65,8 @@ fn first_shown(widths: &[f32], (active, room): (Option<usize>, f32)) -> usize {
 /// Returns its width.
 fn paint_agent_tab(ide: &Ide, painter: &mut Painter, bar: Rect) -> f32 {
     let (page, theme) = (&ide.agent.page, painter.theme);
-    let state = match (page.wants_attention, ide.agent.is_busy()) {
+    let (waits, busy) = ide.agents().fold((false, false), |(waits, busy), agent| (waits || agent.page.wants_attention, busy || agent.is_busy()));
+    let state = match (waits, busy) {
         (true, _) => " \u{25CF}",
         (false, true) => " \u{2026}",
         (false, false) => "",
@@ -79,7 +80,7 @@ fn paint_agent_tab(ide: &Ide, painter: &mut Painter, bar: Rect) -> f32 {
         painter.fill(Rect::new(tab.x, tab.bottom() - 2.0, tab.w, 3.0), theme.accent);
     }
 
-    let color = match (page.wants_attention, page.shown) {
+    let color = match (waits, page.shown) {
         (true, _) => theme.warning,
         (false, true) => theme.text,
         (false, false) => theme.accent,

@@ -478,6 +478,7 @@ impl Ide {
 
         self.lsp_sync();
         self.lsp_saved(&path, language.as_deref());
+        self.check_saved(&path);
         self.set_status(format!("Saved {path}{note}"));
         self.save_breakpoints();
         self.custom_configs_saved(&path);
@@ -550,10 +551,10 @@ impl Ide {
         self.drain_run_events();
         laps.lap("tick.run");
         self.drain_lsp_events();
+        self.drain_checks();
         laps.lap("tick.lsp_events");
         self.drain_debug_events();
-        self.drain_agent_events();
-        self.drain_agent_terminal();
+        self.drain_agents();
         self.watch_disk();
         self.drain_find_results();
         laps.lap("tick.debug_agent_find");

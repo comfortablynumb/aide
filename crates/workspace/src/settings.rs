@@ -245,6 +245,11 @@ pub struct AgentSettings {
     /// (default true); false writes them at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_edits: Option<bool>,
+    /// Command that reads a question from its standard input and prints
+    /// the answer; it drafts commit messages (default: Claude or Codex,
+    /// when installed). Only read from the user's settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_command: Option<Vec<String>>,
 }
 
 /// The `[terminal]` section of a settings file.
@@ -286,6 +291,18 @@ pub struct GitSettings {
     /// Git tool window (default false: in one column).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side_by_side: Option<bool>,
+}
+
+/// The `[check]` section of the user's settings file.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CheckSettings {
+    /// Run the linter of a file when it is saved (default false).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_save: Option<bool>,
+    /// Commands by file extension, in place of the known linters;
+    /// `{file}` is the saved file.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub commands: BTreeMap<String, String>,
 }
 
 /// The `[code_font]` section of the user's settings file.
@@ -339,6 +356,8 @@ pub struct SettingsFile {
     pub local_history: LocalHistorySettings,
     #[serde(default)]
     pub git: GitSettings,
+    #[serde(default)]
+    pub check: CheckSettings,
 }
 
 impl SettingsFile {

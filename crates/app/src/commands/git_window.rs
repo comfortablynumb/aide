@@ -44,6 +44,7 @@ fn window_state(ide: &Ide) -> Value {
         "tab": ui.tab,
         "rows": ide.git_rows().iter().map(row).collect::<Vec<_>>(),
         "message": ui.message.as_str(),
+        "drafting": ui.draft.is_running(),
         "amend": ui.amend.is_some(),
         "running": ui.job.running,
         "waiting": ide.vcs.operation,
@@ -130,6 +131,11 @@ fn register_changes(registry: &mut Registry<Ide>) {
     registry.add(message, |ide: &mut Ide, args: MessageArgs| {
         ide.vcs.ui.message = args.message.into();
         Ok(())
+    });
+    let draft = "Has a coding agent write a commit message from the staged changes (all changes of tracked files when nothing is staged) into the \
+                 message field, to be edited; a text already there tells it what to say. Never commits. While one is being written, this stops it.";
+    registry.add(ToolSpec::new("vcs.draft_message", Level::Execute, draft).command("Git: Draft Commit Message with Agent"), |ide: &mut Ide, _: NoArgs| {
+        ide.draft_commit_message().map_err(fail)
     });
     let commit = "Commits with the message typed in the Git tool window: the staged files, or every changed tracked file when nothing is staged.";
     registry.add(ToolSpec::new("vcs.commit_typed", Level::Execute, commit).command("Git: Commit Typed Message"), |ide: &mut Ide, _: NoArgs| {
