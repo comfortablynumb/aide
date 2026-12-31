@@ -86,6 +86,31 @@ impl Ide {
         Some((document.path.clone()?, point.line + 1, point.column + 1))
     }
 
+    /// The problems shown in `rows` of the window; the row of a file
+    /// stands for all of its problems.
+    pub(crate) fn problems_in_rows(&self, rows: std::ops::RangeInclusive<usize>) -> Vec<Problem> {
+        let mut row = usize::from(self.problem_filter.label().is_some());
+        let mut file = None;
+        let mut whole_file = false;
+        let mut found = Vec::new();
+
+        for problem in self.shown_problems() {
+            if file.as_ref() != Some(&problem.path) {
+                file = Some(problem.path.clone());
+                whole_file = rows.contains(&row);
+                row += 1;
+            }
+
+            if whole_file || rows.contains(&row) {
+                found.push(problem);
+            }
+
+            row += 1;
+        }
+
+        found
+    }
+
     /// One header row per file followed by its problems.
     pub(crate) fn problem_rows(&self) -> Vec<PanelLine> {
         let root = self.workspace.as_ref().map(|workspace| workspace.root.as_str()).unwrap_or("");

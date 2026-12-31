@@ -37,6 +37,8 @@ pub enum PopupAction {
     Surround(String),
     /// Talk to this agent (its id among the choices).
     Agent(String),
+    /// Ask the agent this about the code at the caret.
+    Ask(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,6 +121,8 @@ pub enum PopupMode {
     Attach,
     /// The coding agents found on this computer.
     Agents,
+    /// Questions for the agent about the code at the caret.
+    AskAgent,
     /// A new value for the variable selected in the Debug tool window.
     SetValue,
     /// The condition of a breakpoint.
@@ -217,6 +221,7 @@ impl PopupMode {
             PopupMode::Threads => ("Type to filter the threads", "No thread has that name"),
             PopupMode::Attach => ("Type a name or an id", "No such program is running"),
             PopupMode::Agents => ("Type to filter the agents", "No coding agent was found on this computer"),
+            PopupMode::AskAgent => ("Type a question, or choose one", "Type a question"),
             PopupMode::DebugOffer => ("Enter installs it in the Run tool window, then debugging starts", "Nothing to install"),
             _ => self.git_hints(),
         }
@@ -296,6 +301,7 @@ impl Popup {
             PopupMode::Threads => "Threads",
             PopupMode::Attach => "Attach to Process",
             PopupMode::Agents => "Choose Agent",
+            PopupMode::AskAgent => "Ask Agent",
             PopupMode::SetValue => "Set Value",
             PopupMode::BreakpointCondition => "Breakpoint Condition",
             PopupMode::BreakpointHits => "Breakpoint Hit Count",

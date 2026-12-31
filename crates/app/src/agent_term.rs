@@ -21,6 +21,10 @@ pub struct TermState {
     /// from disk: it may have changed them.
     files_stale: bool,
     reloaded_ms: u64,
+    /// A question for a program that does not take text yet.
+    pub(crate) waiting: Option<String>,
+    /// When the program wrote last.
+    pub(crate) wrote_ms: u64,
 }
 
 impl TermState {
@@ -48,12 +52,19 @@ impl Ide {
         let mut session = self.spawn_term(&spec, TermPlace::Agent).map_err(|error| format!("could not start the agent: {error}"))?;
         session.name = crate::agents::name_of(command);
         self.agent.term.session = Some(session);
+        self.agent.term.wrote_ms = self.services.clock.now_ms();
+        // A message that was not sent yet goes to the program.
+        self.agent.term.waiting = Some(self.agent.input.take()).filter(|message| !message.trim().is_empty());
         self.request_redraw();
         Ok(())
     }
 
     /// Stops the program in the terminal and takes the terminal away.
     pub(crate) fn stop_agent_terminal(&mut self) {
+        if let Some(question) = self.agent.term.waiting.take() {
+            self.agent.input = question.into();
+        }
+
         if let Some(session) = self.agent.term.session.take() {
             session.kill();
             self.set_status(format!("{} stopped", session.name));
@@ -65,7 +76,12 @@ impl Ide {
     pub(crate) fn drain_agent_terminal(&mut self) {
         if self.agent.term.session.as_mut().is_some_and(TermSession::drain) {
             self.agent.term.files_stale = true;
+            self.agent.term.wrote_ms = self.services.clock.now_ms();
             self.request_redraw();
+        }
+
+        if let Err(error) = self.give_waiting_question(true) {
+            self.set_status(error);
         }
 
         self.reload_files_the_agent_changed();

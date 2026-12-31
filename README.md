@@ -236,6 +236,7 @@ On a Mac press **Cmd** where a shortcut says Ctrl (Cmd+C, Cmd+V, Cmd+A, Cmd+S, C
 | Open Project (system folder dialog) / Open Recent Project / Open File (system file dialog) | Ctrl+Alt+O / Ctrl+Alt+Shift+O / Ctrl+O |
 | Tool windows: Project, Usages, Run, Debug, Problems, Git, Terminal | Alt+1, Alt+3, Alt+4, Alt+5, Alt+6, Alt+0, Alt+F12 |
 | Agent tab | Alt+9 |
+| Ask Agent (about the code, problem, run or paused program that has the keyboard) | Alt+A |
 
 ### Highlighting
 
@@ -1282,6 +1283,37 @@ Agents driving AIDE through MCP use `agent.available`, `agent.select {"id": "ope
             { "id": "opencode", "name": "OpenCode", "terminal": false, "command": ["opencode", "acp"], "note": "runs opencode acp", "in_use": false }],
   "not_found": ["Gemini CLI", "Goose"] }
 ```
+
+### Asking from where you are
+
+**Alt+A** asks the agent about what has the keyboard. AIDE writes down what the question is about and puts it into the message field, with the caret behind it: read it, change it, and press Enter to send. Nothing is sent before that.
+
+| Where | How | What goes along |
+|---|---|---|
+| Code | Alt+A, or **Ask Agent...** in the right-click menu: choose **Explain**, **Change**, **Write Tests** or **Ask Something Else**, or type your own question | The selected lines, or the function around the caret, with file and line numbers |
+| An error or warning | **Fix with Agent** in the Alt+Enter list; in the Problems window Alt+A or the right-click menu (several rows, or the row of a file for all of its problems) | The messages and the code around them |
+| A run, build or test that failed | **Ask Agent Why It Failed** in the header of the Run window, or Alt+A there | The commands, the exit code, the failed tests, the errors, the last 100 lines of output, and the code they name |
+| A paused program | **?** in the toolbar of the Debug window, or Alt+A there | The reason, the call stack, the variables as shown (open one to include what is in it), the watches, the end of the console, and the code around the line |
+
+For example, on a function of `src/main.rs`:
+
+````
+`src/main.rs`, lines 4-6:
+
+```rust
+fn half(n: u32) -> u32 {
+    n / 2
+}
+```
+
+Explain what this code does and why it is written this way.
+````
+
+Only code of the open folder is added around problems, output and stacks. More than 200 lines of code are named instead of shown, for the agent to read itself. A question goes behind text you typed already, and replaces an earlier one you did not touch.
+
+With an agent in a terminal the question is pasted into its program, which is started first if needed, and Enter there sends it. AIDE waits until the program is ready for a paste; if it first shows a question of its own (such as whether to trust the folder), answer that and ask again. The agent reads files from disk, so save your changes first; the question says when there are unsaved ones.
+
+Tools: `agent.ask`, `agent.explain_code`, `agent.change_code`, `agent.write_tests`, `agent.ask_about_code`, `agent.fix_problem`, `agent.ask_about_run`, `agent.ask_about_stop`. They write the question and do not send it.
 
 ### The agent's own program in a terminal
 

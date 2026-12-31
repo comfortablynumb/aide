@@ -7,6 +7,7 @@ mod agent_review;
 mod agent_term;
 mod agents;
 mod appearance;
+mod ask;
 mod assist;
 mod bookmarks;
 mod c_code;

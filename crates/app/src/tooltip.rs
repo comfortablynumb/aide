@@ -182,6 +182,7 @@ impl Ide {
             self.hover_wait(),
             self.overview_wait(),
             self.recovery_wait(),
+            self.question_wait(),
         ]
         .into_iter()
         .flatten()

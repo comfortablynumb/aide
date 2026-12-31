@@ -4,8 +4,8 @@
 use crate::ide::Ide;
 use aide_lang::{EntryKind, EntryPoint};
 use aide_runner::{
-    discover, failed_config, own_frame, single_file_config, start_watched, test_config, Action, Discovery, OnProgram, Problem, ProblemParser, RunConfig,
-    RunEvent, Session, Stream, TestOutcome, TestParser, TestResult, Toolchain,
+    crash_place, discover, failed_config, own_frame, single_file_config, start_watched, test_config, Action, Discovery, OnProgram, Problem, ProblemParser,
+    RunConfig, RunEvent, Session, Stream, TestOutcome, TestParser, TestResult, Toolchain,
 };
 use aide_text::{Selection, SelectionSet};
 use aide_workspace::{normalize_path, parent_of};
@@ -113,6 +113,11 @@ impl RunState {
         self.tests.iter().filter(|test| test.outcome == TestOutcome::Failed).count()
     }
 
+    /// Whether the last run ended by itself, and not well.
+    pub fn has_failed(&self) -> bool {
+        self.running.is_none() && self.last_exit.is_some_and(|exit| !exit.stopped && exit.code != Some(0))
+    }
+
     pub fn send_input(&self, text: &str) -> bool {
         self.session.as_ref().is_some_and(|session| session.send_input(text))
     }
@@ -125,7 +130,8 @@ impl RunState {
             self.problems.push(problem);
             location
         });
-        let frame = || own_frame(&text).map(|(path, line, column)| Location { path: resolve_tool_path(&self.cwd, &path), line, column });
+        let frame =
+            || own_frame(&text).or_else(|| crash_place(&text)).map(|(path, line, column)| Location { path: resolve_tool_path(&self.cwd, &path), line, column });
         let location = location.or_else(frame);
 
         // CTest shows the output of a failed test behind its own line.

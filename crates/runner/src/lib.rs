@@ -8,6 +8,7 @@ mod cmake_model;
 mod config;
 mod coverage;
 mod coverage_run;
+mod crash;
 mod custom;
 mod discover;
 mod failed;
@@ -25,6 +26,7 @@ pub use cmake_model::COMMANDS_FILE;
 pub use config::{Action, RunConfig, Toolchain};
 pub use coverage::{go_module_name, is_go_profile, parse_go_profile, parse_lcov, percent, Coverage, FileCoverage};
 pub use coverage_run::{coverage_subject, CoverageJob};
+pub use crash::crash_place;
 pub use custom::{
     append_custom, custom_entries, parse_custom, rewrite_custom, split_command, with_custom, with_layers, CustomConfig, CustomKind, CUSTOM_FILE,
     CUSTOM_TEMPLATE, SHARED_TEMPLATE,

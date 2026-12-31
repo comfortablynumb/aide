@@ -40,12 +40,17 @@ impl Ide {
         let params = self.editors.active.and_then(|index| Some((index, self.code_action_params(index, None)?)));
         let sent = params.and_then(|(index, params)| self.lsp_request(index, Request::CodeAction, params, false));
 
-        if sent.is_none() && !self.c_fixes().is_empty() {
+        if sent.is_none() && self.has_own_fixes() {
             self.lsp.actions.clear();
             crate::commands::open_popup(self, PopupMode::QuickFix);
         } else if sent.is_none() {
             self.set_status("No language server is ready for this file");
         }
+    }
+
+    /// Whether something is offered here besides the language server's.
+    fn has_own_fixes(&self) -> bool {
+        !self.c_fixes().is_empty() || self.agent_fixes().is_some()
     }
 
     /// Remembers the offered actions; they are applied by index.
@@ -55,7 +60,7 @@ impl Ide {
     }
 
     pub(crate) fn show_code_actions(&mut self, path: &str, actions: Vec<CodeAction>) {
-        if actions.is_empty() && self.c_fixes().is_empty() {
+        if actions.is_empty() && !self.has_own_fixes() {
             return self.set_status("No quick fixes here");
         }
 
@@ -70,8 +75,10 @@ impl Ide {
             detail: action.kind.clone(),
             action: PopupAction::QuickFix(index),
         };
-        let own = self.c_fixes().into_iter().filter(|own| query.is_empty() || aide_workspace::fuzzy_score(query, &own.label).is_some());
-        own.chain(self.lsp.actions.iter().enumerate().filter(|(_, action)| matches(action)).map(item)).collect()
+        let wanted = |own: &PopupItem| query.is_empty() || aide_workspace::fuzzy_score(query, &own.label).is_some();
+        let own = self.c_fixes().into_iter().filter(wanted);
+        let served = self.lsp.actions.iter().enumerate().filter(|(_, action)| matches(action)).map(item);
+        own.chain(served).chain(self.agent_fixes().filter(wanted)).collect()
     }
 
     /// Applies one of the offered actions: its edits, then its command.

@@ -172,7 +172,7 @@ const MARK_MENU: [(&str, &str, bool); 6] = [
 ];
 
 /// What the right button offers over the text of the editor.
-const EDITOR_MENU: [(&str, &str, bool); 21] = [
+const EDITOR_MENU: [(&str, &str, bool); 22] = [
     ("Cut", "editor.cut", false),
     ("Copy", "editor.copy", false),
     ("Paste", "editor.paste", false),
@@ -192,8 +192,9 @@ const EDITOR_MENU: [(&str, &str, bool); 21] = [
     ("Organize Imports", "refactor.organize_imports", false),
     ("Comment with Line Comment", "editor.toggle_line_comment", false),
     ("Surround With...", "editor.surround_with", false),
+    ("Ask Agent...", "agent.ask", true),
     ("Run to Cursor", "debug.run_to_cursor", true),
-    ("Select in Project Tree", "window.show_project", true),
+    ("Select in Project Tree", "window.show_project", false),
 ];
 /// Over the rows of a tool window, and over the agent's terminal.
 const PANEL_MENU: [(&str, &str, bool); 3] =
@@ -208,7 +209,7 @@ const SHELL_MENU: [(&str, &str, bool); 4] = [
     ("Close Terminal Tab", "terminal.close_tab", false),
 ];
 
-const FRAME_MENU: [(&str, &str, bool); 1] = [("Copy Stack", "debug.copy_stack", false)];
+const FRAME_MENU: [(&str, &str, bool); 2] = [("Copy Stack", "debug.copy_stack", false), ("Ask Agent Why It Stopped", "agent.ask_about_stop", true)];
 
 impl ContextMenu {
     fn new(origin: Point, rows: &[(&'static str, &'static str, bool)]) -> Self {
@@ -308,13 +309,15 @@ impl Ide {
     /// is selected unless it is among the selected ones.
     pub(crate) fn open_panel_menu(&mut self, origin: Point, (window, row): (String, Option<usize>)) {
         self.focus = Focus::Panel(window.clone());
+        let question = crate::ask::window_question(&window);
         let state = self.panels.entry(window).or_default();
 
         if let Some(row) = row.filter(|row| !state.selection().is_some_and(|rows| rows.contains(row))) {
             (state.selected, state.anchor) = (Some(row), None);
         }
 
-        self.open_menu(origin, &PANEL_MENU);
+        let question = question.map(|(label, command)| (label, command, true));
+        self.open_menu(origin, &PANEL_MENU.into_iter().chain(question).collect::<Vec<_>>());
     }
 
     /// Opens the menu of a line number (`line` is 1-based); the caret goes

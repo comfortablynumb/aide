@@ -42,8 +42,8 @@ struct ReviewArgs {
 }
 
 fn register_window_tools(registry: &mut Registry<Ide>) {
-    let focus =
-        ToolSpec::new("agent.focus", Level::Edit, "Shows the Agent tab over the editor area and puts the keyboard in its message field.").command("Ask Agent");
+    let focus = ToolSpec::new("agent.focus", Level::Edit, "Shows the Agent tab over the editor area and puts the keyboard in its message field.")
+        .command("Message Agent");
     registry.add(focus, |ide: &mut Ide, _: NoArgs| {
         ide.show_agent_page();
         Ok(())
@@ -100,6 +100,30 @@ struct SendArgs {
     raw: bool,
 }
 
+/// The questions AIDE writes down for the agent: tool, title, what it
+/// asks about.
+type Question = (&'static str, &'static str, &'static str, fn(&mut Ide) -> Result<(), String>);
+
+const QUESTIONS: [Question; 9] = [
+    ("agent.ask", "Ask Agent About This", "what has the keyboard: a problem, the last run, the paused program, or the code at the caret", Ide::ask_agent_here),
+    ("agent.ask_about_code_list", "Ask Agent About Code...", "the code at the caret, from a list", Ide::ask_about_code_list),
+    ("agent.explain_code", "Explain Code with Agent", "what the selected code or the function around the caret does", Ide::ask_to_explain),
+    ("agent.change_code", "Change Code with Agent...", "a change to the selected code or the function around the caret, to be typed", Ide::ask_to_change),
+    ("agent.write_tests", "Write Tests with Agent", "tests for the selected code or the function around the caret", Ide::ask_for_tests),
+    ("agent.ask_about_code", "Ask Agent Something About Code...", "the selected code, with a question to be typed", |ide| ide.ask_about_code("")),
+    ("agent.fix_problem", "Fix Problem with Agent", "the problems selected in the Problems window, or those of the caret's line", Ide::ask_to_fix_problem),
+    ("agent.ask_about_run", "Ask Agent About the Last Run", "how the last run, build or test run ended", Ide::ask_about_run),
+    ("agent.ask_about_stop", "Ask Agent Why the Program Stopped", "why the program is paused, with its stack and values", Ide::ask_about_stop),
+];
+
+fn register_question_tools(registry: &mut Registry<Ide>) {
+    for (name, title, about, ask) in QUESTIONS {
+        let description =
+            format!("Writes a question for the agent about {about}, and puts it into the message field or the agent's terminal. Does not send it.");
+        registry.add(ToolSpec::new(name, Level::Edit, description).command(title), move |ide: &mut Ide, _: NoArgs| ask(ide).map_err(ToolError::failed));
+    }
+}
+
 /// What a terminal shows.
 pub(super) fn terminal_screen(ide: &Ide, place: TermPlace) -> Result<Value, ToolError> {
     let session = ide.term(place).ok_or_else(|| ToolError::failed("no terminal is open there"))?;
@@ -127,6 +151,7 @@ pub fn register(registry: &mut Registry<Ide>) {
     register_window_tools(registry);
     register_choice_tools(registry);
     register_terminal_tools(registry);
+    register_question_tools(registry);
     let prompt = ToolSpec::new(
         "agent.prompt",
         Level::Execute,

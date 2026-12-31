@@ -4,6 +4,7 @@
 use super::painter::Painter;
 use super::text_field::{self, FieldLook};
 use crate::agent::wrap;
+use crate::agent_page::INPUT_PADDING;
 use crate::fields::FieldId;
 use crate::ide::{Focus, Ide};
 use crate::panels::{PanelLine, Tone};
@@ -115,6 +116,11 @@ fn paint_choices(ide: &Ide, painter: &mut Painter, body: Rect) {
 
     for (index, choice) in choices.iter().enumerate() {
         let place = Rect::new(body.x, y, body.w, row);
+
+        if place.bottom() > body.bottom() {
+            break;
+        }
+
         painter.ui_text(place, body.x + PADDING, &choice.title(), painter.theme.accent);
         painter.ui_text(place, body.x + PADDING + 210.0, &choice.note, painter.theme.text_dim);
         painter.widget(place, Target::AgentChoice(index), "agent-choice", &choice.title());
@@ -127,6 +133,10 @@ fn paint_choices(ide: &Ide, painter: &mut Painter, body: Rect) {
     let custom = "Any other agent, or other options: set `command` under [agent] in settings.toml, with `terminal = true` to run it in a terminal.";
 
     for line in wrap(&others, width).into_iter().chain(wrap(custom, width)) {
+        if y + row > body.bottom() {
+            break;
+        }
+
         text(painter, y, &line, painter.theme.text_dim);
         y += row;
     }
@@ -138,7 +148,7 @@ fn paint_input(ide: &Ide, painter: &mut Painter, input: Rect) {
     painter.fill(input, edge);
     painter.fill(Rect::new(input.x + 1.0, input.y + 1.0, input.w - 2.0, input.h - 2.0), painter.theme.panel_bg);
     painter.scene.hit(input, Target::AgentInput);
-    let inner = Rect::new(input.x + PADDING, input.y + 8.0, input.w - 2.0 * PADDING, input.h - 16.0);
+    let inner = Rect::new(input.x + INPUT_PADDING, input.y + 8.0, input.w - 2.0 * INPUT_PADDING, input.h - 16.0);
     let hint = match (ide.agent.is_busy(), ide.agent_command().is_some()) {
         (true, _) => "The agent is working\u{2026} (Escape cancels)".to_string(),
         (false, true) => format!("Message {} \u{2014} Enter sends", ide.agent_name()),

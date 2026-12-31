@@ -317,6 +317,7 @@ impl Ide {
             PopupAction::DropData(index) => self.drop_data_breakpoint(index),
             PopupAction::Attach(pid) => self.attach_to(pid),
             PopupAction::Agent(id) => self.select_agent(&id),
+            PopupAction::Ask(question) => self.ask_about_code(&question),
             PopupAction::Git(pick, value) => self.choose_git_pick(pick, &value),
             PopupAction::Version(stored) => self.compare_version(&stored),
             PopupAction::Compare(path) => self.compare_chosen(&path),

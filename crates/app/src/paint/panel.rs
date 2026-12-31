@@ -166,8 +166,8 @@ fn paint_header(ide: &Ide, painter: &mut Painter, header: Rect, active: &str) {
         x += width + 24.0;
     }
 
-    if active == "run" && ide.run.failed_tests() > 0 && ide.run.running.is_none() {
-        paint_failed_tests(ide, painter, (header, x));
+    if active == "run" && ide.run.running.is_none() {
+        paint_run_buttons(ide, painter, (header, x));
     }
 
     let maximized = ide.dock.area(DockSide::Bottom).maximized;
@@ -180,14 +180,28 @@ fn paint_header(ide: &Ide, painter: &mut Painter, header: Rect, active: &str) {
     painter.widget(hide, Target::Stripe(active.to_string()), "button", "Hide tool window");
 }
 
-/// The button that runs the failed tests again, behind the tabs.
-fn paint_failed_tests(ide: &Ide, painter: &mut Painter, (header, x): (Rect, f32)) {
+/// What can be done about a run that failed, behind the tabs: run its
+/// failed tests again, ask the agent.
+fn paint_run_buttons(ide: &Ide, painter: &mut Painter, (header, mut x): (Rect, f32)) {
     let count = ide.run.failed_tests();
-    let label = format!("Run {count} Failed {}", if count == 1 { "Test" } else { "Tests" });
-    let area = Rect::new(x + 6.0, header.y + 3.0, painter.ui_width(&label) + 20.0, header.h - 7.0);
+
+    if count > 0 {
+        let label = format!("Run {}", crate::util::count_of(count, "Failed Test", "s"));
+        x += paint_run_button(painter, (header, x), (&label, "run.failed_tests", painter.theme.error));
+    }
+
+    if ide.run.has_failed() {
+        paint_run_button(painter, (header, x), ("Ask Agent Why It Failed", "agent.ask_about_run", painter.theme.accent));
+    }
+}
+
+/// A button of the header; returns the room it takes.
+fn paint_run_button(painter: &mut Painter, (header, x): (Rect, f32), (label, command, color): (&str, &str, Color)) -> f32 {
+    let area = Rect::new(x + 6.0, header.y + 3.0, painter.ui_width(label) + 20.0, header.h - 7.0);
     painter.fill(area, painter.theme.hover);
-    painter.ui_text_centered(area, &label, painter.theme.error);
-    painter.widget(area, Target::Command("run.failed_tests".into()), "button", &label);
+    painter.ui_text_centered(area, label, color);
+    painter.widget(area, Target::Command(command.into()), "button", label);
+    area.w + 8.0
 }
 
 pub(super) fn tone_color(painter: &Painter, tone: Tone) -> Color {

@@ -61,6 +61,9 @@ pub struct AgentState {
     pub transcript: Vec<Entry>,
     /// The prompt being typed.
     pub input: TextField,
+    /// The question AIDE wrote there last; unchanged, the next one
+    /// replaces it.
+    pub(crate) asked: String,
     pub permission: Option<PendingPermission>,
     /// File changes the agent asked for, waiting to be accepted.
     pub reviews: std::collections::VecDeque<crate::agent_review::PendingWrite>,
@@ -90,6 +93,7 @@ impl Default for AgentState {
             active: None,
             transcript: Vec::new(),
             input: TextField::default(),
+            asked: String::new(),
             permission: None,
             reviews: Default::default(),
             stderr: Vec::new(),

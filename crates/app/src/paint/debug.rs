@@ -39,6 +39,7 @@ fn buttons(ide: &Ide, painter: &Painter) -> Vec<Button> {
         button("\u{2193}", "debug.step_into", "Step Into", theme.accent, stopped, false),
         button("\u{2191}", "debug.step_out", "Step Out", theme.accent, stopped, false),
         button("\u{21E5}", "debug.run_to_cursor", "Run to Cursor", theme.accent, stopped, false),
+        button("?", "agent.ask_about_stop", "Why Did It Stop Here? (Ask Agent)", theme.accent, stopped, false),
         button("\u{2630}", "debug.view_breakpoints", "View Breakpoints", theme.text, true, true),
         button("\u{2298}", "debug.mute_breakpoints", "Mute Breakpoints", theme.error, true, false),
         button("!", "debug.exceptions", exceptions_label(ide.exceptions()), theme.warning, ide.exceptions() != Exceptions::Off, false),

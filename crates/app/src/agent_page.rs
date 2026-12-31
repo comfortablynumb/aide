@@ -13,8 +13,11 @@ use aide_ui::Rect;
 
 /// Height of the row with the agent's name and its buttons.
 pub(crate) const HEADER: f32 = 34.0;
-/// Lines of the message field.
-pub(crate) const INPUT_LINES: usize = 3;
+/// Lines of the message field: it grows with what is in it.
+const INPUT_LINES: usize = 3;
+const MOST_INPUT_LINES: usize = 14;
+/// Room between the message and the edges of its field.
+pub(crate) const INPUT_PADDING: f32 = 12.0;
 /// The conversation is kept to a readable width on wide windows.
 const MAX_COLUMNS: usize = 120;
 const MARGIN: f32 = 24.0;
@@ -33,14 +36,16 @@ pub struct AgentRects {
 }
 
 impl AgentRects {
-    /// Splits `area`; `line` and `cell` are the sizes of a text line and
-    /// of a character.
-    pub fn new(area: Rect, line: f32, cell: f32) -> Self {
+    /// Splits `area`, with room for the `message` being typed; `line` and
+    /// `cell` are the sizes of a text line and of a character.
+    pub fn new(area: Rect, line: f32, cell: f32, message: &str) -> Self {
         let mut rest = area;
         let header = rest.take_top(HEADER);
         let width = (rest.w - 2.0 * MARGIN).min(MAX_COLUMNS as f32 * cell).max(cell);
         let x = rest.x + (rest.w - width) / 2.0;
-        let input_height = (INPUT_LINES as f32 * line + 16.0).min(rest.h / 2.0);
+        let columns = ((width - 2.0 * INPUT_PADDING) / cell) as usize;
+        let lines = crate::text_field::wrapped_rows(message, columns).len().clamp(INPUT_LINES, MOST_INPUT_LINES);
+        let input_height = (lines as f32 * line + 16.0).min(rest.h / 2.0);
         let input = Rect::new(x, rest.bottom() - input_height - 14.0, width, input_height);
         let body = Rect::new(x, rest.y + 8.0, width, (input.y - rest.y - 20.0).max(0.0));
         Self { area, header, body, input, term: crate::agent_term::terminal_rect(area, header) }
@@ -146,7 +151,7 @@ impl Ide {
     /// Places the parts of the page in `area` and keeps the conversation
     /// at its end unless the reader scrolled up.
     pub(crate) fn layout_agent(&mut self, area: Rect) {
-        let rects = AgentRects::new(area, self.metrics.line, self.metrics.cell);
+        let rects = AgentRects::new(area, self.metrics.line, self.metrics.cell, &self.agent.input);
         self.agent.page.rects = rects;
         self.agent.page.columns = ((rects.body.w / self.metrics.cell).floor() as usize).saturating_sub(1).max(20);
         let visible = ((rects.body.h / self.metrics.line).floor() as usize).max(1);
@@ -369,6 +374,14 @@ mod tests {
         ide.choose_popup_item();
         ide.sync_agent_page();
         assert!(!ide.agent.page.shown && ide.focus == Focus::Editor);
+    }
+
+    #[test]
+    fn the_message_field_grows_with_the_message() {
+        let height = |message: &str| AgentRects::new(Rect::new(0.0, 0.0, 800.0, 900.0), 20.0, 8.0, message).input.h;
+        assert_eq!((height(""), height("a\nb\nc")), (76.0, 76.0));
+        assert_eq!(height("a\nb\nc\nd\ne"), 116.0);
+        assert_eq!(height(&"a\n".repeat(100)), 296.0, "but leaves room for the conversation");
     }
 
     #[test]
