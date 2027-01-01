@@ -38,10 +38,18 @@ fn function_key(number: u8, modifiers: Modifiers) -> Option<String> {
 }
 
 /// A character key: with Ctrl the control character of the letter,
-/// with Alt the character after an escape.
+/// with Alt the character after an escape. Keys that type a character
+/// while Alt is held send that: with AltGr, and with Option on a Mac,
+/// many layouts type `@`, `[` and `\\`.
 fn character(c: char, press: &KeyPress) -> Option<String> {
     let modifiers = press.modifiers;
-    let typed = press.text.clone().filter(|text| !text.is_empty()).unwrap_or_else(|| c.to_string());
+    let text = press.text.clone().filter(|text| !text.is_empty());
+
+    if modifiers.alt && text.is_some() {
+        return text;
+    }
+
+    let typed = text.unwrap_or_else(|| c.to_string());
     let control = match c.to_ascii_lowercase() {
         letter @ 'a'..='z' => Some((letter as u8 - b'a' + 1) as char),
         ' ' | '@' | '2' => Some('\0'),
@@ -123,6 +131,9 @@ mod tests {
         assert_eq!(sent(Key::Char('c'), Modifiers::CTRL, None), "\x03");
         assert_eq!(sent(Key::Char('R'), Modifiers::CTRL, None), "\x12");
         assert_eq!(sent(Key::Char('b'), Modifiers::ALT, None), "\x1bb");
+        assert_eq!(sent(Key::Char('@'), Modifiers { alt: true, ..Modifiers::CTRL }, Some("@")), "@", "AltGr");
+        assert_eq!(sent(Key::Char('2'), Modifiers::ALT, Some("@")), "@", "Option on a Mac");
+        assert_eq!(sent(Key::Char('q'), Modifiers { alt: true, ..Modifiers::CTRL }, None), "\x1b\x11");
         assert_eq!(sent(Key::Space, Modifiers::NONE, Some(" ")), " ");
         assert_eq!(sent(Key::Space, Modifiers::CTRL, None), "\0");
         assert_eq!(sent(Key::Char('.'), Modifiers::CTRL, None), "", "no control character for it");

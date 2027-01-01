@@ -6,6 +6,7 @@
 use crate::ide::Ide;
 use crate::local_history::Reason;
 use crate::replace_files::with_edits;
+use crate::tabs::DocId;
 use crate::util::count_of;
 use aide_lang_c::Moved;
 use aide_lang_rust::{declaring_files, module_name, rename_module};
@@ -42,6 +43,15 @@ struct Search {
 pub struct FileMoves {
     asked: Option<Asked>,
     search: Option<Search>,
+    /// Documents that are saved once what names the file was changed.
+    saves: Vec<DocId>,
+}
+
+impl FileMoves {
+    /// Whether a rename waits for the language server.
+    pub(crate) fn is_waiting(&self) -> bool {
+        self.asked.is_some()
+    }
 }
 
 pub(crate) fn is_c_family(path: &str) -> bool {
@@ -70,8 +80,28 @@ impl Ide {
 
         match self.ask_about_module(from, to) {
             true => Ok(()),
-            false => self.relocate(from, to).map(|_| self.follow_module(from, to)),
+            false => {
+                let done = self.relocate(from, to).map(|_| self.follow_module(from, to));
+                self.save_followed();
+                done
+            }
         }
+    }
+
+    /// The same for a file that is named by what was renamed in the text:
+    /// open files that change with it are saved, unless they had other
+    /// unsaved changes.
+    pub(crate) fn move_path_and_save(&mut self, from: &str, to: &str) -> Result<(), String> {
+        let clean = |index: &usize| self.editors.document(*index).is_some_and(|document| !document.buffer().is_dirty());
+        self.editors.moves.saves = (0..self.editors.tabs.len()).filter(clean).map(|index| self.editors.tabs[index].doc).collect();
+        self.move_path(from, to)
+    }
+
+    fn save_followed(&mut self) {
+        let docs = std::mem::take(&mut self.editors.moves.saves);
+        let changed = |doc: &DocId| self.editors.documents.get(doc).is_some_and(|document| document.buffer().is_dirty());
+        let docs: Vec<DocId> = docs.into_iter().filter(changed).collect();
+        self.save_documents(&docs);
     }
 
     /// The old and the new name of a module that keeps its folder.
@@ -129,12 +159,16 @@ impl Ide {
             return self.set_status(error);
         }
 
-        match written {
-            0 => self.follow_module(&asked.from, &asked.to),
-            _ => {
-                self.rename_submodules(&asked.from, &asked.to);
-                self.report_followed(&asked.to, written);
-            }
+        if written > 0 {
+            self.rename_submodules(&asked.from, &asked.to);
+        } else {
+            self.follow_module(&asked.from, &asked.to);
+        }
+
+        self.save_followed();
+
+        if written > 0 {
+            self.report_followed(&asked.to, written);
         }
     }
 
@@ -295,7 +329,7 @@ mod tests {
         assert!(ide.move_path("/w/c/stats.h", "/w/c/x.h").is_err(), "one after the other");
         let at = |line, start, end| LspRange { start: LspPosition { line, character: start }, end: LspPosition { line, character: end } };
         let edit = |range| TextEdit { range, text: "forms".into() };
-        let files = [FileEdits { path: "/w/src/main.rs".into(), edits: vec![edit(at(1, 12, 18)), edit(at(0, 4, 10))] }];
+        let files = [FileEdits::new("/w/src/main.rs", vec![edit(at(1, 12, 18)), edit(at(0, 4, 10))])];
         let pending = |id| Pending { id, request: Request::RenameFiles, path: String::new(), version: 0 };
         assert!(ide.rename_answered(&pending(3), &files) && ide.services.fs.is_file("/w/src/shapes.rs"), "an answer that is too late");
         assert!(ide.rename_answered(&pending(4), &files));

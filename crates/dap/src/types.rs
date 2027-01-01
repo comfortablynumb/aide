@@ -15,8 +15,37 @@ pub struct LaunchSpec {
     pub mode: Option<String>,
     /// Attach to this running process instead of starting `program`.
     pub attach: Option<u32>,
+    /// The process to attach to was started for this: it ends with the
+    /// session.
+    pub owned: bool,
+    /// The adapter asks for a terminal and has the program run there.
+    pub in_terminal: bool,
     /// Commands LLDB runs before anything else.
     pub init_commands: Vec<String>,
+}
+
+/// A program the adapter wants to have started in a terminal.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TerminalRequest {
+    /// Number of the request, for the answer.
+    pub seq: u64,
+    pub program: String,
+    pub args: Vec<String>,
+    pub cwd: Option<String>,
+    pub env: Vec<(String, String)>,
+}
+
+impl TerminalRequest {
+    /// Reads the request; `None` when it names no program.
+    pub(crate) fn read(message: &Value) -> Option<Self> {
+        let arguments = message.get("arguments")?;
+        let mut args = list(arguments, "args").filter_map(Value::as_str).map(str::to_string);
+        let program = args.next()?;
+        let variables = arguments.get("env").and_then(Value::as_object).into_iter().flatten();
+        let env = variables.filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_string()))).collect();
+        let cwd = Some(text(arguments, "cwd")).filter(|cwd| !cwd.is_empty());
+        Some(Self { seq: message.get("seq").and_then(Value::as_u64).unwrap_or(0), program, args: args.collect(), cwd, env })
+    }
 }
 
 /// Where to stop although no line has a breakpoint; each adapter gets
@@ -65,6 +94,10 @@ impl LaunchSpec {
 
         if !self.env.is_empty() {
             arguments["env"] = self.env.iter().map(|(name, value)| (name.clone(), json!(value))).collect::<serde_json::Map<_, _>>().into();
+        }
+
+        if self.in_terminal {
+            arguments["runInTerminal"] = json!(true);
         }
 
         if let Some(mode) = &self.mode {
@@ -270,16 +303,7 @@ mod launch_tests {
 
     #[test]
     fn delve_mode_is_sent_only_when_set() {
-        let mut spec = LaunchSpec {
-            env: vec![],
-            adapter_id: "dlv".into(),
-            program: "/w/cmd".into(),
-            args: Vec::new(),
-            cwd: None,
-            attach: None,
-            mode: Some("debug".into()),
-            init_commands: Vec::new(),
-        };
+        let mut spec = LaunchSpec { adapter_id: "dlv".into(), program: "/w/cmd".into(), mode: Some("debug".into()), ..Default::default() };
         assert!(spec.arguments().get("initCommands").is_none());
         spec.init_commands = vec!["settings list".into()];
         assert_eq!(spec.arguments()["initCommands"], json!(["settings list"]));

@@ -113,6 +113,11 @@ pub trait WindowApp {
     /// Whether the system is set to light colours, at the start and when
     /// the user changes it.
     fn system_theme(&mut self, _light: bool) {}
+    /// Whether the app has something to tell its user, who is in another
+    /// program: the window is marked on the taskbar or in the Dock.
+    fn calls_user(&self) -> bool {
+        false
+    }
     /// The window's close button was pressed; [`WindowApp::should_exit`]
     /// says when the window may go.
     fn close_requested(&mut self);
@@ -142,6 +147,14 @@ impl WindowState {
         self.light = Some(light);
         self.window.set_theme(light.map(|light| if light { Theme::Light } else { Theme::Dark }));
         self.window.theme().filter(|_| light.is_none()).map(|theme| theme == Theme::Light)
+    }
+
+    /// Marks the window while the app calls its user.
+    fn call_user(&mut self, calls: bool) {
+        if calls != self.calls_user {
+            self.calls_user = calls;
+            self.window.request_user_attention(calls.then_some(winit::window::UserAttentionType::Informational));
+        }
     }
 
     /// Gives the mouse pointer the shape the app asks for.
@@ -184,6 +197,8 @@ pub(crate) struct WindowState {
     cursor: Point,
     /// The shape the mouse pointer was given last.
     pointer: Pointer,
+    /// The app calls its user.
+    calls_user: bool,
     clicks: ClickTracker,
     shift_alone: bool,
     title: String,
@@ -234,6 +249,7 @@ impl WindowState {
             modifiers: ModifiersState::empty(),
             cursor: Point::default(),
             pointer: Pointer::Arrow,
+            calls_user: false,
             clicks: ClickTracker::default(),
             shift_alone: false,
             title: config.title.clone(),
@@ -287,6 +303,7 @@ pub(crate) fn hidden_window(event_loop: &ActiveEventLoop, config: &WindowConfig)
     let icon = config.icon_png.and_then(crate::icon::from_png);
     let attributes = Window::default_attributes().with_inner_size(LogicalSize::new(config.width, config.height)).with_title(&config.title);
     let attributes = crate::icon::in_taskbar(attributes.with_window_icon(icon.clone()), icon).with_visible(false);
+    let attributes = crate::icon::named(attributes, config.splash.name);
     let window = Arc::new(event_loop.create_window(attributes).map_err(|error| GfxError::Window(error.to_string()))?);
 
     // Accents typed with a dead key arrive this way on a Mac.
@@ -369,6 +386,7 @@ impl<A: WindowApp> Runner<A> {
         }
 
         state.show_pointer(self.app.pointer());
+        state.call_user(self.app.calls_user());
 
         // A change is painted right away, or (when a frame was shown a
         // moment ago) at the time `about_to_wait` wakes the loop for.
@@ -571,10 +589,15 @@ impl<A: WindowApp> Runner<A> {
     }
 
     pub(crate) fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(in_use) = self.focus.news(Instant::now()).filter(|_| !self.app.should_exit()) {
+            self.send(InputEvent::Focus(in_use));
+            self.after_event(event_loop);
+        }
+
         let timer = self.app.next_timer().map(|delay| Instant::now() + delay);
         let frame = self.state.as_ref().and_then(|state| state.pacer.deadline());
 
-        match timer.into_iter().chain(frame).min() {
+        match timer.into_iter().chain(frame).chain(self.focus.deadline()).min() {
             Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
             None => event_loop.set_control_flow(ControlFlow::Wait),
         }
@@ -613,7 +636,6 @@ impl<A: WindowApp> Runner<A> {
             WindowEvent::MouseWheel { delta, .. } => self.on_scroll(delta),
             WindowEvent::Ime(ime) => self.on_ime(ime),
             WindowEvent::DroppedFile(path) => self.send(InputEvent::DropFile(path.to_string_lossy().into_owned())),
-            WindowEvent::Focused(focused) => self.send(InputEvent::Focus(focused)),
             _ => {}
         }
 

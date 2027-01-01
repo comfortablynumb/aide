@@ -6,14 +6,15 @@ use std::fs::File;
 use std::io::{Error, Read, Result, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-use windows_sys::Win32::System::Console::{ClosePseudoConsole, CreatePseudoConsole, ResizePseudoConsole, COORD, HPCON};
+use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::System::Console::{ClosePseudoConsole, CreatePseudoConsole, ResizePseudoConsole, SetConsoleCtrlHandler, COORD, HPCON};
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess, InitializeProcThreadAttributeList, TerminateProcess, UpdateProcThreadAttribute,
-    WaitForSingleObject, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, INFINITE, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
-    STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess, InitializeProcThreadAttributeList, ResumeThread, TerminateProcess,
+    UpdateProcThreadAttribute, WaitForSingleObject, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, INFINITE, PROCESS_INFORMATION,
+    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, STARTF_USESTDHANDLES, STARTUPINFOEXW,
 };
 
 fn wide(text: &str) -> Vec<u16> {
@@ -75,9 +76,16 @@ fn environment_block(extra: &[(String, String)]) -> Vec<u16> {
     variables.iter().flat_map(|(name, value)| wide(&format!("{name}={value}"))).chain(std::iter::once(0)).collect()
 }
 
-/// Starts the program attached to the pseudo-console. Returns its
-/// process handle and id.
-fn start(spec: &CommandSpec, program: &str, console: HPCON) -> Result<(OwnedHandle, u32)> {
+/// A process that was started.
+struct Started {
+    process: OwnedHandle,
+    id: u32,
+    /// The first thread, while it is held.
+    thread: Option<OwnedHandle>,
+}
+
+/// Starts the program attached to the pseudo-console.
+fn start(spec: &CommandSpec, program: &str, console: HPCON) -> Result<Started> {
     let mut list = attribute_list(console)?;
     // SAFETY: both are plain data for which all zeroes is a valid value.
     let (mut info, mut process): (STARTUPINFOEXW, PROCESS_INFORMATION) = unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
@@ -90,8 +98,13 @@ fn start(spec: &CommandSpec, program: &str, console: HPCON) -> Result<(OwnedHand
     let mut line = wide(&command_line(program, &spec.args));
     let environment = environment_block(&spec.env);
     let folder = spec.cwd.as_ref().map(|cwd| wide(&cwd.replace('/', "\\")));
-    let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT;
+    let held = if spec.held { CREATE_SUSPENDED } else { 0 };
+    let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | held;
     let folder_pointer = folder.as_ref().map_or(null(), |folder| folder.as_ptr());
+    // A program started by one that ignores Ctrl+C ignores it too, and so
+    // would all that runs in the terminals of an AIDE started that way.
+    // SAFETY: no function is passed, only the state of this process changes.
+    unsafe { SetConsoleCtrlHandler(None, 0) };
     // SAFETY: every pointer is to a value that lives until the call
     // returns; the command line is writable, as the call requires.
     let started = unsafe {
@@ -106,17 +119,17 @@ fn start(spec: &CommandSpec, program: &str, console: HPCON) -> Result<(OwnedHand
     }
 
     // SAFETY: the call succeeded, so both handles are open and ours.
-    unsafe {
-        CloseHandle(process.hThread);
-        Ok((OwnedHandle::from_raw_handle(process.hProcess), process.dwProcessId))
-    }
+    let (handle, thread) = unsafe { (OwnedHandle::from_raw_handle(process.hProcess), OwnedHandle::from_raw_handle(process.hThread)) };
+    Ok(Started { process: handle, id: process.dwProcessId, thread: spec.held.then_some(thread) })
 }
 
 pub(crate) struct WinPty {
     /// Closed when the program has exited, which ends the output.
     console: Mutex<Option<HPCON>>,
-    process: OwnedHandle,
-    id: u32,
+    started: Started,
+    /// Set when the first thread was let go.
+    released: AtomicBool,
+    ended: AtomicBool,
     output: Mutex<Option<File>>,
     input: Mutex<Option<File>>,
 }
@@ -137,10 +150,11 @@ pub(crate) fn spawn(spec: &CommandSpec, program: &str, size: PtySize) -> Result<
     drop((input_read, output_write));
 
     match start(spec, program, console) {
-        Ok((process, id)) => Ok(WinPty {
+        Ok(started) => Ok(WinPty {
             console: Mutex::new(Some(console)),
-            process,
-            id,
+            started,
+            released: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
             output: Mutex::new(Some(output_read.into())),
             input: Mutex::new(Some(input_write.into())),
         }),
@@ -186,20 +200,38 @@ impl Pty for WinPty {
     }
 
     fn kill(&self) {
-        crate::real::kill_tree(self.id);
+        if self.ended.load(Ordering::SeqCst) {
+            return;
+        }
+
+        crate::tree_win::kill_tree(self.started.id);
         // SAFETY: the process handle is open for as long as `self` lives.
-        unsafe { TerminateProcess(self.process.as_raw_handle(), 1) };
+        unsafe { TerminateProcess(self.started.process.as_raw_handle(), 1) };
     }
 
     fn wait(&self) -> Option<i32> {
         let mut code = 0;
         // SAFETY: the process handle is open for as long as `self` lives.
         let known = unsafe {
-            WaitForSingleObject(self.process.as_raw_handle(), INFINITE);
-            GetExitCodeProcess(self.process.as_raw_handle(), &mut code) != 0
+            WaitForSingleObject(self.started.process.as_raw_handle(), INFINITE);
+            GetExitCodeProcess(self.started.process.as_raw_handle(), &mut code) != 0
         };
+        self.ended.store(true, Ordering::SeqCst);
         self.close_console();
         known.then_some(code as i32)
+    }
+
+    fn id(&self) -> u32 {
+        self.started.id
+    }
+
+    fn release(&self) {
+        let held = self.started.thread.as_ref().filter(|_| !self.released.swap(true, Ordering::SeqCst));
+
+        if let Some(thread) = held {
+            // SAFETY: the thread handle is open for as long as `self` lives.
+            unsafe { ResumeThread(thread.as_raw_handle()) };
+        }
     }
 }
 

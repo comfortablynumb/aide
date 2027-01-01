@@ -344,6 +344,23 @@ mod tests {
     }
 
     #[test]
+    fn long_lines_end_where_the_buttons_of_a_change_begin() {
+        let (mut ide, _) = ide();
+
+        for side_by_side in [false, true] {
+            assert_eq!(ide.git_side_by_side(), side_by_side);
+            ide.tick();
+            ide.paint();
+            let button = ide.scene.nodes.iter().find(|node| node.label == "Stage change 1").expect("a button").rect;
+            let in_row = |text: &&aide_ui::DrawText| text.clip.y == button.y && text.spans.iter().any(|span| span.text.to_lowercase().contains("two"));
+            let texts: Vec<_> = ide.scene.texts.iter().filter(|text| text.font == aide_ui::Font::Mono).filter(in_row).collect();
+            let free = texts.iter().map(|text| text.clip.right()).fold(0.0, f32::max);
+            assert!(!texts.is_empty() && free <= button.x, "{free} {}", button.x);
+            ide.toggle_git_sides().unwrap();
+        }
+    }
+
+    #[test]
     fn the_menu_of_a_mark_shows_what_stood_there() {
         let (mut ide, _) = ide();
         ide.open_change_menu(Point::new(50.0, 50.0), 1);

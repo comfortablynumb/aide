@@ -65,10 +65,7 @@ impl Ide {
         let Some(cell) = self.term_cell(place, position) else {
             return;
         };
-        self.input.dragging = Some(match place {
-            TermPlace::Agent => Target::AgentArea,
-            TermPlace::Shell => Target::TermArea,
-        });
+        self.input.dragging = Some(if place == TermPlace::Agent { Target::AgentArea } else { Target::TermArea(place) });
 
         if let Some(session) = self.term_mut(place) {
             let cells = session.cells(cell.0);

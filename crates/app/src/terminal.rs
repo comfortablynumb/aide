@@ -213,6 +213,8 @@ impl Ide {
     }
 
     pub(crate) fn drain_terminal(&mut self) {
+        let finished = self.terminal.finished;
+
         while let Ok((generation, event)) = self.terminal.inbox.try_recv() {
             if generation != self.terminal.generation {
                 continue;
@@ -232,6 +234,10 @@ impl Ide {
             }
 
             self.request_redraw();
+        }
+
+        if self.terminal.finished != finished {
+            self.installed_something();
         }
     }
 

@@ -131,7 +131,7 @@ impl Ide {
 
         match sent.and_then(|(index, key)| Some((key, self.editors.document(index)?.buffer().version()))) {
             Some((key, version)) => drop(self.lsp.format_lines.insert(key, FormatLines { version, lines })),
-            None => self.set_status(self.why_no_answer()),
+            None => self.no_answer(),
         }
     }
 
@@ -195,7 +195,7 @@ mod tests {
     fn event(text: &str) -> LspEvent {
         let whole = LspRange { start: LspPosition { line: 0, character: 0 }, end: LspPosition { line: 5, character: 0 } };
         let pending = Pending { id: 1, request: Request::Formatting, path: "/w/a.rs".into(), version: 1 };
-        LspEvent::Edits { pending, files: vec![FileEdits { path: "/w/a.rs".into(), edits: vec![TextEdit { range: whole, text: text.into() }] }] }
+        LspEvent::Edits { pending, files: vec![FileEdits::new("/w/a.rs", vec![TextEdit { range: whole, text: text.into() }])] }
     }
 
     fn formatted(lines: Vec<Range<usize>>) -> (String, String) {

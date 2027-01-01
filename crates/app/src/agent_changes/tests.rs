@@ -145,6 +145,19 @@ fn single_changes_are_kept_and_undone() {
 }
 
 #[test]
+fn the_agent_in_front_is_asked_about_its_own_change() {
+    let (mut ide, _) = ide(&changed());
+    show(&mut ide);
+    ide.ask_agent_here().unwrap();
+    let rows: Vec<String> = ide.popup.as_ref().unwrap().items.iter().map(|item| item.label.clone()).collect();
+    assert_eq!(rows, ["Explain This Change", "Ask Something Else..."], "what it changed is not what Commit takes");
+    ide.choose_popup_item();
+    ide.tick();
+    let question = ide.agent.input.take();
+    assert!(question.starts_with("The change since you started:\n\n`a.txt`:\n\n```diff\n@@ line 1 @@\n-one\n+ONE"), "{question}");
+}
+
+#[test]
 fn whole_files_are_kept_and_undone_after_a_question() {
     let (mut ide, host) = ide(&changed());
     show(&mut ide);

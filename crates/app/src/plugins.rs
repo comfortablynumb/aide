@@ -35,9 +35,10 @@ impl PluginState {
 }
 
 impl Ide {
-    /// Reloads plugins from `<user dir>/plugins` and `<project>/.aide/plugins`.
+    /// Reloads plugins from `<user dir>/plugins` and, when the folder is
+    /// trusted, from `<project>/.aide/plugins`.
     pub fn load_plugins(&mut self) {
-        let project = self.workspace.as_ref().map(|workspace| format!("{}/.aide/plugins", workspace.root));
+        let project = self.workspace.as_ref().filter(|_| self.is_trusted()).map(|workspace| format!("{}/.aide/plugins", workspace.root));
         let user = self.services.user_dir.as_ref().map(|dir| format!("{dir}/plugins"));
         self.plugins.plugins.clear();
 

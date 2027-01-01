@@ -36,6 +36,21 @@ struct Rules {
     constants: &'static [&'static str],
 }
 
+const JSON: &[&str] = &["json", "jsonc", "json5", "geojson", "webmanifest"];
+const SQL: &[&str] = &["sql", "ddl", "dml", "pgsql", "psql", "mysql", "sqlite", "tsql"];
+
+/// Extensions of the files of the language called `name`; none for a name
+/// that is not known here.
+pub fn extensions_of(name: &str) -> &'static [&'static str] {
+    match name {
+        "json" => JSON,
+        "toml" => &["toml"],
+        "yaml" => &["yaml", "yml"],
+        "sql" => SQL,
+        _ => crate::generic::extensions_of(name),
+    }
+}
+
 impl Lexical {
     /// The format of the file at `path`, by its extension.
     pub fn for_path(path: &str) -> Option<Self> {
@@ -43,10 +58,10 @@ impl Lexical {
         let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
 
         match extension {
-            "json" | "jsonc" | "json5" | "geojson" | "webmanifest" => Some(Self::Json),
+            _ if JSON.contains(&extension) => Some(Self::Json),
             "toml" => Some(Self::Toml),
             "yaml" | "yml" => Some(Self::Yaml),
-            "sql" | "ddl" | "dml" | "pgsql" | "psql" | "mysql" | "sqlite" | "tsql" => Some(Self::Sql(SqlDialect::for_extension(extension).unwrap_or_default())),
+            _ if SQL.contains(&extension) => Some(Self::Sql(SqlDialect::for_extension(extension).unwrap_or_default())),
             _ if name == "cargo.lock" => Some(Self::Toml),
             _ => crate::generic::lang_for(&name, extension).map(Self::Other),
         }

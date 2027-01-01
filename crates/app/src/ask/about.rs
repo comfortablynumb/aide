@@ -7,7 +7,6 @@ use crate::ide::Ide;
 use crate::run::{ExitInfo, Location};
 use crate::util::truncate;
 use aide_editor::{Document, Outline};
-
 use aide_runner::{Problem, Severity, Stream, TestOutcome};
 use aide_text::{Rope, RopeExt};
 use aide_workspace::relative_to;
@@ -97,7 +96,7 @@ fn exit_text(exit: Option<ExitInfo>) -> String {
 }
 
 impl Ide {
-    fn shown_path(&self, path: &str) -> String {
+    pub(super) fn shown_path(&self, path: &str) -> String {
         relative_to(path, self.workspace.as_ref().map_or("", |workspace| workspace.root.as_str())).to_string()
     }
 
@@ -145,7 +144,7 @@ impl Ide {
     }
 
     /// The code around the first few of `places` that are in the project.
-    fn code_at(&self, places: Vec<Location>) -> String {
+    pub(super) fn code_at(&self, places: Vec<Location>) -> String {
         let mut shown: Vec<Location> = Vec::new();
 
         for place in places {
@@ -190,7 +189,7 @@ impl Ide {
             .collect();
         let what = if commands.is_empty() { "The program".to_string() } else { commands.join(", then ") };
         let exit = run.last_exit.filter(|_| run.running.is_none());
-        let failed: Vec<String> = run.tests.iter().filter(|test| test.outcome == TestOutcome::Failed).map(|test| format!("- {}", test.name)).collect();
+        let failed: Vec<String> = run.tests.latest().filter(|test| test.outcome == TestOutcome::Failed).map(|test| format!("- {}", test.name)).collect();
         let errors: Vec<Problem> = run.problems.iter().filter(|problem| problem.severity == Severity::Error).cloned().collect();
         let output = run.output.iter().filter(|line| line.stream != Stream::Info).map(|line| line.text.as_str());
         Ok(paragraphs([

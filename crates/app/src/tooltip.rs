@@ -21,6 +21,7 @@ fn git_tip(target: &Target) -> Option<String> {
         Target::AgentUndoChange(_) => Some("Give these lines the text from before the agent".to_string()),
         Target::GitMessage => Some("The message of the next commit\nEnter commits what is staged, or every changed tracked file when nothing is".to_string()),
         Target::GitRow(_) => Some("Double-click opens the file\nRight-click for more actions".to_string()),
+        Target::GitHubRow(_) => Some("Double-click opens its page on GitHub\nRight-click for more actions".to_string()),
         _ => None,
     }
 }
@@ -32,17 +33,18 @@ fn option_tip(option: crate::search_form::SearchOption) -> String {
 }
 
 /// What a button beside a merge conflict does.
-fn keep_tip(keep: aide_vcs::Keep) -> &'static str {
-    match keep {
-        aide_vcs::Keep::Current => "Keep the version of the branch that is merged into",
-        aide_vcs::Keep::Incoming => "Keep the version that comes in with the merge",
-        aide_vcs::Keep::Both => "Keep both versions, the current one first",
+fn conflict_tip(target: &Target) -> &'static str {
+    match target {
+        Target::Conflict { keep: aide_vcs::Keep::Current, .. } => "Keep the version of the branch that is merged into",
+        Target::Conflict { keep: aide_vcs::Keep::Incoming, .. } => "Keep the version that comes in with the merge",
+        Target::Conflict { keep: aide_vcs::Keep::Both, .. } => "Keep both versions, the current one first",
+        _ => "Write a question about this conflict for the agent\nYou send it",
     }
 }
 
 impl Ide {
     /// Name and shortcut of a command, then what it does.
-    fn command_tip(&self, command: &str) -> Option<String> {
+    pub(crate) fn command_tip(&self, command: &str) -> Option<String> {
         let tool = self.registry.get(command)?;
         let title = tool.title.clone().unwrap_or_else(|| tool.name.clone());
         let heading = match self.shown_keys(command) {
@@ -102,11 +104,12 @@ impl Ide {
             Target::PrefClose => Some("Close (Escape)".to_string()),
             Target::PrefCategory(_) => Some("Show the settings of this category".to_string()),
             Target::MemoryMeter => Some("Memory used by AIDE right now".to_string()),
-            Target::Conflict { keep, .. } => Some(keep_tip(*keep).to_string()),
+            Target::Conflict { .. } | Target::ConflictQuestion(_) => Some(conflict_tip(target).to_string()),
             Target::CompareTab => self.compared_titles(),
             Target::ProfileTab => self.command_tip("profile.focus"),
             Target::ProfileFrame(node) => self.profile_tip(*node),
             target if target.is_agent() => self.agent_tip(target),
+            target if target.is_tests() => self.test_tip(target),
             _ => self.debug_tip(target),
         }
     }
@@ -195,6 +198,8 @@ impl Ide {
             self.recovery_wait(),
             self.question_wait(),
             self.agent_changes_wait(),
+            self.github_wait(),
+            self.news_wait(),
         ]
         .into_iter()
         .flatten()

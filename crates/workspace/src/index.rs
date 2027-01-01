@@ -1,6 +1,6 @@
 use crate::fuzzy::{fuzzy_score, is_subsequence};
 use crate::paths::{file_name_of, parent_of, relative_to};
-use crate::scan::{ScanEntry, PROJECT_MARKERS};
+use crate::scan::{is_project_marker, ScanEntry};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -165,7 +165,7 @@ impl FileIndex {
 
     /// Files whose name is one of the known project markers.
     pub fn project_markers(&self) -> Vec<&str> {
-        self.files().filter(|path| PROJECT_MARKERS.contains(&file_name_of(path))).collect()
+        self.files().filter(|path| is_project_marker(path)).collect()
     }
 
     /// Direct children of `dir`, directories first, then by name.

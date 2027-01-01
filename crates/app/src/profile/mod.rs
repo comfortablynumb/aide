@@ -54,11 +54,13 @@ impl Ide {
     /// measures where its time goes.
     pub fn start_profile(&mut self, name: Option<&str>) -> Result<(), String> {
         let chosen = match name {
-            Some(name) => Some(self.run.config(name).ok_or_else(|| format!("no run configuration `{name}`"))?),
+            Some(name) => Some(self.run.config(name).ok_or_else(|| self.no_config(format!("no run configuration `{name}`")))?),
             None => self.run.current().filter(|config| config.action == Action::Run),
         };
         let config = chosen.cloned().or_else(|| self.preferred(Action::Run));
-        let config = config.or_else(|| crate::commands::current_file_config(self).ok()).ok_or("there is no configuration that runs a program")?;
+        let config = config
+            .or_else(|| crate::commands::current_file_config(self).ok())
+            .ok_or_else(|| self.no_config("there is no configuration that runs a program"))?;
         self.profile_config(config)
     }
 

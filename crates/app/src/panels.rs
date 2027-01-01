@@ -49,9 +49,10 @@ impl Ide {
         match id {
             "run" => self.run.output.len(),
             "problems" => self.problem_rows().len(),
+            "usages" if self.lsp.refactor.preview.is_some() => self.lsp.refactor.preview.as_ref().map_or(0, |preview| preview.len()),
             "usages" => self.lsp.calls.as_ref().map_or(self.lsp.usages.len(), |tree| tree.rows.len()),
             "debug" => self.debug_lines().len(),
-            "git" => self.git_lines().len(),
+            "git" => self.git_text().len(),
             "terminal" => self.terminal.lines.len() + 1,
             _ => 0,
         }
@@ -62,12 +63,16 @@ impl Ide {
         match id {
             "run" => self.run.output.iter().skip(first).take(count).map(run_line).collect(),
             "problems" => self.problem_rows().into_iter().skip(first).take(count).collect(),
+            "usages" if self.lsp.refactor.preview.is_some() => {
+                let root = self.workspace.as_ref().map_or("", |workspace| workspace.root.as_str());
+                self.lsp.refactor.preview.iter().flat_map(|preview| preview.lines(root, (first, count))).collect()
+            }
             "usages" if self.lsp.calls.is_some() => {
                 self.lsp.calls.iter().flat_map(|tree| &tree.rows).skip(first).take(count).map(|row| self.call_line(row)).collect()
             }
             "usages" => self.lsp.usages.iter().skip(first).take(count).map(|usage| self.usage_line(usage)).collect(),
             "debug" => self.debug_lines().into_iter().skip(first).take(count).collect(),
-            "git" => self.git_lines().into_iter().skip(first).take(count).collect(),
+            "git" => self.git_text().iter().skip(first).take(count).cloned().collect(),
             "terminal" => self.terminal_lines().into_iter().skip(first).take(count).collect(),
             _ => Vec::new(),
         }
@@ -146,6 +151,10 @@ impl Ide {
         self.focus = Focus::Panel(window.to_string());
         self.input.dragging = Some(crate::target::Target::PanelRow { window: window.to_string(), index });
 
+        if window == "git" {
+            self.focus_git(crate::git::GitPane::Content);
+        }
+
         if extend {
             return self.extend_panel_selection(window, index);
         }
@@ -162,6 +171,11 @@ impl Ide {
         state.anchor = state.anchor.or(state.selected).or(Some(index));
         state.selected = Some(index.min(last));
         state.detached = true;
+
+        if window == "git" {
+            self.reveal_git_line(index.min(last));
+        }
+
         self.request_redraw();
     }
 
@@ -192,30 +206,10 @@ impl Ide {
     /// all of them when none is selected. Returns how many.
     pub fn copy_panel(&mut self) -> Result<usize, String> {
         let window = self.focused_panel().ok_or("no tool window is open")?;
-
-        if window == "git" {
-            return self.copy_git_content();
-        }
-
         let selection = self.panels.get(&window).and_then(PanelState::selection).unwrap_or(0..=self.panel_len(&window).saturating_sub(1));
-        let rows = self.panel_lines(&window, *selection.start(), selection.end() + 1 - selection.start());
-
-        if rows.is_empty() {
-            return Err("there is nothing to copy".to_string());
-        }
-
-        self.copy_rows(&rows);
-        Ok(rows.len())
-    }
-
-    /// Copies what the Git tool window shows on the right: the diff, the
-    /// commit, or the output.
-    fn copy_git_content(&mut self) -> Result<usize, String> {
-        use crate::git::GitTab;
-        let rows = match self.vcs.ui.tab {
-            GitTab::Changes | GitTab::Agent => self.vcs.ui.diff.as_text(),
-            GitTab::Log => self.vcs.ui.log.lines.clone(),
-            GitTab::Output => self.git_lines(),
+        let rows = match window == "git" && self.vcs.ui.tab.has_diff() {
+            true => self.vcs.ui.diff.as_text(),
+            false => self.panel_lines(&window, *selection.start(), selection.end() + 1 - selection.start()),
         };
 
         if rows.is_empty() {
@@ -253,6 +247,10 @@ impl Ide {
     }
 
     pub(crate) fn scroll_panel(&mut self, window: &str, delta: isize) {
+        if window == "git" {
+            return self.scroll_git(crate::git::GitPane::Content, delta);
+        }
+
         let last = self.panel_len(window).saturating_sub(1);
         let state = self.panels.entry(window.to_string()).or_default();
         state.scroll = ((state.scroll as isize + delta).max(0) as usize).min(last);
@@ -264,12 +262,18 @@ impl Ide {
             return;
         };
         let last = self.panel_len(&window).saturating_sub(1) as isize;
+        let is_git = window == "git";
         let state = self.panels.entry(window).or_default();
         let current = state.selected.map_or(if delta > 0 { -1 } else { last + 1 }, |selected| selected as isize);
         let selected = (current + delta).clamp(0, last.max(0)) as usize;
         (state.selected, state.anchor) = (Some(selected), None);
         state.detached = true;
         state.scroll = state.scroll.min(selected);
+
+        if is_git {
+            self.reveal_git_line(selected);
+        }
+
         self.request_redraw();
     }
 

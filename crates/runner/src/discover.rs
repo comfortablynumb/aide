@@ -1,7 +1,8 @@
 use crate::build_options::{BuildOptions, Variant};
 use crate::cmake::CMakeProject;
 use crate::config::{Action, RunConfig, Toolchain};
-use crate::{cargo, golang};
+use crate::local::Surroundings;
+use crate::{cargo, golang, projects};
 use aide_process::{CommandSpec, ProcessHost};
 use aide_workspace::{file_name_of, parent_of, FileSystem};
 
@@ -14,16 +15,25 @@ pub struct Discovery {
     pub presets: Vec<String>,
 }
 
+/// The open folder and the files in it that give projects away.
+#[derive(Debug, Clone, Copy)]
+pub struct ProjectFiles<'a> {
+    pub root: &'a str,
+    pub markers: &'a [String],
+    /// Where the system looks for programs: the variable `PATH`.
+    pub search_path: &'a str,
+}
+
 /// Detects run configurations from the project marker files of a workspace.
 /// Nested markers below an already handled project of the same kind are
 /// skipped: a Cargo workspace or Go module lists its own members.
-pub fn discover(markers: &[String], options: &BuildOptions, host: &dyn ProcessHost, fs: &dyn FileSystem) -> Discovery {
+pub fn discover(files: &ProjectFiles, options: &BuildOptions, host: &dyn ProcessHost, fs: &dyn FileSystem) -> Discovery {
     let mut discovery = Discovery::default();
     let mut handled: Vec<(Toolchain, String)> = Vec::new();
-    let mut ordered: Vec<&String> = markers.iter().collect();
+    let mut ordered: Vec<&String> = files.markers.iter().collect();
     ordered.sort_by_key(|marker| marker.matches('/').count());
 
-    for marker in ordered {
+    for marker in &ordered {
         let (Some(dir), Some(toolchain)) = (parent_of(marker), toolchain_of(file_name_of(marker))) else {
             continue;
         };
@@ -46,6 +56,14 @@ pub fn discover(markers: &[String], options: &BuildOptions, host: &dyn ProcessHo
         }
     }
 
+    let around = Surroundings {
+        root: files.root,
+        find_program: &|name| host.find_program(name),
+        exists: &|path| fs.exists(path),
+        read: &|path| fs.read_to_string(path).ok(),
+        search_path: files.search_path,
+    };
+    discovery.configs.extend(projects::configs(&ordered, &around));
     discovery
 }
 
@@ -64,7 +82,7 @@ fn project_configs(toolchain: Toolchain, dir: &str, host: &dyn ProcessHost) -> R
         Toolchain::Cargo => cargo::configs(dir, host),
         Toolchain::Go => golang::configs(dir, host),
         Toolchain::Make => Ok(vec![RunConfig::new("make", Action::Build, Toolchain::Make).step(CommandSpec::new("make").cwd(dir))]),
-        Toolchain::CMake | Toolchain::File | Toolchain::Custom => Ok(Vec::new()),
+        Toolchain::CMake | Toolchain::File | Toolchain::Script | Toolchain::Custom => Ok(Vec::new()),
     }
 }
 
@@ -106,7 +124,7 @@ mod tests {
         let metadata = r#"{"packages":[{"name":"a","targets":[{"kind":["bin"],"name":"a"}]}],"target_directory":"/w/target"}"#;
         let host = MockProcessHost::new().on("cargo metadata", MockRun::ok(metadata));
         let markers: Vec<String> = ["/w/crates/a/Cargo.toml", "/w/Cargo.toml", "/w/tools/go.mod", "/w/c/Makefile"].iter().map(|m| m.to_string()).collect();
-        let discovery = discover(&markers, &BuildOptions::default(), &host, &MemoryFs::new());
+        let discovery = discover(&ProjectFiles { root: "/w", markers: &markers, search_path: "" }, &BuildOptions::default(), &host, &MemoryFs::new());
         let names: Vec<&str> = discovery.configs.iter().map(|config| config.name.as_str()).collect();
         assert_eq!(names, ["a", "cargo build", "cargo check", "cargo test", "make"]);
         assert_eq!(discovery.warnings.len(), 1, "go is not installed in this scenario");

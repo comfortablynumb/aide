@@ -2,8 +2,8 @@
 //! in which of several allowed shapes they answer with; all are accepted.
 
 use crate::types::{
-    CallItem, CodeAction, CompletionItem, Diagnostic, DiagnosticSeverity, FileEdits, InlayHint, LspLocation, LspPosition, LspRange, SemanticToken,
-    SignatureInfo, SymbolInfo, TextEdit,
+    CallItem, CodeAction, CompletionItem, Diagnostic, DiagnosticSeverity, Fate, FileEdits, InlayHint, Inserts, LspLocation, LspPosition, LspRange,
+    SemanticToken, SignatureInfo, SymbolInfo, TextEdit,
 };
 use crate::uri::uri_to_path;
 use serde_json::Value;
@@ -22,8 +22,11 @@ fn text(value: &Value, key: &str) -> String {
 
 pub fn diagnostics(params: &Value) -> Option<(String, Vec<Diagnostic>)> {
     let path = uri_to_path(params.get("uri")?.as_str()?)?;
-    let items = params.get("diagnostics")?.as_array()?.iter().filter_map(diagnostic).collect();
-    Some((path, items))
+    Some((path, problems(Some(params.get("diagnostics")?))))
+}
+
+pub fn problems(items: Option<&Value>) -> Vec<Diagnostic> {
+    items.and_then(Value::as_array).into_iter().flatten().filter_map(diagnostic).collect()
 }
 
 fn diagnostic(value: &Value) -> Option<Diagnostic> {
@@ -54,6 +57,7 @@ fn completion(value: &Value) -> Option<CompletionItem> {
     let unresolved = extra_edits.is_empty() && value.get("data").is_some_and(|data| !data.is_null());
 
     Some(CompletionItem {
+        inserts: if value.get("insertTextFormat").and_then(Value::as_u64) == Some(2) { Inserts::Template } else { Inserts::Text },
         extra_edits,
         resolve: unresolved.then(|| without_documentation(value)),
         detail: text(value, "detail"),
@@ -161,21 +165,40 @@ fn text_edit(value: &Value) -> Option<TextEdit> {
     Some(TextEdit { range: range(value.get("range")?)?, text: text(value, "newText") })
 }
 
-/// A `WorkspaceEdit` with either `changes` or `documentChanges`.
+/// A `WorkspaceEdit` with either `changes` or `documentChanges`; a file
+/// that is mentioned several times is listed once.
 pub fn workspace_edit(result: &Value) -> Vec<FileEdits> {
-    let mut files = Vec::new();
+    let changes = result.get("changes").and_then(Value::as_object).into_iter().flatten();
+    let texts = changes.filter_map(|(uri, edits)| Some(FileEdits::new(uri_to_path(uri)?, text_edits(edits))));
+    let steps = result.get("documentChanges").and_then(Value::as_array).into_iter().flatten().filter_map(document_change);
+    let mut files: Vec<FileEdits> = Vec::new();
 
-    for (uri, edits) in result.get("changes").and_then(Value::as_object).into_iter().flatten() {
-        files.extend(uri_to_path(uri).map(|path| FileEdits { path, edits: text_edits(edits) }));
-    }
-
-    for change in result.get("documentChanges").and_then(Value::as_array).into_iter().flatten() {
-        let uri = change.get("textDocument").and_then(|document| document.get("uri")).and_then(Value::as_str);
-        let edits = change.get("edits").map(text_edits).unwrap_or_default();
-        files.extend(uri.and_then(uri_to_path).map(|path| FileEdits { path, edits }));
+    for file in texts.chain(steps) {
+        match files.iter_mut().find(|known| known.path == file.path) {
+            Some(known) => {
+                known.edits.extend(file.edits);
+                known.fate = if file.fate == Fate::Stays { std::mem::take(&mut known.fate) } else { file.fate };
+            }
+            None => files.push(file),
+        }
     }
 
     files
+}
+
+/// Edits of a document, or a file that is made or gets another path.
+fn document_change(change: &Value) -> Option<FileEdits> {
+    let path = |key: &str| change.get(key).and_then(Value::as_str).and_then(uri_to_path);
+
+    match change.get("kind").and_then(Value::as_str) {
+        Some("create") => Some(FileEdits { fate: Fate::IsNew, ..FileEdits::new(path("uri")?, Vec::new()) }),
+        Some("rename") => Some(FileEdits { fate: Fate::MovesTo(path("newUri")?), ..FileEdits::new(path("oldUri")?, Vec::new()) }),
+        Some(_) => None,
+        None => {
+            let uri = change.get("textDocument").and_then(|document| document.get("uri")).and_then(Value::as_str);
+            Some(FileEdits::new(uri.and_then(uri_to_path)?, change.get("edits").map(text_edits).unwrap_or_default()))
+        }
+    }
 }
 
 /// `DocumentSymbol[]` (hierarchical) or `SymbolInformation[]` (flat).
@@ -388,6 +411,20 @@ mod tests {
         assert_eq!(found.iter().map(|symbol| (symbol.name.as_str(), symbol.kind, symbol.depth)).collect::<Vec<_>>(), [("S", "struct", 0), ("f", "field", 1)]);
         let flat = json!([{ "name": "main", "kind": 12, "location": { "uri": "file:///w/m.c", "range": r(5, 4, 5, 8) }, "containerName": "m" }]);
         assert_eq!(symbols(&flat, "/ignored")[0].location.path, "/w/m.c");
+    }
+
+    #[test]
+    fn a_workspace_edit_may_make_and_move_files() {
+        let insert = json!({ "textDocument": { "uri": "file:///w/new.rs", "version": null }, "edits": [{ "range": r(0, 0, 0, 0), "newText": "fn a() {}" }] });
+        let old = json!({ "textDocument": { "uri": "file:///w/a.rs", "version": 1 }, "edits": [{ "range": r(2, 0, 2, 1), "newText": ";" }] });
+        let more = json!({ "textDocument": { "uri": "file:///w/a.rs", "version": 1 }, "edits": [{ "range": r(5, 0, 5, 1), "newText": "" }] });
+        let moved = json!({ "kind": "rename", "oldUri": "file:///w/b.rs", "newUri": "file:///w/c.rs" });
+        let files = workspace_edit(
+            &json!({ "documentChanges": [{ "kind": "create", "uri": "file:///w/new.rs" }, insert, old, more, moved, { "kind": "delete", "uri": "file:///w/d.rs" }] }),
+        );
+        let shown: Vec<(&str, usize, &Fate)> = files.iter().map(|file| (file.path.as_str(), file.edits.len(), &file.fate)).collect();
+        assert_eq!(shown, [("/w/new.rs", 1, &Fate::IsNew), ("/w/a.rs", 2, &Fate::Stays), ("/w/b.rs", 0, &Fate::MovesTo("/w/c.rs".into()))]);
+        assert!(!files[0].is_empty() && !files[2].is_empty() && FileEdits::new("/w/x", Vec::new()).is_empty());
     }
 
     #[test]

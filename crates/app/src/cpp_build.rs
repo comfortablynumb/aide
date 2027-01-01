@@ -142,7 +142,7 @@ impl Ide {
     /// Asks the project of a file that was opened for its flags, once,
     /// when nobody has them yet.
     pub(crate) fn want_flags(&mut self, path: &str) {
-        let Some((toolchain, dir)) = self.cpp_project(path).filter(|_| self.reads_flags()) else {
+        let Some((toolchain, dir)) = self.cpp_project(path).filter(|_| self.reads_flags() && self.is_trusted()) else {
             return;
         };
 
@@ -159,7 +159,7 @@ impl Ide {
         let name = file_name_of(path);
         let of_build = ["CMakeLists.txt", "CMakePresets.json", "CMakeUserPresets.json", "Makefile"].contains(&name);
 
-        if !(of_build || ["cmake", "mk"].contains(&extension_of(path).as_str())) || !self.reads_flags() {
+        if !(of_build || ["cmake", "mk"].contains(&extension_of(path).as_str())) || !self.reads_flags() || !self.is_trusted() {
             return;
         }
 
@@ -186,7 +186,7 @@ impl Ide {
                 return;
             };
             let result = match event {
-                RunEvent::Output { stream: Stream::Info, .. } | RunEvent::Finished { stopped: true, .. } => return,
+                RunEvent::Output { stream: Stream::Info, .. } | RunEvent::Written | RunEvent::Finished { stopped: true, .. } => return,
                 RunEvent::Output { line, .. } => return lines.push(line),
                 RunEvent::Finished { .. } if toolchain == Toolchain::Make => match write_make_commands(&dir, &lines.join("\n"), fs.as_ref()) {
                     0 => Err(format!("make showed no compiler command: {}", reason(&lines))),
@@ -196,10 +196,7 @@ impl Ide {
                 RunEvent::Finished { .. } => Err(format!("cmake failed: {}", reason(&lines))),
             };
 
-            if let Ok(outbox) = outbox.lock() {
-                let _ = outbox.send(Message::FlagsRead(result));
-            }
-
+            let _ = outbox.send(Message::FlagsRead(result));
             waker();
         });
         self.run.cpp.reading = Some(aide_runner::start(&config, self.services.processes.clone(), sink));

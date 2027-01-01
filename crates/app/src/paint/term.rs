@@ -22,7 +22,7 @@ struct Run {
     plain: bool,
 }
 
-fn named(theme: &Theme, color: TermColor) -> Option<Color> {
+pub(super) fn named(theme: &Theme, color: TermColor) -> Option<Color> {
     let (r, g, b) = match color {
         TermColor::Default => return None,
         TermColor::Indexed(index) if theme.is_light() => palette_on_light(index),
@@ -109,20 +109,24 @@ fn paint_row(painter: &mut Painter, place: (Point, Rect), cells: &[Cell], cursor
     }
 }
 
-/// Underlines the path or address the mouse is on while Ctrl is held.
+/// Underlines the path or address the mouse is on while Ctrl is held, on
+/// every row it takes up.
 fn paint_link(ide: &Ide, painter: &mut Painter, (session, place): (&TermSession, TermPlace)) {
-    let link = ide.input.link.term.as_ref().filter(|link| link.place == place);
-    let row = link.and_then(|link| link.line.checked_sub(session.first_line())).filter(|row| *row < session.screen.size().0);
+    let Some(link) = ide.input.link.term.as_ref().filter(|link| link.place == place) else {
+        return;
+    };
+    let (area, line, cell) = (ide.term_rect(place), painter.metrics.line, painter.metrics.cell);
 
-    if let Some((link, row)) = link.zip(row) {
-        let (area, line, cell) = (ide.term_rect(place), painter.metrics.line, painter.metrics.cell);
-        let (x, y) = (area.x + link.columns.start as f32 * cell, area.y + (row + 1) as f32 * line - 2.0);
-        painter.fill(Rect::new(x, y, link.columns.len() as f32 * cell, 1.0), painter.theme.accent);
+    for (row, columns) in link.rest.iter().map(|(row, columns)| (*row, columns)).chain([(link.line, &link.columns)]) {
+        if let Some(row) = row.checked_sub(session.first_line()).filter(|row| *row < session.screen.size().0) {
+            let (x, y) = (area.x + columns.start as f32 * cell, area.y + (row + 1) as f32 * line - 2.0);
+            painter.fill(Rect::new(x, y, columns.len() as f32 * cell, 1.0), painter.theme.accent);
+        }
     }
 }
 
 /// The cursor of a terminal that does not have the keyboard: a frame.
-fn paint_idle_cursor(painter: &mut Painter, cell: Rect) {
+pub(super) fn paint_idle_cursor(painter: &mut Painter, cell: Rect) {
     let color = painter.theme.text_dim;
 
     for edge in [
@@ -164,6 +168,11 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter, (session, place): (&TermSe
     }
 
     paint_link(ide, painter, (session, place));
-    let node = if place == TermPlace::Agent { "agent-terminal" } else { "terminal" };
+    let node = match place {
+        TermPlace::Agent => "agent-terminal",
+        TermPlace::Shell => "terminal",
+        TermPlace::Run => "run-terminal",
+        TermPlace::Debug => "debug-terminal",
+    };
     painter.scene.node(node, &session.screen.text().join("\n"), area);
 }

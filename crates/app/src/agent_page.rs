@@ -66,7 +66,7 @@ pub struct AgentPage {
     /// file was opened, which the page gives way to.
     seen: Option<(usize, DocId)>,
     pub rects: AgentRects,
-    /// The agent waits for an answer while the page is hidden.
+    /// The agent is done or waits for an answer while the page is hidden.
     pub wants_attention: bool,
 }
 
@@ -127,15 +127,9 @@ impl Ide {
         self.agent.page.seen = key;
     }
 
-    /// The agent needs an answer: marks the Agent tab unless the page is
-    /// in front. The keyboard stays where it is, so that what is being
-    /// typed elsewhere cannot answer the agent by accident.
+    /// The agent has news: marks the Agent tab unless the page is in front.
     pub(crate) fn agent_wants_attention(&mut self) {
-        if !self.agent.page.shown {
-            self.agent.page.wants_attention = true;
-            self.set_status("The agent is waiting for your answer: open the Agent tab");
-        }
-
+        self.agent.page.wants_attention |= !self.agent.page.shown;
         self.request_redraw();
     }
 

@@ -4,6 +4,7 @@ mod change;
 mod commands;
 mod conflict;
 mod diff;
+mod github;
 mod ignore;
 mod linediff;
 mod log;
@@ -19,7 +20,11 @@ mod worktree;
 pub use change::{changes, take_lines, touches, Change, Versions};
 pub use commands::{amend_args, blame_args, checkout_args, commit_args, diff_args, log_args, DiffTarget, STATUS_ARGS};
 pub use conflict::{find_conflicts, Conflict, Keep};
-pub use diff::{parse_marks, LineMark, MarkKind};
+pub use diff::{parse_marks, parse_numstat, FileCount, LineMark, MarkKind};
+pub use github::{
+    github_remotes, job_log_args, parse_job_log, parse_report, parse_tracking, pull_args, pull_text, put_chosen_first, rerun_args, tracking_args, CiCheck,
+    CiState, GitHubReport, LogKind, LogLine, Pull, PullText, Question, Remote, RemoteBranch, Repository, Tracking, CHOSEN_REMOTE, PULL_LOG,
+};
 pub use ignore::{ignore_addition, ignore_line};
 pub use linediff::{count_changes, diff_lines, hunks, DiffLine, LineKind};
 pub use log::{parse_blame, parse_branches, parse_log, BlameLine, Branch, Commit, LOG_FORMAT};

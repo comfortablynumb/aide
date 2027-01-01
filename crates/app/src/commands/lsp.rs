@@ -12,7 +12,6 @@ const MAX_COMPLETIONS: usize = 50;
 pub fn register(registry: &mut Registry<Ide>) {
     registry.toolset("lsp", "Language server features: status, hover and completions at a position.");
     registry.toolset("nav", "Code navigation: definitions, usages and file structure.");
-    registry.toolset("refactor", "Semantic refactorings through the language server.");
     registry.toolset("format", "Reformat code with the language server's formatter.");
     register_commands(registry);
     register_tools(registry);
@@ -89,8 +88,14 @@ fn register_commands(registry: &mut Registry<Ide>) {
     let restart = ToolSpec::new("lsp.restart", Level::Execute, "Stops every language server and starts fresh ones for the open files.")
         .command("Restart Language Servers");
     registry.add(restart, |ide: &mut Ide, _: NoArgs| {
+        ide.reload_settings();
         ide.restart_language_servers();
         Ok(())
+    });
+    let offer = "Lists the language servers that can be installed for the active file, to choose one. `toolchain.install` installs one by name.";
+    registry.add(ToolSpec::new("lsp.offer_server", Level::Edit, offer).command("Install a Language Server..."), |ide: &mut Ide, _: NoArgs| {
+        ide.offer_server().map_err(ToolError::failed)?;
+        Ok(json!({ "servers": ide.server_offer_items("").into_iter().map(|item| json!({ "name": item.label, "command": item.detail })).collect::<Vec<_>>() }))
     });
     command(registry, "refactor.rename_symbol", "Rename...", Ide::start_rename);
     command(registry, "window.toggle_usages", "Toggle Usages Tool Window", |ide| super::toggle_tool_window(ide, "usages"));
@@ -110,16 +115,6 @@ struct PositionArgs {
 struct FileArgs {
     /// File to act on; defaults to the active editor.
     path: Option<String>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-struct RenameArgs {
-    path: Option<String>,
-    /// 1-based line of the symbol.
-    line: usize,
-    /// 1-based column inside the symbol.
-    column: usize,
-    new_name: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -278,12 +273,6 @@ fn register_tools(registry: &mut Registry<Ide>) {
         let settings = ide.editors.document(index).map(|document| document.settings.clone()).unwrap_or_default();
         let params = aide_lsp::formatting(&path, settings.indent_width, settings.indent_style == aide_workspace::IndentStyle::Spaces);
         ask(ide, Query { index, request: Request::Formatting, params, finish: edits_result })
-    });
-    let rename = ToolSpec::new("refactor.rename", Level::Edit, "Renames the symbol at a position in every file that uses it (buffers only; not saved).");
-    registry.add_outcome(rename, |ide: &mut Ide, args: RenameArgs| {
-        let index = tab_for(ide, args.path.as_deref())?;
-        let (path, position) = protocol_position(ide, index, args.line, args.column)?;
-        ask(ide, Query { index, request: Request::Rename, params: aide_lsp::rename(&path, position, &args.new_name), finish: edits_result })
     });
     let wait =
         ToolSpec::new("diagnostics.wait", Level::Read, "Waits for the language server to report on a file after an edit, then returns that file's problems.");

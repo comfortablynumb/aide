@@ -3,6 +3,7 @@
 
 use crate::fields::FieldId;
 use crate::ide::{Focus, Ide};
+use crate::news::AgentNews;
 use crate::panels::{PanelLine, Tone};
 use crate::text_field::{FieldKey, TextField};
 use aide_acp::{AcpEvent, AcpOutbox, AgentClient, McpServerSpec, PermissionOption};
@@ -362,6 +363,7 @@ impl Ide {
                 StreamEvent::Closed if self.agent.is_running() => {
                     let detail = std::mem::take(&mut self.agent.stderr).join("\n");
                     self.agent.say(Speaker::Error, format!("The agent exited.\n{detail}"));
+                    self.agent_news(AgentNews::Ended);
                     self.stop_agent();
                 }
                 StreamEvent::Closed => {}
@@ -394,8 +396,8 @@ impl Ide {
                 self.agent.say(Speaker::Info, format!("Plan:\n{}", lines.join("\n")));
             }
             AcpEvent::Permission { request, title, options } => {
-                self.agent.permission = Some(PendingPermission { request, title, options });
-                self.agent_wants_attention();
+                self.agent.permission = Some(PendingPermission { request, title: title.clone(), options });
+                self.agent_news(AgentNews::Asks(title));
             }
             AcpEvent::ReadFile { request, path, line, limit } => {
                 let answer = self.agent_read(&path, line, limit).map(|content| json!({ "content": content }));
@@ -410,15 +412,28 @@ impl Ide {
                 self.agent.reviews.clear();
                 self.agent.changes.stale = true;
 
-                if stop_reason != "end_turn" {
-                    self.agent.say(Speaker::Info, format!("Turn ended: {stop_reason}"));
-                }
+                self.agent_turn_ended(&stop_reason);
             }
             AcpEvent::Failed(message) => {
                 self.agent.turns += 1;
                 self.agent.queued = None;
-                self.agent.say(Speaker::Error, message);
+                self.agent.say(Speaker::Error, message.clone());
+                self.agent_news(AgentNews::Failed(message));
             }
+        }
+    }
+
+    fn agent_turn_ended(&mut self, reason: &str) {
+        if reason == "end_turn" {
+            return self.agent_news(AgentNews::Done);
+        }
+
+        let note = format!("Turn ended: {reason}");
+        self.agent.say(Speaker::Info, note.clone());
+
+        // The user who cancelled it knows.
+        if reason != "cancelled" {
+            self.agent_news(AgentNews::Failed(note));
         }
     }
 

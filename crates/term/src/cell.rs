@@ -29,15 +29,25 @@ pub struct Cell {
     /// `'\0'` in the second cell of a character two cells wide.
     pub ch: char,
     pub style: Style,
+    /// The line was too long for the row: it goes on in the next one. Set
+    /// on the last cell of a row.
+    pub wraps: bool,
 }
 
 impl Cell {
-    pub const BLANK: Cell =
-        Cell { ch: ' ', style: Style { fg: Color::Default, bg: Color::Default, bold: false, dim: false, italic: false, underline: false, inverse: false } };
+    pub const BLANK: Cell = Cell {
+        ch: ' ',
+        style: Style { fg: Color::Default, bg: Color::Default, bold: false, dim: false, italic: false, underline: false, inverse: false },
+        wraps: false,
+    };
+
+    pub fn new(ch: char, style: Style) -> Cell {
+        Cell { ch, style, wraps: false }
+    }
 
     /// An empty cell with the background of `style`, as erasing leaves.
     pub fn erased(style: Style) -> Cell {
-        Cell { ch: ' ', style: Style { bg: style.bg, ..Style::default() } }
+        Cell::new(' ', Style { bg: style.bg, ..Style::default() })
     }
 
     /// The second half of a wide character.

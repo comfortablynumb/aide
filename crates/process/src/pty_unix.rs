@@ -6,6 +6,7 @@ use std::io::{Error, Read, Result, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -58,6 +59,8 @@ pub(crate) struct UnixPty {
     master: OwnedFd,
     child: Mutex<std::process::Child>,
     id: u32,
+    /// The program was waited for: its id may belong to another by now.
+    ended: AtomicBool,
     output: Mutex<Option<File>>,
     input: Mutex<Option<File>>,
 }
@@ -76,7 +79,14 @@ pub(crate) fn spawn(mut command: Command, size: PtySize) -> Result<UnixPty> {
     // output would never end.
     drop(command);
     let (output, input) = (File::from(master.try_clone()?), File::from(master.try_clone()?));
-    Ok(UnixPty { master, id: child.id(), child: Mutex::new(child), output: Mutex::new(Some(output)), input: Mutex::new(Some(input)) })
+    Ok(UnixPty {
+        master,
+        id: child.id(),
+        child: Mutex::new(child),
+        ended: AtomicBool::new(false),
+        output: Mutex::new(Some(output)),
+        input: Mutex::new(Some(input)),
+    })
 }
 
 fn take<T>(slot: &Mutex<Option<File>>, boxed: impl FnOnce(File) -> T) -> Option<T> {
@@ -99,6 +109,10 @@ impl Pty for UnixPty {
     /// The program leads its own process group: the hang-up reaches
     /// what it started too.
     fn kill(&self) {
+        if self.ended.load(Ordering::SeqCst) {
+            return;
+        }
+
         // SAFETY: signals a process group by the id of a child of ours.
         unsafe { libc::killpg(self.id as libc::pid_t, libc::SIGHUP) };
 
@@ -113,11 +127,18 @@ impl Pty for UnixPty {
             let state = self.child.lock().ok().map(|mut child| child.try_wait());
 
             match state {
-                Some(Ok(Some(status))) => return status.code(),
+                Some(Ok(Some(status))) => {
+                    self.ended.store(true, Ordering::SeqCst);
+                    return status.code();
+                }
                 Some(Ok(None)) => std::thread::sleep(WAIT_POLL),
                 _ => return None,
             }
         }
+    }
+
+    fn id(&self) -> u32 {
+        self.id
     }
 }
 

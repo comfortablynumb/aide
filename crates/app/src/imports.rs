@@ -206,7 +206,7 @@ impl Ide {
 
         match params.and_then(|params| self.lsp_request(index, Request::OrganizeImports, params, false)) {
             Some((_, id)) => self.lsp.imports.organizing = Some((id, version)),
-            None => self.set_status(self.why_no_answer()),
+            None => self.no_answer(),
         }
     }
 
@@ -270,6 +270,7 @@ mod tests {
 
     fn item(name: &str) -> CompletionItem {
         CompletionItem {
+            inserts: Default::default(),
             label: name.into(),
             detail: String::new(),
             kind: "struct",
@@ -359,7 +360,7 @@ mod tests {
     fn organizing_changes_only_what_differs() {
         let mut ide = ide("use b;\nuse a;\n\nfn main() {}\n");
         let whole = LspRange { start: LspPosition::default(), end: LspPosition { line: 4, character: 0 } };
-        let files = vec![FileEdits { path: PATH.into(), edits: vec![TextEdit { range: whole, text: "use a;\n\nfn main() {}\n".into() }] }];
+        let files = vec![FileEdits::new(PATH, vec![TextEdit { range: whole, text: "use a;\n\nfn main() {}\n".into() }])];
         let action = CodeAction { title: "Remove all unused imports".into(), kind: "quickfix".into(), files, command: None };
         to_end(&mut ide);
         ide.edit(EditorAction::Insert("// end".into()));

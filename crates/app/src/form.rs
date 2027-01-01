@@ -21,6 +21,15 @@ pub enum Control {
     Action,
     /// A title above the rows that follow.
     Heading,
+    /// A line of text.
+    Line,
+}
+
+impl Control {
+    /// Whether there is nothing to fill in or to press.
+    pub(crate) fn is_text(&self) -> bool {
+        matches!(self, Control::Heading | Control::Line)
+    }
 }
 
 /// A value a text field offers in the list under it.
@@ -54,12 +63,21 @@ pub struct Field {
     pub corner: bool,
     /// Shown dimmed in an empty text field: what leaving it empty means.
     pub placeholder: String,
+    /// Lines a text field is high. With more than one, Enter starts a new
+    /// line in it.
+    pub rows: usize,
 }
 
 impl Field {
     pub fn text(key: &str, label: &str, hint: &str) -> Self {
         let (control, options) = (Control::Text(TextField::default()), Vec::new());
-        Self { key: key.into(), label: label.into(), hint: hint.into(), control, options, corner: false, placeholder: String::new() }
+        Self { key: key.into(), label: label.into(), hint: hint.into(), control, options, corner: false, placeholder: String::new(), rows: 1 }
+    }
+
+    /// The same text field for a text of several lines.
+    pub fn of_rows(mut self, rows: usize) -> Self {
+        self.rows = rows;
+        self
     }
 
     /// The same text field offering `options`.
@@ -99,6 +117,19 @@ impl Field {
         Self { control: Control::Heading, ..Self::text("", label, "") }
     }
 
+    /// What is in a text field, without the space around it.
+    pub fn text_in(&self) -> &str {
+        match &self.control {
+            Control::Text(text) => text.trim(),
+            _ => "",
+        }
+    }
+
+    /// A line of text that explains something.
+    pub fn line(text: &str) -> Self {
+        Self { control: Control::Line, ..Self::text("", text, "") }
+    }
+
     /// The same field, drawn at the top right of the form.
     pub fn in_corner(mut self) -> Self {
         self.corner = true;
@@ -111,7 +142,7 @@ impl Field {
             Control::Text(text) => *text = value.into(),
             Control::Choice { options, selected } => *selected = options.iter().position(|option| option == value).unwrap_or(0),
             Control::Check(on) => *on = value == "true",
-            Control::Action | Control::Heading => {}
+            Control::Action | Control::Heading | Control::Line => {}
         }
 
         self
@@ -179,6 +210,10 @@ pub enum FormKind {
     MovePath,
     /// Asks for the names of pasted files.
     Paste,
+    /// Asks whether the programs of the folder may run.
+    Trust,
+    /// What a pull request says and where it goes.
+    PullRequest,
 }
 
 /// What the person did with the form, for the dialog that owns it.
@@ -227,7 +262,7 @@ impl Form {
     /// Replaces the rows and puts the keyboard on the first usable one.
     pub fn set_fields(&mut self, fields: Vec<Field>) {
         self.fields = fields;
-        self.focus = self.fields.iter().position(|field| field.control != Control::Heading).unwrap_or(0);
+        self.focus = self.fields.iter().position(|field| !field.control.is_text()).unwrap_or(0);
         self.close_list();
     }
 
@@ -323,6 +358,7 @@ impl Form {
         match self.fields.get(self.focus) {
             Some(field) if field.corner => &field.hint,
             Some(Field { control: Control::Text(_), options, .. }) if !options.is_empty() => "Down lists what the project has; anything else may be typed",
+            Some(Field { control: Control::Text(_), rows: 2.., .. }) => "Enter starts a new line; Ctrl+Enter presses the main button",
             Some(Field { control: Control::Choice { .. }, .. }) => "Left and Right change the value",
             Some(Field { control: Control::Check(_), .. }) => "Space or a click switches it",
             _ => "",
@@ -354,7 +390,7 @@ impl Form {
         for _ in 0..count {
             at = (at + delta).rem_euclid(count);
 
-            if self.fields[at as usize].control != Control::Heading {
+            if !self.fields[at as usize].control.is_text() {
                 self.focus = at as usize;
                 self.close_list();
                 return;
@@ -393,11 +429,18 @@ impl Form {
         }
     }
 
+    /// Whether the keyboard is in a text field of several lines.
+    fn is_in_tall(&self) -> bool {
+        self.fields.get(self.focus).is_some_and(|field| field.rows > 1)
+    }
+
     /// Adds typed or pasted text to the text field that has the keyboard.
     pub fn insert(&mut self, text: &str) -> FormEvent {
+        let tall = self.is_in_tall();
+
         match self.fields.get_mut(self.focus).map(|field| &mut field.control) {
             Some(Control::Text(value)) => {
-                value.insert(&text.chars().filter(|c| !c.is_control()).collect::<String>());
+                value.insert(&text.chars().filter(|c| !c.is_control() || (tall && *c == '\n')).collect::<String>());
                 self.typed()
             }
             _ => FormEvent::None,
@@ -430,7 +473,7 @@ impl Form {
 
     /// Gives the field `key` a value, as typing or clicking would.
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
-        let at = self.fields.iter().position(|field| field.key == key && !matches!(field.control, Control::Action | Control::Heading));
+        let at = self.fields.iter().position(|field| field.key == key && field.control != Control::Action && !field.control.is_text());
         let at = at.ok_or_else(|| format!("the form has no field `{key}` to fill in"))?;
         self.fields[at] = self.fields[at].clone().with(value);
         self.focus = at;
@@ -441,7 +484,8 @@ impl Form {
     /// Up, Down and Tab move between the rows (with Alt: in the list
     /// on the left; in a field that offers suggestions Down lists them),
     /// Left, Right and Space change a choice or a switch, Enter presses
-    /// the main button or the action row, Escape closes.
+    /// the main button or the action row (in a text of several lines
+    /// only with Ctrl), Escape closes.
     pub fn key(&mut self, press: &KeyPress) -> FormEvent {
         if let Some(event) = self.list_key(press) {
             return event;
@@ -459,6 +503,7 @@ impl Form {
             Key::Up => self.move_focus(-1),
             Key::Down => self.move_focus(1),
             Key::Tab => self.move_focus(if back { -1 } else { 1 }),
+            Key::Enter if self.is_in_tall() && !press.modifiers.is_command() => return self.insert("\n"),
             Key::Enter => return self.confirm(),
             Key::Backspace => return self.erase(),
             Key::Left | Key::Right if !is_text => return self.step(self.focus, press.key == Key::Right),
@@ -570,6 +615,8 @@ impl Ide {
             (event, Some(FormKind::ReplaceFiles)) => self.replace_form_event(event),
             (event, Some(FormKind::MovePath)) => self.move_form_event(event),
             (event, Some(FormKind::Paste)) => self.paste_form_event(event),
+            (event, Some(FormKind::Trust)) => self.trust_form_event(event),
+            (event, Some(FormKind::PullRequest)) => self.pull_form_event(event),
         }
 
         self.request_redraw();
@@ -663,6 +710,20 @@ mod tests {
         assert_eq!((form.focus, form.listing), (1, false));
         assert_eq!(form.key(&press(Key::Down)), FormEvent::None);
         assert_eq!(form.focus, 0, "a field without suggestions lets Down move on");
+    }
+
+    #[test]
+    fn in_a_text_of_several_lines_enter_starts_a_new_one() {
+        let mut form = form();
+        form.set_fields(vec![Field::text("body", "Description", "").of_rows(4), Field::check("draft", "Draft", "")]);
+        form.insert("one\r\ntwo");
+        assert_eq!(form.key(&press(Key::Enter)), FormEvent::Changed);
+        form.key(&typed("3"));
+        assert_eq!((form.value("body").as_str(), form.tip().starts_with("Enter starts")), ("one\ntwo\n3", true));
+        let with_ctrl = KeyPress { key: Key::Enter, modifiers: Modifiers { ctrl: true, ..Modifiers::NONE }, text: None };
+        assert_eq!(form.key(&with_ctrl), FormEvent::Button("save"));
+        form.key(&press(Key::Tab));
+        assert_eq!((form.focus, form.key(&press(Key::Enter))), (1, FormEvent::Button("save")));
     }
 
     #[test]

@@ -40,7 +40,7 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
     }
 
     let found = &compared.found;
-    paint_rows(painter, rects.body, &Sides { rows: &found.rows, sides: &found.sides, scroll: compared.scroll, column: compared.column });
+    paint_rows(painter, rects.body, &Sides { rows: &found.rows, sides: &found.sides, scroll: compared.scroll, column: compared.column, buttons: (&[], 0.0) });
 }
 
 fn halves(area: Rect) -> (Rect, Rect) {
@@ -89,6 +89,8 @@ pub(super) struct Sides<'a> {
     pub scroll: usize,
     /// Columns scrolled to the right.
     pub column: usize,
+    /// The rows that end in buttons, and how wide these are.
+    pub buttons: (&'a [usize], f32),
 }
 
 /// One half of a row.
@@ -98,6 +100,8 @@ struct Half<'a> {
     differs: Range<usize>,
     text: String,
     on_right: bool,
+    /// What the buttons at the end take.
+    taken: f32,
 }
 
 pub(super) fn paint_rows(painter: &mut Painter, body: Rect, view: &Sides) {
@@ -114,10 +118,12 @@ pub(super) fn paint_rows(painter: &mut Painter, body: Rect, view: &Sides) {
         let pair = sides.left != sides.right && sides.left.is_some() && sides.right.is_some();
         let (old_part, new_part) = if pair { changed_part(&old, &new) } else { (0..0, 0..0) };
         let parts = [(left, old, old_part), (right, new, new_part)];
+        let has_buttons = view.buttons.0.binary_search(&(view.scroll + slot)).is_ok();
 
         for (index, (area, text, differs)) in parts.into_iter().enumerate() {
             let place = Rect::new(area.x, area.y + slot as f32 * line, area.w, line).intersect(&area);
-            let half = Half { row: rows[index], differs, text, on_right: index == 1 };
+            let taken = if has_buttons && index == 1 { view.buttons.1 } else { 0.0 };
+            let half = Half { row: rows[index], differs, text, on_right: index == 1, taken };
             paint_half(painter, place, (&half, digits, view.column));
         }
     }
@@ -140,6 +146,7 @@ fn paint_half(painter: &mut Painter, place: Rect, (half, digits, column): (&Half
     let cell = painter.metrics.cell;
     let mut text = place;
     let gutter = text.take_left((digits as f32 + 1.5) * cell);
+    text.w = (text.w - half.taken).max(0.0);
 
     if let Some(color) = tint(painter, half.row) {
         painter.fill(place, color);

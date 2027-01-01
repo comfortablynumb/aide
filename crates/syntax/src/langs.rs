@@ -40,7 +40,7 @@ pub(crate) struct Lang {
     pub at_names: bool,
 }
 
-const BASE: Lang = Lang {
+pub(crate) const BASE: Lang = Lang {
     name: "",
     extensions: &[],
     files: &[],
@@ -55,7 +55,9 @@ const BASE: Lang = Lang {
     dollar: false,
     at_names: false,
 };
-const HASH: Lang = Lang { line_comments: &["#"], block: None, ..BASE };
+pub(crate) const HASH: Lang = Lang { line_comments: &["#"], block: None, ..BASE };
+/// Tags, with comments between `<!--` and `-->`.
+pub(crate) const MARKUP: Lang = Lang { flavor: Flavor::Markup, block: Some(("<!--", "-->")), ..BASE };
 
 const C_TYPES: &[&str] = &[
     "bool", "char", "double", "float", "int", "long", "short", "signed", "unsigned", "void", "size_t", "auto", "wchar_t", "int8_t", "int16_t", "int32_t",
@@ -131,12 +133,12 @@ const SHELL_KEYWORDS: &[&str] = &[
 ];
 const XML_EXTENSIONS: &[&str] =
     &["xml", "xsd", "xsl", "xslt", "svg", "plist", "xaml", "csproj", "fsproj", "vbproj", "props", "targets", "resx", "pom", "wsdl", "rss", "atom", "iml"];
-const MARKUP_COMMENT: Option<(&str, &str)> = Some(("<!--", "-->"));
 
 pub(crate) const LANGS: &[Lang] = &[
-    Lang { name: "xml", extensions: XML_EXTENSIONS, flavor: Flavor::Markup, block: MARKUP_COMMENT, ..BASE },
-    Lang { name: "html", extensions: &["html", "htm", "xhtml", "vue", "svelte", "hbs", "ejs", "jsp"], flavor: Flavor::Markup, block: MARKUP_COMMENT, ..BASE },
-    Lang { name: "css", extensions: &["css", "scss", "sass", "less"], flavor: Flavor::Css, ..BASE },
+    Lang { name: "xml", extensions: XML_EXTENSIONS, ..MARKUP },
+    Lang { name: "html", extensions: &["html", "htm", "xhtml", "hbs", "ejs", "jsp"], ..MARKUP },
+    Lang { name: "css", extensions: &["css", "scss", "less"], flavor: Flavor::Css, ..BASE },
+    Lang { name: "sass", extensions: &["sass"], flavor: Flavor::Css, ..BASE },
     Lang { name: "makefile", extensions: &["mk", "mak"], files: &["makefile", "gnumakefile", "makefile.*"], flavor: Flavor::Make, dollar: true, ..HASH },
     Lang { name: "diff", extensions: &["diff", "patch"], flavor: Flavor::Diff, ..HASH },
     Lang {

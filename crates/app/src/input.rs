@@ -1,5 +1,6 @@
 //! Turns input events into commands and editor actions.
 
+use crate::ask::Subject;
 use crate::fields::FieldId;
 use crate::hints::HintedLine;
 use crate::ide::{Focus, Ide};
@@ -15,8 +16,8 @@ use serde_json::Value;
 const DOUBLE_SHIFT_MS: u64 = 450;
 
 impl Ide {
-    /// Entry point for every event from the window or from an agent.
-    /// Routes an input event; [`Ide::handle_input`] is the way in.
+    /// Routes an event from the window or from an agent;
+    /// [`Ide::handle_input`] is the way in.
     pub(crate) fn dispatch_input(&mut self, event: InputEvent) {
         self.editors.clamp_views();
 
@@ -47,24 +48,27 @@ impl Ide {
             InputEvent::DropFile(path) => self.drop_path(&path),
             InputEvent::Compose(text) => self.input.composing = text,
             InputEvent::Resize { width, height } => self.size = Point::new(width, height),
-            InputEvent::Focus(focused) => {
-                self.input.pending_strokes.clear();
-                self.focused_instance(focused);
-
-                self.os.tree_watch.in_front(focused);
-
-                match focused {
-                    true => self.back_from_elsewhere(),
-                    false => {
-                        self.hold_modifiers(Modifiers::NONE);
-                        self.auto_save();
-                    }
-                }
-            }
+            InputEvent::Focus(focused) => self.on_focus(focused),
         }
 
         self.refresh_link();
         self.request_redraw();
+    }
+
+    /// AIDE got the keyboard, or another program did.
+    fn on_focus(&mut self, focused: bool) {
+        self.input.pending_strokes.clear();
+        self.focused_instance(focused);
+        self.os.tree_watch.in_front(focused);
+
+        if focused {
+            self.look_for_missing_servers();
+            self.news_seen();
+            self.back_from_elsewhere();
+        } else {
+            self.hold_modifiers(Modifiers::NONE);
+            self.auto_save();
+        }
     }
 
     fn contexts(&self) -> &'static [&'static str] {
@@ -106,6 +110,9 @@ impl Ide {
         let handled = self.completion_key(&press)
             || self.agent_key(&press)
             || self.terminal_key(&press)
+            || self.test_key(&press)
+            || self.console_key(&press)
+            || self.preview_key(&press)
             || self.debug_key(&press)
             || self.git_key(&press)
             || self.compare_key(&press)
@@ -189,7 +196,7 @@ impl Ide {
         let result = match mode {
             mode if mode.is_tree_prompt() => self.finish_tree_prompt(mode, text),
             PopupMode::Rename => {
-                self.finish_rename(text);
+                self.finish_rename(text, false);
                 Ok(())
             }
             PopupMode::Find | PopupMode::Replace => self.find_in_file(&query, true).map(|_| ()),
@@ -251,6 +258,11 @@ impl Ide {
             Key::Down => popup.move_selection(1),
             Key::PageUp => popup.move_selection(-10),
             Key::PageDown => popup.move_selection(10),
+            Key::Enter if popup.mode == PopupMode::Rename && press.modifiers.shift => {
+                let name = popup.query.to_string();
+                self.close_popup();
+                self.finish_rename(&name, true);
+            }
             Key::Enter if popup.mode.is_prompt() => {
                 let (mode, text) = (popup.mode, popup.query.to_string());
                 self.close_popup();
@@ -302,7 +314,14 @@ impl Ide {
         let Some(action) = self.popup.as_ref().and_then(|popup| popup.chosen()).map(|item| item.action.clone()) else {
             return;
         };
+        let in_git = self.popup.as_ref().is_some_and(|popup| matches!(popup.mode, PopupMode::AskAgent(Subject::Change | Subject::Commit)));
         self.close_popup();
+
+        // What is asked about is selected there.
+        if in_git {
+            self.focus_git(crate::git::GitPane::List);
+        }
+
         let opens_file = matches!(action, PopupAction::OpenFile(_) | PopupAction::Jump(_));
         let result = match action {
             PopupAction::OpenFile(path) => self.open_file(&path).map(|_| ()).map_err(|error| error.to_string()),
@@ -311,6 +330,9 @@ impl Ide {
             PopupAction::RunConfig(name) => crate::commands::start_named(self, &name).map_err(|error| error.to_string()),
             PopupAction::QuickFix(index) => self.apply_code_action(index).map(|_| ()),
             PopupAction::OpenProject(folder) => self.open_project(&folder).map(|_| ()),
+            PopupAction::InstallTool(name) => {
+                self.run_command("toolchain.install", serde_json::json!({ "tool": name })).map(|_| ()).map_err(|error| error.to_string())
+            }
             PopupAction::DebugOffer(true) => self.accept_debug_offer().map(|_| ()),
             PopupAction::DebugOffer(false) => {
                 self.decline_debug_offer();
@@ -321,7 +343,7 @@ impl Ide {
             PopupAction::DropData(index) => self.drop_data_breakpoint(index),
             PopupAction::Attach(pid) => self.attach_to(pid),
             PopupAction::Agent(id) => self.select_agent(&id),
-            PopupAction::Ask(question) => self.ask_about_code(&question),
+            PopupAction::Ask(subject, question) => self.ask(subject, &question),
             PopupAction::Git(pick, value) => self.choose_git_pick(pick, &value),
             PopupAction::Version(stored) => self.compare_version(&stored),
             PopupAction::Compare(path) => self.compare_chosen(&path),
@@ -415,7 +437,8 @@ impl Ide {
             self.press_terminal(TermPlace::Agent, down.position, down.clicks);
         }
 
-        if self.click_debug(&target, down.clicks) || self.click_git(&target, down.clicks) || self.click_agent(&target) {
+        if self.click_tests(&target, down.clicks) || self.click_debug(&target, down.clicks) || self.click_git(&target, down.clicks) || self.click_agent(&target)
+        {
             return;
         }
 
@@ -430,18 +453,16 @@ impl Ide {
                 self.focus_other_pane();
                 self.click_editor(down);
             }
-            Some(Target::Gutter(line)) => self.click_gutter(line),
-            Some(Target::GutterRun(index)) => self.run_entry(index),
-            Some(Target::ChangeMark(line)) => self.open_change_menu(down.position, line),
+            Some(Target::Gutter(_) | Target::GutterRun(_) | Target::ChangeMark(_) | Target::Fold(_) | Target::Lens(_)) => {
+                self.click_mark(target, down.position)
+            }
+            Some(Target::Conflict { .. } | Target::ConflictQuestion(_)) => self.click_mark(target, down.position),
             Some(Target::GitPlanStep(index)) => self.open_commit_menu(down.position, index),
-            Some(Target::Fold(line)) => self.click_fold(line),
-            Some(Target::Conflict { index, keep }) => self.click_conflict(index, keep),
-            Some(Target::Lens(offset)) => self.activate_lens(offset),
             Some(Target::ProfileFrame(_) | Target::ProfileRow(_) | Target::ProfilePage) => self.click_profile(target, down.clicks),
             Some(Target::ComparePage) => self.click_compare(down.position, down.clicks),
             Some(Target::MergePage | Target::MergeTake { .. } | Target::MergeNeither(_)) => self.click_merge(target),
             Some(Target::PanelTab(window)) => self.show_panel(&window),
-            Some(Target::TermTab(_) | Target::TermTabClose(_) | Target::TermArea) => self.click_shell(target, down),
+            Some(Target::TermTab(_) | Target::TermTabClose(_) | Target::TermArea(_)) => self.click_shell(target, down),
             Some(Target::Tab(_) | Target::TabPin(_) | Target::TabClose(_) | Target::CompareTab | Target::ProfileTab) => self.click_tab(target, down.clicks),
             Some(Target::TreeRow(path)) => self.press_tree_row(path, (down.position, down.clicks)),
             Some(Target::TreeArea) => self.focus = Focus::Tree,
@@ -452,12 +473,30 @@ impl Ide {
             Some(Target::Splitter(side)) => self.click_splitter(side, down.clicks),
             Some(Target::PanelRow { window, index }) => self.click_panel_row(&window, (index, down.modifiers.shift)),
             Some(Target::CallArrow(index)) => self.toggle_call_row(index),
+            Some(Target::PreviewCheck(file)) => self.toggle_previewed(file),
             Some(Target::PanelArea(window)) => self.focus = Focus::Panel(window),
             Some(Target::SearchOption(_) | Target::SearchField { .. } | Target::SearchReplacement | Target::ReplaceButton { .. }) => self.click_search(target),
             Some(Target::PopupArea | Target::MenuRow(_) | Target::MenuArea | Target::ModalTitle(_) | Target::MemoryMeter | Target::DiskBar) | None => {}
             Some(Target::PrefRow(_) | Target::PrefStep { .. } | Target::PrefClose | Target::PrefArea | Target::PrefBackdrop) => {}
             Some(Target::PrefCategory(_) | Target::ShortcutRow(_) | Target::ShortcutFilter) => {}
             Some(target) => debug_assert!(target.is_debug() || target.is_git() || target.is_agent() || target.is_form(), "a click on {target:?} does nothing"),
+        }
+    }
+
+    /// A click on something beside or between the lines of the text.
+    fn click_mark(&mut self, target: Option<Target>, position: Point) {
+        match target {
+            Some(Target::Gutter(line)) => self.click_gutter(line),
+            Some(Target::GutterRun(index)) => self.run_entry(index),
+            Some(Target::ChangeMark(line)) => self.open_change_menu(position, line),
+            Some(Target::Fold(line)) => self.click_fold(line),
+            Some(Target::Lens(offset)) => self.activate_lens(offset),
+            Some(Target::Conflict { index, keep }) => self.click_conflict(index, keep),
+            Some(Target::ConflictQuestion(index)) => {
+                let done = self.ask_about_conflict(index);
+                self.status_of(done);
+            }
+            _ => {}
         }
     }
 
@@ -512,15 +551,16 @@ impl Ide {
         }
     }
 
-    /// A press in the Terminal tool window.
+    /// A press in the Terminal tool window, or on the screen of a program.
     fn click_shell(&mut self, target: Option<Target>, down: &MouseDown) {
         match target {
             Some(Target::TermTab(tab)) => self.select_shell_tab(tab),
             Some(Target::TermTabClose(index)) => self.close_shell_tab(index),
-            _ => {
-                self.focus = Focus::Panel("terminal".into());
-                self.press_terminal(TermPlace::Shell, down.position, down.clicks);
+            Some(Target::TermArea(place)) => {
+                self.focus = Focus::Panel(place.window().into());
+                self.press_terminal(place, down.position, down.clicks);
             }
+            _ => {}
         }
     }
 
@@ -558,10 +598,12 @@ impl Ide {
             Some(Target::DebugFrame(_)) => self.open_debug_menu(position, None),
             Some(Target::GitRow(index) | Target::GitArrow(index) | Target::GitCheck(index)) => self.open_git_menu(position, index),
             Some(Target::GitCommitRow(index) | Target::GitPlanStep(index)) => self.open_commit_menu(position, index),
+            Some(Target::GitHubRow(index)) => self.open_github_menu(position, index),
             Some(Target::ChangeMark(line)) => self.open_change_menu(position, line),
             Some(Target::Gutter(line)) => self.open_breakpoint_menu(position, line + 1),
             Some(Target::EditorText) => self.open_editor_menu(position),
             Some(Target::MarkdownView | Target::MarkdownLink(_)) => self.open_markdown_menu(position),
+            Some(Target::TestRow(index) | Target::TestAgain(index)) => self.open_test_menu(position, index),
             Some(Target::PanelRow { window, index }) => self.open_panel_menu(position, (window, Some(index))),
             Some(Target::PanelArea(window)) => self.open_panel_menu(position, (window, None)),
             Some(Target::AgentMember(number)) => {
@@ -573,7 +615,7 @@ impl Ide {
                 }
             }
             Some(Target::AgentArea) if self.agent.term.session.is_some() => self.open_terminal_menu(position, TermPlace::Agent),
-            Some(Target::TermArea) => self.open_terminal_menu(position, TermPlace::Shell),
+            Some(Target::TermArea(place)) => self.open_terminal_menu(position, place),
             _ => {}
         }
     }
@@ -584,7 +626,7 @@ impl Ide {
 
         match config {
             Some(config) => self.start_config(config),
-            None => self.set_status("No run configuration fits this entry point"),
+            None => self.set_status(self.no_config("No run configuration fits this entry point")),
         }
     }
 
@@ -675,11 +717,12 @@ impl Ide {
             Some(Target::Minimap) => self.drag_minimap(position),
             Some(Target::Tab(index)) => self.drag_tab(index, position),
             Some(Target::AgentArea) => self.drag_terminal(TermPlace::Agent, position),
-            Some(Target::TermArea) => self.drag_terminal(TermPlace::Shell, position),
+            Some(Target::TermArea(place)) => self.drag_terminal(place, position),
             Some(Target::PanelRow { window, .. }) => self.drag_panel_rows(&window, position),
             Some(Target::Splitter(side)) => self.drag_splitter(side, position),
             Some(Target::DebugSplitter) => self.drag_debug_splitter(position.x),
             Some(Target::GitSplitter) => self.drag_git_splitter(position.x),
+            Some(Target::TestSplitter) => self.drag_test_splitter(position.x),
             Some(Target::ModalTitle(modal)) => self.drag_modal(modal, position),
             _ => {
                 self.debug_hover_at(position);
@@ -738,7 +781,7 @@ impl Ide {
         match self.input.dragging.as_ref().or(self.input.hot.as_ref()) {
             _ if (self.input.link.name.is_some() || self.input.link.term.is_some()) && self.input.dragging.is_none() => Pointer::Hand,
             Some(Target::Splitter(DockSide::Bottom)) => Pointer::ResizeRows,
-            Some(Target::Splitter(_) | Target::DebugSplitter | Target::GitSplitter) => Pointer::ResizeColumns,
+            Some(Target::Splitter(_) | Target::DebugSplitter | Target::GitSplitter | Target::TestSplitter) => Pointer::ResizeColumns,
             None if self.input.over_text => Pointer::Text,
             Some(Target::EditorText | Target::MarkdownView) => Pointer::Text,
             Some(Target::MarkdownLink(_)) => Pointer::Hand,
@@ -773,10 +816,11 @@ impl Ide {
             }
             Some(Target::DebugPane(pane)) => self.scroll_debug(pane, delta),
             Some(target) if target.is_debug() => self.scroll_debug(crate::debug::DebugPane::Tree, delta),
-            Some(Target::TermArea) => {
-                self.scroll_term(TermPlace::Shell, delta);
+            Some(Target::TermArea(place)) => {
+                self.scroll_term(place, delta);
             }
             Some(target) if target.is_git() => self.scroll_git_at(&target, delta),
+            Some(target) if target.is_tests() => self.scroll_tests(delta),
             Some(target) if target.is_agent() => self.scroll_agent(delta),
             Some(Target::ShortcutRow(_) | Target::ShortcutFilter | Target::PrefArea | Target::PrefRow(_)) => self.scroll_shortcuts(delta),
             Some(Target::OtherPane) => {

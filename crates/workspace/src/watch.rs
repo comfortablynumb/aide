@@ -1,14 +1,15 @@
 //! Notices files and folders that other programs add, delete or rename.
 //! A folder's time of change moves when something in it comes or goes, so
 //! asking for that time is enough; only folders that changed are listed.
+//! Files whose text somebody wants to follow are asked one by one: see
+//! `touched.rs`.
 
 use crate::fs::FileSystem;
 use crate::index::{FileIndex, Paths};
 use crate::paths::{file_name_of, parent_of};
 use crate::scan::{ScanEntry, WorkspaceScanner};
-use std::collections::hash_map::DefaultHasher;
+use crate::touched::{key_of, FileStamps, Touched};
 use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
 
 /// Files whose text decides which others belong to the project.
 const IGNORE_FILES: [&str; 2] = [".gitignore", ".ignore"];
@@ -20,11 +21,19 @@ pub struct Disk<'a> {
     pub scanner: &'a dyn WorkspaceScanner,
 }
 
+/// A project as far as it is known: its folder, and what is in it.
+#[derive(Clone, Copy)]
+pub struct KnownProject<'a> {
+    pub root: &'a str,
+    pub paths: &'a Paths,
+}
+
 /// When each folder of a project last changed. Folders are kept as hashes
 /// of their paths: sixteen bytes each, however long the path.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct FolderWatch {
     stamps: HashMap<u64, u64>,
+    files: FileStamps,
 }
 
 /// What a look at the folders found.
@@ -34,6 +43,8 @@ pub struct Look {
     pub folders: FolderWatch,
     /// The files as they are now; `None` when none came or went.
     pub index: Option<FileIndex>,
+    /// What happened to the files somebody follows.
+    pub touched: Touched,
 }
 
 /// What came and went in the folders that changed.
@@ -57,12 +68,6 @@ fn is_ignore_file(path: &str) -> bool {
     IGNORE_FILES.contains(&file_name_of(path))
 }
 
-fn key_of(path: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    path.hash(&mut hasher);
-    hasher.finish()
-}
-
 /// The entries known so far of each of `folders`, and which are folders.
 fn known_in<'a>(paths: &'a Paths, folders: &[&'a str]) -> HashMap<&'a str, HashMap<&'a str, bool>> {
     let mut known: HashMap<&str, HashMap<&str, bool>> = folders.iter().map(|folder| (*folder, HashMap::new())).collect();
@@ -84,16 +89,26 @@ fn read_again(disk: Disk, root: &str, paths: &Paths) -> Option<FileIndex> {
 }
 
 impl FolderWatch {
-    /// Looks at the folders of `paths`. The first look only remembers
-    /// them; a later one compares with the look before.
-    pub fn look(&self, disk: Disk, root: &str, paths: &Paths) -> Look {
-        let mut folders = FolderWatch { stamps: HashMap::with_capacity(self.stamps.len()) };
-
+    /// Looks at the folders of a project, and at its files with the
+    /// extensions `kinds`. The first look only remembers them; a later
+    /// one compares with the look before.
+    pub fn look(&self, disk: Disk, known: KnownProject, kinds: &[String]) -> Look {
         // The project folder itself is gone, or its drive is.
-        if !disk.fs.exists(root) {
-            return Look { folders: self.clone(), index: None };
+        if !disk.fs.exists(known.root) {
+            return Look { folders: self.clone(), index: None, touched: Touched::default() };
         }
 
+        let paths = known.paths;
+        let (mut folders, index) = self.look_at_folders(disk, known);
+        let now = index.as_ref().map(FileIndex::snapshot);
+        let (files, touched) = self.files.look(disk.fs, (paths, now.as_deref().unwrap_or(paths)), kinds);
+        folders.files = files;
+        Look { folders, index, touched }
+    }
+
+    /// The folders as they are now, and the files when some came or went.
+    fn look_at_folders(&self, disk: Disk, KnownProject { root, paths }: KnownProject) -> (FolderWatch, Option<FileIndex>) {
+        let mut folders = FolderWatch { stamps: HashMap::with_capacity(self.stamps.len()), files: FileStamps::default() };
         let inside = paths.iter().filter(|(_, is_dir)| *is_dir).map(|(path, _)| path);
         let changed: Vec<&str> = std::iter::once(root).chain(inside).filter(|folder| folders.sees_change(self, disk.fs, folder) == Some(true)).collect();
         let rules: Vec<&str> = paths.files().filter(|path| is_ignore_file(path)).collect();
@@ -106,7 +121,7 @@ impl FolderWatch {
                 false => Some(FileIndex::with_changes(root, paths, &changes.added, &changes.removed)),
             }),
         };
-        Look { folders, index }
+        (folders, index)
     }
 
     /// Remembers when `path` last changed, and tells whether that is news
@@ -191,12 +206,13 @@ mod tests {
         fs: MemoryFs,
         folders: FolderWatch,
         index: FileIndex,
+        touched: Touched,
     }
 
     impl Project {
         fn new(fs: MemoryFs) -> Self {
             let index = FileIndex::new("/w", &Lister(&fs).scan("/w"));
-            let mut project = Self { fs, folders: FolderWatch::default(), index };
+            let mut project = Self { fs, folders: FolderWatch::default(), index, touched: Touched::default() };
             assert!(!project.look(), "the first look only remembers");
             project
         }
@@ -204,10 +220,12 @@ mod tests {
         /// Looks once; true when files came or went.
         fn look(&mut self) -> bool {
             let scanner = Lister(&self.fs);
-            let look = self.folders.look(Disk { fs: &self.fs, scanner: &scanner }, "/w", &self.index.snapshot());
+            let known = KnownProject { root: "/w", paths: &self.index.snapshot() };
+            let look = self.folders.look(Disk { fs: &self.fs, scanner: &scanner }, known, &["rs".to_string()]);
             self.folders = look.folders;
             let changed = look.index.is_some();
             self.index = look.index.unwrap_or_else(|| self.index.clone());
+            self.touched = look.touched;
             changed
         }
 
@@ -233,6 +251,21 @@ mod tests {
         assert!(!project.look(), "told once");
         project.fs.write("/w/src/new.rs", b"other text").unwrap();
         assert!(!project.look(), "the same files with other text");
+    }
+
+    #[test]
+    fn files_of_folders_that_come_and_go_are_told_one_by_one() {
+        let mut project = project();
+        project.fs.rename("/w/src", "/w/lib").unwrap();
+        project.fs.write("/w/a.rs", b"text").unwrap();
+        project.look();
+        let Touched { mut created, changed, mut deleted } = project.touched.clone();
+        created.sort_unstable();
+        deleted.sort_unstable();
+        assert_eq!(created, ["/w/lib/b.rs", "/w/lib/deep/c.rs"]);
+        assert_eq!((changed.as_slice(), deleted), (["/w/a.rs".to_string()].as_slice(), vec!["/w/src/b.rs".to_string(), "/w/src/deep/c.rs".into()]));
+        project.look();
+        assert!(project.touched.is_empty());
     }
 
     #[test]

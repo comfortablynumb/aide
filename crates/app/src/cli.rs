@@ -30,6 +30,8 @@ Options:
   --screenshot <PNG>    Render one frame without a window, save it and exit
   --size <W>x<H>        Window size in logical pixels (default 1280x800)
   --headless            Run without a window; serve agents until `window.quit`
+  --trust               Run what the project brings along (language servers,
+                        Git, builds) without asking, for this time
   --dev                 Developer mode, for working on AIDE itself: timers on
                         the hot paths and the dev.* tools (timings, memory,
                         benchmarks)
@@ -37,6 +39,8 @@ Options:
   --mcp-port <PORT>     Port for the MCP server on 127.0.0.1 (default: any free)
   --mcp-level <LEVEL>   Highest tool level agents may use: read, edit,
                         execute (default) or system
+  --add-to-menu         Add AIDE to the Start menu (Windows) or the
+                        applications menu (Linux) and exit
 
 Commands:
   aide mcp              Bridge MCP over stdin/stdout to the running instance
@@ -55,6 +59,10 @@ pub struct Options {
     pub size: Point,
     pub help: bool,
     pub headless: bool,
+    /// Only adds AIDE to the menu of the system.
+    pub add_to_menu: bool,
+    /// The folder is trusted without asking.
+    pub trust: bool,
     /// Developer mode: timers and the `dev.*` tools.
     pub dev: bool,
     /// `aide mcp`: act as the stdio bridge instead of starting the IDE.
@@ -72,6 +80,8 @@ impl Default for Options {
             size: Point::new(1280.0, 800.0),
             help: false,
             headless: false,
+            add_to_menu: false,
+            trust: false,
             dev: false,
             bridge: false,
             mcp: McpOptions::default(),
@@ -91,6 +101,8 @@ impl Options {
                 "--screenshot" => options.screenshot = Some(value_of(&mut args, "--screenshot")?),
                 "--size" => options.size = parse_size(&value_of(&mut args, "--size")?)?,
                 "--headless" => options.headless = true,
+                "--trust" => options.trust = true,
+                "--add-to-menu" => options.add_to_menu = true,
                 "--dev" => options.dev = true,
                 "--no-mcp" => options.mcp.enabled = false,
                 "--mcp-port" => options.mcp.port = value_of(&mut args, "--mcp-port")?.parse().map_err(|_| "invalid port".to_string())?,
@@ -136,7 +148,7 @@ pub fn refuse(message: &str) -> i32 {
 pub fn run(options: Options, services: Services) -> i32 {
     let windowed = !options.headless && options.screenshot.is_none();
 
-    if options.help || options.bridge || !windowed {
+    if options.help || options.bridge || options.add_to_menu || !windowed {
         crate::platform::attach_terminal();
     }
 
@@ -149,9 +161,17 @@ pub fn run(options: Options, services: Services) -> i32 {
         return exit_code(run_stdio_bridge(&services));
     }
 
+    if options.add_to_menu {
+        return exit_code(add_to_menu(&services));
+    }
+
     // A project that is open already: its window comes to the front.
     if windowed && options.folder.as_ref().is_some_and(|folder| crate::taskbar::hand_over(&services, folder)) {
         return 0;
+    }
+
+    if options.trust {
+        services.gate.keep_open();
     }
 
     let started = services.clock.now_us();
@@ -165,6 +185,13 @@ pub fn run(options: Options, services: Services) -> i32 {
         Some(path) => save_screenshot(ide, &options, path),
         None => run_headless(ide, &options),
     })
+}
+
+/// Puts this program in the menu of the system and says where.
+fn add_to_menu(services: &Services) -> Result<(), String> {
+    let program = crate::platform::own_executable().ok_or("the path of this program is not known")?;
+    println!("Added AIDE to the menu: {}", crate::menu_entry::add_to_menu(services, &program)?);
+    Ok(())
 }
 
 /// Makes the IDE and opens what the command line names; `say` tells the
@@ -322,6 +349,8 @@ mod tests {
         assert_eq!(options.open, vec!["a.rs", "b.rs"]);
         assert_eq!(options.size, Point::new(800.0, 600.0));
         assert_eq!(options.screenshot.as_deref(), Some("s.png"));
+        assert!(!options.trust && parse(&["proj", "--trust"]).unwrap().trust);
+        assert!(!options.add_to_menu && parse(&["--add-to-menu"]).unwrap().add_to_menu);
     }
 
     #[test]

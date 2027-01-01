@@ -7,6 +7,7 @@ use crate::renderer::{FrameContent, FrameInfo, TARGET_FORMAT};
 use crate::window::{acquire, show_composing, surface_configuration, ClickTracker, Runner, WindowApp, WindowState, OUTSIDE};
 use aide_ui::{InputEvent, MouseButton, Point};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
@@ -50,16 +51,53 @@ fn owned_by(attributes: WindowAttributes, _owner: &Window) -> WindowAttributes {
     attributes.with_window_level(winit::window::WindowLevel::AlwaysOnTop)
 }
 
-/// Which of the app's windows have the keyboard. The app is taken to
-/// be in use until the system says otherwise.
+/// How long no window of the app has to be without the keyboard for the
+/// app to be out of use: on the way from one of its windows to another
+/// none has it for a moment.
+const ON_THE_WAY: Duration = Duration::from_millis(150);
+
+/// Which of the app's windows have the keyboard. Nothing is known, and
+/// nothing said, until the system tells it of one of them.
+#[derive(Default)]
 pub(crate) struct AppFocus {
     main: bool,
     dialog: bool,
+    /// When the last of them lost it.
+    left: Option<Instant>,
+    /// What the app was told last.
+    told: Option<bool>,
 }
 
-impl Default for AppFocus {
-    fn default() -> Self {
-        Self { main: true, dialog: false }
+impl AppFocus {
+    fn in_use(&self) -> bool {
+        self.main || self.dialog
+    }
+
+    fn set(&mut self, is_dialog: bool, focused: bool, now: Instant) {
+        match is_dialog {
+            true => self.dialog = focused,
+            false => self.main = focused,
+        }
+
+        self.left = match self.in_use() {
+            true => None,
+            false => self.left.or(Some(now)),
+        };
+    }
+
+    /// Whether the app came into use or went out of it.
+    pub(crate) fn news(&mut self, now: Instant) -> Option<bool> {
+        let in_use = match self.left {
+            Some(left) if now >= left + ON_THE_WAY => false,
+            None if self.in_use() => true,
+            _ => return None,
+        };
+        (self.told.replace(in_use) != Some(in_use)).then_some(in_use)
+    }
+
+    /// When to ask for news again, if nothing happens until then.
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        self.left.filter(|_| self.told != Some(false)).map(|left| left + ON_THE_WAY)
     }
 }
 
@@ -151,13 +189,10 @@ impl<A: WindowApp> Runner<A> {
     /// One of the app's windows got or lost the keyboard: the dialog
     /// floats above other windows only while one of them has it.
     pub(crate) fn window_focused(&mut self, id: WindowId, focused: bool) {
-        match self.is_dialog(id) {
-            true => self.focus.dialog = focused,
-            false => self.focus.main = focused,
-        }
+        self.focus.set(self.is_dialog(id), focused, Instant::now());
 
         if let Some(dialog) = &self.dialog {
-            dialog.float(self.focus.main || self.focus.dialog);
+            dialog.float(self.focus.in_use());
         }
     }
 
@@ -260,5 +295,40 @@ impl<A: WindowApp> Runner<A> {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MAIN: bool = false;
+    const DIALOG: bool = true;
+
+    #[test]
+    fn a_dialog_of_the_app_does_not_take_it_out_of_use() {
+        let (mut focus, start) = (AppFocus::default(), Instant::now());
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!((focus.news(at(0)), focus.deadline()), (None, None), "nothing is known yet");
+        focus.set(MAIN, true, at(0));
+        assert_eq!((focus.news(at(0)), focus.news(at(1))), (Some(true), None), "told once");
+        focus.set(MAIN, false, at(10));
+        assert_eq!((focus.news(at(10)), focus.deadline()), (None, Some(at(160))));
+        focus.set(DIALOG, true, at(20));
+        assert_eq!((focus.news(at(500)), focus.deadline()), (None, None));
+    }
+
+    #[test]
+    fn another_program_takes_it_out_of_use_and_either_window_brings_it_back() {
+        let (mut focus, start) = (AppFocus::default(), Instant::now());
+        let at = |ms| start + Duration::from_millis(ms);
+        focus.set(MAIN, true, at(0));
+        focus.news(at(0));
+        focus.set(MAIN, false, at(10));
+        // The system says it twice: the first counts.
+        focus.set(DIALOG, false, at(100));
+        assert_eq!((focus.news(at(159)), focus.news(at(160)), focus.deadline()), (None, Some(false), None));
+        focus.set(DIALOG, true, at(900));
+        assert_eq!((focus.news(at(900)), focus.in_use()), (Some(true), true));
     }
 }

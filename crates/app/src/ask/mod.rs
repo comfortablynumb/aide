@@ -1,12 +1,20 @@
 //! Questions for the agent from where one is working: about the code at
-//! the caret, a problem, a failed run or a paused program. AIDE writes
-//! down what the question is about and puts it into the message field, or
-//! into the terminal of the agent's own program; sending it stays with
-//! the user.
+//! the caret, a problem, a failed run, a paused program, changes, a
+//! commit, a merge conflict or a check that failed. AIDE writes down what
+//! the question is about and puts it into the message field, or into the
+//! terminal of the agent's own program; sending it stays with the user.
 
 mod about;
+mod check;
+mod conflict;
+mod git;
+#[cfg(test)]
+mod git_tests;
 mod text;
 
+pub(crate) use git::Reading;
+
+use crate::git::GitTab;
 use crate::ide::{Focus, Ide};
 use crate::popup::{PopupAction, PopupItem, PopupMode};
 use crate::term_session::TermPlace;
@@ -27,26 +35,35 @@ const PAUSED: &str = "Explain how the program got here and whether these values 
 /// The ways to stop that the user asked for.
 const WANTED_STOPS: [&str; 6] = ["breakpoint", "step", "pause", "entry", "goto", "data breakpoint"];
 
-/// What the list of questions about code offers: title, command.
-const QUESTIONS: [(&str, &str); 4] = [
+/// What the questions of the list are about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Subject {
+    /// The code at the caret.
+    Code,
+    /// The files selected in the tree of changes.
+    Change,
+    /// The selected commit.
+    Commit,
+}
+
+/// What the list offers: title, command.
+type Offer = (&'static str, &'static str);
+
+const QUESTIONS: [Offer; 4] = [
     ("Explain This Code", "agent.explain_code"),
     ("Change This Code...", "agent.change_code"),
     ("Write Tests for This Code", "agent.write_tests"),
     ("Ask Something Else...", "agent.ask_about_code"),
 ];
+const CHANGE_QUESTIONS: [Offer; 2] = [("Explain This Change", "agent.explain_change"), ("Ask Something Else...", "agent.ask_about_change")];
+const REVIEW_ALL: Offer = ("Review All Changes before the Commit", "agent.review_my_changes");
+const COMMIT_QUESTIONS: [Offer; 3] =
+    [("Explain This Commit", "agent.explain_commit"), ("Review This Commit", "agent.review_commit"), ("Ask Something Else...", "agent.ask_about_commit")];
 
 const FIX: &str = "agent.fix_problem";
+const RESOLVE: &str = "agent.resolve_conflict";
 /// Asks about what has the keyboard; its shortcut is shown in the menus.
 const HERE: &str = "agent.ask";
-
-/// The row of a menu that asks about what a tool window shows.
-pub(crate) fn window_question(window: &str) -> Option<(&'static str, &'static str)> {
-    match window {
-        "problems" => Some(("Fix with Agent", HERE)),
-        "run" => Some(("Ask Agent About This Run", HERE)),
-        _ => None,
-    }
-}
 
 /// Puts `question` behind what is already there.
 fn append(draft: &str, question: &str) -> String {
@@ -57,48 +74,102 @@ fn append(draft: &str, question: &str) -> String {
 }
 
 impl Ide {
+    /// The row of a menu that asks about what a tool window shows.
+    pub(crate) fn window_question(&self, window: &str) -> Option<Offer> {
+        match (window, self.vcs.ui.tab) {
+            ("problems", _) => Some(("Fix with Agent", HERE)),
+            ("run", _) => Some(("Ask Agent About This Run", HERE)),
+            ("git", GitTab::Log) => Some(("Ask Agent...", HERE)),
+            ("git", GitTab::GitHub) => self.check_failed().then_some(("Ask Agent Why It Failed", HERE)),
+            _ => None,
+        }
+    }
+
     /// Asks about what has the keyboard: a problem, the last run, the
-    /// paused program, or the code at the caret.
+    /// paused program, what the Git window shows, or the code at the caret.
     pub fn ask_agent_here(&mut self) -> Result<(), String> {
         match &self.focus {
             Focus::Panel(window) if window == "problems" => self.ask_to_fix_problem(),
             Focus::Panel(window) if window == "run" => self.ask_about_run(),
             Focus::Panel(window) if window == "debug" && self.debug.stop.is_some() => self.ask_about_stop(),
             Focus::Panel(window) if window == "agent" => Ok(()),
+            Focus::Panel(window) if window == "git" => match self.vcs.ui.tab {
+                GitTab::Changes | GitTab::Agent => self.ask_from_list(Subject::Change),
+                GitTab::Log => self.ask_from_list(Subject::Commit),
+                GitTab::GitHub => self.ask_about_check(),
+                GitTab::Output => self.ask_about_code_list(),
+            },
             _ => self.ask_about_code_list(),
         }
     }
 
     /// Opens the list of questions about the code at the caret.
     pub fn ask_about_code_list(&mut self) -> Result<(), String> {
-        self.code_asked_about()?;
-        crate::commands::open_popup(self, PopupMode::AskAgent);
+        self.ask_from_list(Subject::Code)
+    }
+
+    fn ask_from_list(&mut self, subject: Subject) -> Result<(), String> {
+        self.place_asked_about(subject)?;
+        crate::commands::open_popup(self, PopupMode::AskAgent(subject));
         Ok(())
     }
 
+    /// What the list offers for a subject, what fits best first.
+    fn questions(&self, subject: Subject) -> Vec<Offer> {
+        let (conflicts, ready): (usize, &[Offer]) = match subject {
+            Subject::Code => (usize::from(self.conflict_at_caret().is_some()), &QUESTIONS),
+            Subject::Change => (self.selected_in_conflict().len(), &CHANGE_QUESTIONS),
+            Subject::Commit => (0, &COMMIT_QUESTIONS),
+        };
+        let resolve = (conflicts > 0).then_some(("Resolve the Merge Conflict", RESOLVE));
+        let review = (subject == Subject::Change && self.vcs.ui.tab == GitTab::Changes).then_some(REVIEW_ALL);
+        resolve.into_iter().chain(ready.iter().copied()).chain(review).collect()
+    }
+
     /// The questions that contain `query`, which can be one itself.
-    pub(crate) fn ask_items(&self, query: &str) -> Vec<PopupItem> {
-        let place = self.code_asked_about().map(|code| code.place()).unwrap_or_default();
+    pub(crate) fn ask_items(&self, subject: Subject, query: &str) -> Vec<PopupItem> {
+        let place = self.place_asked_about(subject).unwrap_or_default();
         let wanted = query.trim().to_lowercase();
-        let row = |(label, command): (&str, &str)| PopupItem {
-            label: label.to_string(),
-            detail: place.clone(),
-            action: PopupAction::RunCommand(command.to_string()),
+        let row = |offer: Offer| PopupItem {
+            label: offer.0.to_string(),
+            detail: if offer == REVIEW_ALL { self.commit_asked_about() } else { place.clone() },
+            action: PopupAction::RunCommand(offer.1.to_string()),
         };
         let own = (!wanted.is_empty()).then(|| PopupItem {
             label: query.trim().to_string(),
             detail: "your question".to_string(),
-            action: PopupAction::Ask(query.trim().to_string()),
+            action: PopupAction::Ask(subject, query.trim().to_string()),
         });
-        let ready = QUESTIONS.into_iter().filter(|(label, _)| label.to_lowercase().contains(&wanted)).map(row);
-        ready.chain(self.agent_fixes()).filter(|item| item.label.to_lowercase().contains(&wanted)).chain(own).collect()
+        let ready = self.questions(subject).into_iter().map(row);
+        let fix = self.problem_fix().filter(|_| subject == Subject::Code);
+        ready.chain(fix).filter(|item| item.label.to_lowercase().contains(&wanted)).chain(own).collect()
     }
 
-    /// What Alt+Enter offers on a line with a problem.
-    pub(crate) fn agent_fixes(&self) -> Option<PopupItem> {
+    /// What Alt+Enter offers in a merge conflict, and on a line with a
+    /// problem.
+    pub(crate) fn agent_fixes(&self) -> Vec<PopupItem> {
+        let detail = || self.place_asked_about(Subject::Code).unwrap_or_default();
+        let resolve = self.conflict_at_caret().map(|_| PopupItem {
+            label: "Resolve the Merge Conflict with Agent".to_string(),
+            detail: detail(),
+            action: PopupAction::RunCommand(RESOLVE.to_string()),
+        });
+        resolve.into_iter().chain(self.problem_fix()).collect()
+    }
+
+    fn problem_fix(&self) -> Option<PopupItem> {
         let problem = self.problems_at_caret().into_iter().next()?;
         let detail = crate::util::truncate(problem.message.lines().next().unwrap_or_default(), 60);
         Some(PopupItem { label: "Fix with Agent".to_string(), detail, action: PopupAction::RunCommand(FIX.to_string()) })
+    }
+
+    /// Asks a question that was typed in the list.
+    pub(crate) fn ask(&mut self, subject: Subject, question: &str) -> Result<(), String> {
+        match subject {
+            Subject::Code => self.ask_about_code(question),
+            Subject::Change => self.ask_about_change(question),
+            Subject::Commit => self.ask_about_commit(question),
+        }
     }
 
     /// Asks `question` about the code at the caret; empty leaves the
@@ -157,12 +228,18 @@ impl Ide {
         self.hand_to_agent(&format!("{text}\n\n{}", if wanted { PAUSED } else { CRASHED }))
     }
 
-    /// Puts a question where the agent takes messages, without sending
-    /// it. Before an agent is chosen it waits in the message field.
+    /// Gives a question to the agent of the project folder, which is
+    /// where the thing asked about is.
     fn hand_to_agent(&mut self, question: &str) -> Result<(), String> {
+        self.hand_to(0, question)
+    }
+
+    /// Puts a question where the agent of this number takes messages,
+    /// without sending it. Before an agent is chosen it waits in the
+    /// message field.
+    fn hand_to(&mut self, agent: usize, question: &str) -> Result<(), String> {
         self.show_agent_page();
-        // What is asked about is in the project folder.
-        self.switch_agent(0)?;
+        self.switch_agent(agent)?;
 
         if self.agent.term.is_running() {
             self.agent.term.waiting = Some(append(self.agent.term.waiting.as_deref().unwrap_or_default(), question));

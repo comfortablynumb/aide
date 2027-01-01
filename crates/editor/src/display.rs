@@ -75,7 +75,7 @@ pub fn display_line_prefix(document: &Document, line: usize, max_chars: usize) -
 
 /// The highlighted parts of `text`, the start of `line`, as byte ranges
 /// in it: from the syntax tree, or for a data file from the line itself.
-fn scoped_parts<'a>(document: &'a Document, line: usize, text: &str) -> Vec<(std::ops::Range<usize>, &'a str)> {
+pub(crate) fn scoped_parts<'a>(document: &'a Document, line: usize, text: &str) -> Vec<(std::ops::Range<usize>, &'a str)> {
     if let Some(lexical) = document.lexical() {
         let in_comment = lexical.block_comment().is_some_and(|marks| starts_in_comment(document, line, marks));
         return aide_syntax::lex_line(lexical, text, in_comment).into_iter().map(|span| (span.range, span.scope)).collect();

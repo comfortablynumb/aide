@@ -131,7 +131,7 @@ impl CMakeProject<'_> {
         let has_it = self.tree().executables().into_iter().find(|found| found.sources.iter().any(|source| source == test.path));
         let Some(found) = has_it else {
             let mut ctest = self.ctest();
-            ctest.args.extend(["-R".to_string(), crate::failed::alternatives(&[test.name])]);
+            ctest.args.extend(["-R".to_string(), crate::rerun::alternatives(&[test.name])]);
             return config.step(self.build()).step(ctest);
         };
         let build = self.build().args(["--target".to_string(), found.name]);

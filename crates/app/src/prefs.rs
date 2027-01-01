@@ -18,16 +18,18 @@ pub struct Category {
     pub sections: &'static [&'static str],
 }
 
-pub const CATEGORIES: [Category; 10] = [
+pub const CATEGORIES: [Category; 12] = [
     Category { label: "Keymap", depth: 0, sections: &["Keymap"] },
     Category { label: "Editor", depth: 0, sections: &["General", "Code Insight", "Saving"] },
     Category { label: "General", depth: 1, sections: &["General"] },
     Category { label: "Code Insight", depth: 1, sections: &["Code Insight"] },
     Category { label: "Saving", depth: 1, sections: &["Saving"] },
-    Category { label: "Tools", depth: 0, sections: &["Agent", "Debugger"] },
+    Category { label: "Tools", depth: 0, sections: &["Agent", "Debugger", "Git"] },
     Category { label: "Agent", depth: 1, sections: &["Agent"] },
     Category { label: "Debugger", depth: 1, sections: &["Debugger"] },
+    Category { label: "Git", depth: 1, sections: &["Git"] },
     Category { label: "Appearance", depth: 0, sections: &["Appearance"] },
+    Category { label: "Notifications", depth: 0, sections: &["Notifications"] },
     Category { label: "Updates", depth: 0, sections: &["Updates"] },
 ];
 
@@ -54,13 +56,16 @@ pub enum Pref {
     CheckOnSave,
     ReviewAgentEdits,
     Exceptions,
+    SideBySide,
+    WatchCi,
     Theme,
     CodeFont,
+    Notifications,
     CheckUpdates,
 }
 
 impl Pref {
-    pub const ALL: [Pref; 24] = [
+    pub const ALL: [Pref; 27] = [
         Pref::Keymap,
         Pref::FontSize,
         Pref::LineNumbers,
@@ -82,8 +87,11 @@ impl Pref {
         Pref::CheckOnSave,
         Pref::ReviewAgentEdits,
         Pref::Exceptions,
+        Pref::SideBySide,
+        Pref::WatchCi,
         Pref::Theme,
         Pref::CodeFont,
+        Pref::Notifications,
         Pref::CheckUpdates,
     ];
 
@@ -117,8 +125,15 @@ impl Pref {
             }
             Pref::ReviewAgentEdits => ("Agent", "Review agent edits", "Show an agent's file changes as diffs to accept or reject"),
             Pref::Exceptions => ("Debugger", "Stop at panics and exceptions", "Uncaught ones, all of them (also those the program handles), or none"),
+            Pref::SideBySide => ("Git", "Side by side", "Show the two versions of a changed file beside each other"),
+            Pref::WatchCi => ("Git", "Watch CI after a push", "Ask GitHub how the checks of pushed commits go, and say how they ended; needs its program, gh"),
             Pref::Theme => ("Appearance", "Theme", "Colours of the whole window: dark, light, or as the system is set"),
             Pref::CodeFont => ("Appearance", "Code font", "One of the installed fonts whose characters are all of one width"),
+            Pref::Notifications => (
+                "Notifications",
+                "Notify in other programs",
+                "Say through the system when an agent is done or needs you, and how CI went, while AIDE is not in front",
+            ),
             Pref::CheckUpdates => ("Updates", "Check for updates", "Look once a day whether a newer AIDE was released; nothing is installed"),
         }
     }
@@ -130,7 +145,7 @@ impl Pref {
 
     /// What a setting that was never touched is.
     fn starts_on(self) -> bool {
-        !matches!(self, Pref::ShowWhitespace | Pref::WordWrap | Pref::AutoSave | Pref::CheckOnSave)
+        !matches!(self, Pref::ShowWhitespace | Pref::WordWrap | Pref::PreviewTabs | Pref::AutoSave | Pref::CheckOnSave | Pref::SideBySide)
     }
 
     /// Drawn as a value between two arrows instead of an on/off switch.
@@ -205,6 +220,9 @@ fn flag_of(file: &mut SettingsFile, pref: Pref) -> Option<&mut Option<bool>> {
         Pref::InsertFinalNewline => &mut file.editor.insert_final_newline,
         Pref::CheckOnSave => &mut file.check.on_save,
         Pref::ReviewAgentEdits => &mut file.agent.review_edits,
+        Pref::SideBySide => &mut file.git.side_by_side,
+        Pref::WatchCi => &mut file.git.watch_ci,
+        Pref::Notifications => &mut file.notifications.enabled,
         Pref::CheckUpdates => &mut file.updates.check,
         Pref::Keymap | Pref::FontSize | Pref::Exceptions | Pref::Theme | Pref::CodeFont => return None,
     })
@@ -265,6 +283,7 @@ impl Ide {
             Pref::Theme => return self.step_theme(forward),
             Pref::CodeFont => return self.step_font(forward),
             Pref::CheckOnSave => return self.toggle_check_on_save().map(|_| ()),
+            Pref::SideBySide => return self.toggle_git_sides().map(|_| ()),
             Pref::FontSize => {
                 let size = self.font_size().round() as i32 + if forward { 1 } else { -1 };
                 self.settings.user.editor.font_size = Some(size.clamp(*FONT_SIZES.start(), *FONT_SIZES.end()) as f32);
@@ -403,6 +422,22 @@ mod tests {
         ide.settings.user.editor.font_size = Some(40.0);
         ide.change_pref(Pref::FontSize, true).unwrap();
         assert_eq!(ide.pref_value(Pref::FontSize), "40");
+    }
+
+    #[test]
+    fn a_switch_nobody_touched_shows_what_is_so() {
+        let untouched = ide().settings.resolve("/w/a.rs", None);
+
+        for pref in Pref::ALL.into_iter().filter(|pref| !pref.is_stepped()) {
+            let mut ide = ide();
+            let shown = ide.pref_value(pref) == "On";
+            *flag_of(&mut ide.settings.user, pref).unwrap() = Some(shown);
+            assert_eq!(ide.settings.resolve("/w/a.rs", None), untouched, "{pref:?}");
+        }
+
+        let ide = ide();
+        let others = [(Pref::CheckOnSave, ide.checks_on_save()), (Pref::SideBySide, ide.git_side_by_side()), (Pref::CheckUpdates, ide.checks_updates())];
+        others.iter().for_each(|(pref, on)| assert_eq!(ide.pref_value(*pref) == "On", *on, "{pref:?}"));
     }
 
     #[test]

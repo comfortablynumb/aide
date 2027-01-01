@@ -118,6 +118,8 @@ pub(crate) fn toggle_tool_window(ide: &mut Ide, id: &str) {
         ide.ensure_shell();
     }
 
+    // The tests come before the output.
+    ide.run.tests.view.has_keys = id == "run";
     ide.request_redraw();
 }
 

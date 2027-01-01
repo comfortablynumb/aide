@@ -5,9 +5,10 @@
 use crate::compare::Side;
 use crate::ide::Ide;
 use crate::popup::{PopupAction, PopupItem, PopupMode};
-use crate::util::{count_of, smallest_edit};
+use crate::util::{count_of, hash_of, smallest_edit};
 use aide_workspace::{file_name_of, is_binary, FileSystem};
 use serde::Serialize;
+use std::sync::Arc;
 
 /// Folder below that of the user.
 const FOLDER: &str = "local-history";
@@ -34,10 +35,12 @@ pub enum Reason {
     Replaced,
     /// A file it names got another name.
     Renamed,
+    /// A rename or a fix in several files.
+    Refactored,
 }
 
 impl Reason {
-    const ALL: [Reason; 6] = [Reason::Saved, Reason::Outside, Reason::Agent, Reason::Git, Reason::Replaced, Reason::Renamed];
+    const ALL: [Reason; 7] = [Reason::Saved, Reason::Outside, Reason::Agent, Reason::Git, Reason::Replaced, Reason::Renamed, Reason::Refactored];
 
     fn name(self) -> &'static str {
         match self {
@@ -47,6 +50,7 @@ impl Reason {
             Reason::Git => "git",
             Reason::Replaced => "replaced",
             Reason::Renamed => "renamed",
+            Reason::Refactored => "refactored",
         }
     }
 
@@ -58,6 +62,7 @@ impl Reason {
             Reason::Git => "before a Git command",
             Reason::Replaced => "before Replace in Files",
             Reason::Renamed => "before it followed a renamed file",
+            Reason::Refactored => "before a change in several files",
         }
     }
 }
@@ -82,8 +87,7 @@ pub struct LocalHistory {
 /// Name of the folder for the versions of `path`: readable, and different
 /// for files of the same name.
 fn folder_of(path: &str) -> String {
-    let hash = path.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3));
-    format!("{}-{hash:016x}", file_name_of(path))
+    format!("{}-{:016x}", file_name_of(path), hash_of(path.bytes()))
 }
 
 fn version_of(folder: &str, name: &str) -> Option<Version> {
@@ -158,7 +162,34 @@ fn age(ms: u64) -> String {
     }
 }
 
+/// Puts earlier texts away from a worker thread.
+pub(crate) struct Keeper {
+    fs: Arc<dyn FileSystem>,
+    home: String,
+    now_ms: u64,
+    reason: Reason,
+}
+
+impl Keeper {
+    /// Keeps `bytes` as what the file `path` held until now.
+    pub(crate) fn keep(&self, path: &str, bytes: &[u8]) {
+        if is_kept(bytes) {
+            store(self.fs.as_ref(), &format!("{}/{}", self.home, folder_of(path)), bytes, (self.now_ms, self.reason));
+        }
+    }
+}
+
+/// Whether versions of such a file are kept at all.
+fn is_kept(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && bytes.len() <= MAX_BYTES && !is_binary(bytes)
+}
+
 impl Ide {
+    /// Keeps versions for a worker; `None` when none are kept.
+    pub(crate) fn keeper(&self, reason: Reason) -> Option<Keeper> {
+        Some(Keeper { fs: self.services.fs.clone(), home: self.history_home()?, now_ms: self.services.clock.now_ms(), reason })
+    }
+
     /// Where versions are kept; `None` when they are not.
     fn history_home(&self) -> Option<String> {
         let (project, user) = (&self.settings.project.local_history, &self.settings.user.local_history);
@@ -205,7 +236,7 @@ impl Ide {
             return;
         };
 
-        if bytes.is_empty() || bytes.len() > MAX_BYTES || is_binary(&bytes) {
+        if !is_kept(&bytes) {
             return;
         }
 

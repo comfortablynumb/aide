@@ -7,7 +7,8 @@ use crate::debug::{DebugPane, DebugView, Exceptions, TreeKind, TreeLine};
 use crate::fields::FieldId;
 use crate::ide::{Focus, Ide};
 use crate::target::Target;
-use aide_ui::{Color, Point, Rect, TextSpan};
+use crate::term_session::TermPlace;
+use aide_ui::{Color, Rect};
 
 const PADDING: f32 = 10.0;
 const INDENT: f32 = 16.0;
@@ -210,6 +211,7 @@ fn empty_tree_text(ide: &Ide) -> &'static str {
     match (debug.stop.is_some(), debug.is_active()) {
         (true, _) if !debug.is_settled() => "Collecting data\u{2026}",
         (true, _) => "This frame has no variables",
+        (false, true) if debug.terminal.session.is_some() => "The program runs: the Console shows what it writes, and is where you type to it",
         (false, true) => "Variables are not available while the program runs",
         (false, false) => "Click a line number to set a breakpoint, then press Shift+F9 to debug.",
     }
@@ -290,24 +292,32 @@ fn paint_tree_line(ide: &Ide, painter: &mut Painter, place: Rect, (index, line):
 }
 
 fn paint_console(ide: &Ide, painter: &mut Painter, area: Rect) {
-    painter.scene.hit(area, Target::DebugPane(DebugPane::Tree));
-    painter.scene.node("debug-console", "Console", area);
     let debug = &ide.debug;
     let line_height = painter.metrics.line;
+
+    if let Some(session) = debug.terminal.full_screen() {
+        painter.scene.hit(area, Target::TermArea(TermPlace::Debug));
+        return super::term::paint(ide, painter, (session, TermPlace::Debug));
+    }
+
+    painter.scene.hit(area, Target::DebugPane(DebugPane::Tree));
+    painter.scene.node("debug-console", "Console", area);
 
     if debug.console.is_empty() {
         let first = Rect::new(area.x, area.y + 4.0, area.w, painter.metrics.row);
         return painter.ui_text(first, first.x + PADDING, "Output of the debugged program appears here.", painter.theme.text_dim);
     }
 
-    for (slot, text) in debug.console.iter().skip(debug.ui.console_scroll).enumerate() {
+    for (slot, (row, text)) in debug.console.iter().enumerate().skip(debug.ui.console_scroll).enumerate() {
         let place = Rect::new(area.x, area.y + slot as f32 * line_height, area.w, line_height);
 
         if place.bottom() > area.bottom() {
             break;
         }
 
-        let text = crate::util::truncate(text, 400).replace('\t', "    ");
-        painter.code_line(Point::new(place.x + PADDING, place.y), place, vec![TextSpan { text, color: painter.theme.text }]);
+        super::panel::paint_colored(painter, place, (text, debug.terminal.colors_of(row)));
     }
+
+    let typing = ide.term_focused(TermPlace::Debug);
+    super::panel::paint_cursor(painter, debug.terminal.cursor, (area, debug.ui.console_scroll, typing));
 }

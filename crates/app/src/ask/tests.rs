@@ -4,7 +4,7 @@ use crate::run::{ExitInfo, Location, OutputLine};
 use crate::services::{test_services_with, ManualClock};
 use aide_editor::EditorAction;
 use aide_process::{MockProcessHost, MockPty, MockRun};
-use aide_runner::{Problem, Stream, TestOutcome, TestResult};
+use aide_runner::{Problem, Stream, TestOutcome, TestResult, TestTool};
 use aide_workspace::MemoryFs;
 use std::sync::{Arc, Mutex};
 
@@ -77,7 +77,7 @@ fn a_question_goes_behind_what_was_typed() {
 fn the_list_offers_questions_and_takes_ones_own() {
     let mut ide = ide();
     command(&mut ide, "agent.ask").unwrap();
-    let labels = |ide: &Ide, query: &str| ide.ask_items(query).into_iter().map(|item| item.label).collect::<Vec<_>>();
+    let labels = |ide: &Ide, query: &str| ide.ask_items(Subject::Code, query).into_iter().map(|item| item.label).collect::<Vec<_>>();
     assert_eq!(ide.popup.as_ref().unwrap().items.len(), QUESTIONS.len());
     assert_eq!(labels(&ide, "Tests"), ["Write Tests for This Code", "Tests"]);
     assert_eq!(labels(&ide, " is it fast? "), ["is it fast?"]);
@@ -126,7 +126,7 @@ fn a_failed_run_is_told_with_its_output_and_the_code_it_names() {
         line(Stream::Stderr, "at /lib/std.rs:1", Some("/lib/std.rs")),
         line(Stream::Info, "Process failed with exit code 101", None),
     ];
-    ide.run.tests = vec![TestResult { name: "halves".into(), outcome: TestOutcome::Failed }];
+    ide.run.tests.add(TestResult::new(TestTool::Cargo, "halves", TestOutcome::Failed));
     ide.run.last_exit = Some(ExitInfo { code: Some(101), stopped: false });
     ide.focus = Focus::Panel("run".into());
     command(&mut ide, "agent.ask").unwrap();

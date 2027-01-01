@@ -1,6 +1,7 @@
 //! Pseudo-terminals: a program started in one believes it runs in a
 //! terminal, so programs with a full-screen interface work.
 
+use crate::spec::Child;
 use std::io::{Read, Write};
 use std::sync::Arc;
 
@@ -18,14 +19,49 @@ pub trait Pty: Send + Sync {
     /// What is typed into the terminal.
     fn take_input(&self) -> Option<Box<dyn Write + Send>>;
     fn resize(&self, size: PtySize);
-    /// Kills the program and the programs it started.
+    /// Kills the program and the programs it started; nothing happens
+    /// once it has ended.
     fn kill(&self);
     /// Blocks until the program exits; `None` when killed by a signal.
     /// The output ends once this has returned.
     fn wait(&self) -> Option<i32>;
+    /// The process of the program.
+    fn id(&self) -> u32;
+    /// Lets a program run that was started [held](crate::CommandSpec::held).
+    fn release(&self) {}
 }
 
 pub type SharedPty = Arc<dyn Pty>;
+
+/// A program in a terminal as one that is only ended and waited for: its
+/// streams are those of the terminal.
+pub(crate) struct PtyChild(pub(crate) SharedPty);
+
+impl Child for PtyChild {
+    fn take_stdin(&self) -> Option<Box<dyn Write + Send>> {
+        None
+    }
+
+    fn take_stdout(&self) -> Option<Box<dyn Read + Send>> {
+        None
+    }
+
+    fn take_stderr(&self) -> Option<Box<dyn Read + Send>> {
+        None
+    }
+
+    fn kill(&self) {
+        self.0.kill();
+    }
+
+    fn wait(&self) -> Option<i32> {
+        self.0.wait()
+    }
+
+    fn id(&self) -> u32 {
+        self.0.id()
+    }
+}
 
 /// What programs read to know the terminal they run in.
 pub(crate) const TERMINAL_ENV: [(&str, &str); 2] = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];

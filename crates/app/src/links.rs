@@ -3,7 +3,6 @@
 
 use crate::ide::Ide;
 use crate::target::Target;
-use aide_syntax::name_at;
 use aide_text::RopeExt;
 use aide_ui::Modifiers;
 use std::ops::Range;
@@ -48,8 +47,8 @@ impl Ide {
     pub(crate) fn name_under_mouse(&self) -> Option<Range<usize>> {
         let position = self.input.pointer.filter(|position| self.target_at(*position) == Some(Target::EditorText))?;
         let document = self.editors.active_document()?;
-        let served = document.language.as_deref().and_then(|language| self.languages.support(language)).is_some_and(|support| support.server().is_some());
-        let (tree, rope) = (document.tree().filter(|_| served)?, document.rope());
+        document.language.as_deref().and_then(|language| self.server_spec(language))?;
+        let rope = document.rope();
         let corner = self.editor_corner_at(position)?;
         let width = aide_editor::visual_column(&rope.line_text(corner.line), usize::MAX, document.settings.indent_width.max(1));
 
@@ -58,8 +57,7 @@ impl Ide {
             return None;
         }
 
-        let bytes = name_at(tree, rope.char_to_byte(self.editor_offset_at(position)?))?;
-        (bytes.end <= rope.len_bytes()).then(|| rope.byte_to_char(bytes.start)..rope.byte_to_char(bytes.end))
+        document.name_at(self.editor_offset_at(position)?)
     }
 }
 

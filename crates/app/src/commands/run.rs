@@ -3,6 +3,7 @@ use crate::ide::Ide;
 use crate::popup::PopupMode;
 use crate::run::{resolve_tool_path, ExitInfo};
 use crate::run_custom::Scope;
+use crate::term_session::TermPlace;
 use aide_runner::{Action, Problem, RunConfig, Severity, TestResult};
 use aide_tools::{JsonSchema, Level, NoArgs, Outcome, Registry, ToolError, ToolSpec};
 use serde::{Deserialize, Serialize};
@@ -127,9 +128,10 @@ fn start_current(ide: &mut Ide, action: Option<Action>) -> Result<(), ToolError>
     let config = match config {
         Some(config) => config,
         None if action.is_none() => {
-            current_file_config(ide).map_err(|error| ToolError::failed(format!("no run configuration was detected for this project, and {error}")))?
+            let found = current_file_config(ide);
+            found.map_err(|error| ToolError::failed(ide.no_config(format!("no run configuration was detected for this project, and {error}"))))?
         }
-        None => return Err(ToolError::failed("no run configuration was detected for this project")),
+        None => return Err(ToolError::failed(ide.no_config("no run configuration was detected for this project"))),
     };
     ide.start_config(config);
     Ok(())
@@ -137,7 +139,7 @@ fn start_current(ide: &mut Ide, action: Option<Action>) -> Result<(), ToolError>
 
 /// Selects and starts the configuration called `name`.
 pub(crate) fn start_named(ide: &mut Ide, name: &str) -> Result<(), ToolError> {
-    let config = ide.run.config(name).cloned().ok_or_else(|| ToolError::failed(format!("no run configuration is called `{name}`")))?;
+    let config = ide.run.config(name).cloned().ok_or_else(|| ToolError::failed(ide.no_config(format!("no run configuration is called `{name}`"))))?;
 
     if config.action == Action::Run {
         ide.run.selected = Some(config.name.clone());
@@ -178,11 +180,11 @@ struct StartArgs {
 
 #[derive(Deserialize, JsonSchema)]
 struct TestArgs {
-    /// Name of one test function; all tests when omitted.
+    /// Name of one test; all tests when omitted. One that the last test run told of runs again, whatever the language.
     name: Option<String>,
     /// Only the tests that failed in the last run.
     failed: Option<bool>,
-    /// File containing the test, needed to pick its package when `name` is set.
+    /// File containing the test, to run one of Cargo, Go or CMake that has not run yet.
     path: Option<String>,
 }
 
@@ -215,7 +217,7 @@ fn summary(ide: &Ide, tail: usize) -> RunSummary {
         running: ide.run.running.is_some(),
         exit: ide.run.last_exit,
         problems: ide.run.problems.clone(),
-        tests: ide.run.tests.clone(),
+        tests: ide.run.tests.latest().cloned().collect(),
         output: output[output.len().saturating_sub(tail)..].iter().map(|line| line.text.clone()).collect(),
     }
 }
@@ -248,7 +250,7 @@ fn pick(ide: &Ide, name: Option<&str>, action: Option<Action>) -> Result<RunConf
         (None, Some(action)) => ide.preferred(action),
         (None, None) => ide.run.current().cloned(),
     };
-    found.ok_or_else(|| ToolError::failed("no matching run configuration; see run.configurations"))
+    found.ok_or_else(|| ToolError::failed(ide.no_config("no matching run configuration; see run.configurations")))
 }
 
 fn register_run_tools(registry: &mut Registry<Ide>) {
@@ -261,7 +263,7 @@ fn register_run_tools(registry: &mut Registry<Ide>) {
         ToolSpec::new("run.refresh", Level::Execute, "Detects run configurations again (after adding targets or files).").command("Reload Run Configurations");
     registry.add(refresh, |ide: &mut Ide, _: NoArgs| {
         ide.discover_run_configs();
-        Ok(())
+        ide.is_trusted().then_some(()).ok_or_else(|| ToolError::failed(ide.no_config("")))
     });
     let start = ToolSpec::new("run.start", Level::Execute, "Builds and runs a configuration. Returns exit status, problems and the output tail.");
     registry.add_outcome(start, |ide: &mut Ide, args: StartArgs| {
@@ -282,11 +284,19 @@ fn register_run_tools(registry: &mut Registry<Ide>) {
         let config = test_config(ide, &args)?;
         Ok(run_outcome(ide, config, true, DEFAULT_TAIL))
     });
-    let input = ToolSpec::new("run.send_input", Level::Execute, "Writes text to the standard input of the running program.");
+    let input = ToolSpec::new("run.send_input", Level::Execute, "Types text into the running program; end it with a newline to press Enter.");
     registry.add(input, |ide: &mut Ide, args: InputArgs| match ide.run.send_input(&args.text) {
         true => Ok(()),
         false => Err(ToolError::failed("no program is running")),
     });
+    let paste =
+        ToolSpec::new("run.paste", Level::Execute, "Types the text of the clipboard into the running program.").command("Paste into the Running Program");
+    registry.add(paste, |ide: &mut Ide, _: NoArgs| {
+        let text = ide.services.clipboard.get().unwrap_or_default();
+        ide.paste_term(TermPlace::Run, &text).map_err(ToolError::failed)
+    });
+    let copy = ToolSpec::new("run.copy_selection", Level::Edit, "Copies what is selected on the screen of a running program that fills the Run window.");
+    registry.add(copy, |ide: &mut Ide, _: NoArgs| ide.copy_term(TermPlace::Run).map_err(ToolError::failed));
 }
 
 fn test_config(ide: &Ide, args: &TestArgs) -> Result<RunConfig, ToolError> {
@@ -297,6 +307,11 @@ fn test_config(ide: &Ide, args: &TestArgs) -> Result<RunConfig, ToolError> {
     let Some(name) = &args.name else {
         return pick(ide, None, Some(Action::Test));
     };
+
+    if let Some(Ok(config)) = ide.run.tests.called(name).filter(|_| args.path.is_none()).map(|at| ide.tests_config(vec![at])) {
+        return Ok(config);
+    }
+
     let path = args.path.as_ref().map(|path| super::resolve_path(ide, path));
     let path = path.or_else(|| ide.editors.active_document().and_then(|document| document.path.clone()));
     let path = path.ok_or_else(|| ToolError::failed("`path` is needed to find the test's package"))?;
@@ -335,7 +350,7 @@ fn register_result_tools(registry: &mut Registry<Ide>) {
     let output = ToolSpec::new("run.output", Level::Read, "The last lines of the Run tool window.");
     registry.add(output, |ide: &mut Ide, args: TailArgs| Ok(summary(ide, args.tail.unwrap_or(DEFAULT_TAIL)).output));
     let results = ToolSpec::new("test.results", Level::Read, "Per-test outcomes of the last test run.");
-    registry.add(results, |ide: &mut Ide, _: NoArgs| Ok(ide.run.tests.clone()));
+    registry.add(results, |ide: &mut Ide, _: NoArgs| Ok(ide.run.tests.latest().cloned().collect::<Vec<_>>()));
     register_filter_toggles(registry);
     let list = ToolSpec::new("diagnostics.list", Level::Read, "Problems from the last build plus syntax errors of open files; lines and columns are 1-based.");
     registry.add(list, |ide: &mut Ide, args: ProblemArgs| {

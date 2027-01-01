@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 const TURN_TIMEOUT_MS: u64 = 600_000;
+const READ_TIMEOUT_MS: u64 = 60_000;
 
 #[derive(Deserialize, JsonSchema)]
 struct PromptArgs {
@@ -104,8 +105,13 @@ struct SendArgs {
 /// asks about.
 type Question = (&'static str, &'static str, &'static str, fn(&mut Ide) -> Result<(), String>);
 
-const QUESTIONS: [Question; 9] = [
-    ("agent.ask", "Ask Agent About This", "what has the keyboard: a problem, the last run, the paused program, or the code at the caret", Ide::ask_agent_here),
+const QUESTIONS: [Question; 17] = [
+    (
+        "agent.ask",
+        "Ask Agent About This",
+        "what has the keyboard: a problem, the last run, the paused program, what the Git window shows, or the code at the caret",
+        Ide::ask_agent_here,
+    ),
     ("agent.ask_about_code_list", "Ask Agent About Code...", "the code at the caret, from a list", Ide::ask_about_code_list),
     ("agent.explain_code", "Explain Code with Agent", "what the selected code or the function around the caret does", Ide::ask_to_explain),
     ("agent.change_code", "Change Code with Agent...", "a change to the selected code or the function around the caret, to be typed", Ide::ask_to_change),
@@ -114,13 +120,50 @@ const QUESTIONS: [Question; 9] = [
     ("agent.fix_problem", "Fix Problem with Agent", "the problems selected in the Problems window, or those of the caret's line", Ide::ask_to_fix_problem),
     ("agent.ask_about_run", "Ask Agent About the Last Run", "how the last run, build or test run ended", Ide::ask_about_run),
     ("agent.ask_about_stop", "Ask Agent Why the Program Stopped", "why the program is paused, with its stack and values", Ide::ask_about_stop),
+    ("agent.review_my_changes", "Review My Changes with Agent", "mistakes, leftovers and missing tests in what Commit would take", Ide::ask_to_review_changes),
+    ("agent.explain_change", "Explain Change with Agent", "what the change of the files selected in the Git window does", Ide::ask_to_explain_change),
+    ("agent.ask_about_change", "Ask Agent About a Change...", "the change of the files selected in the Git window, with a question to be typed", |ide| {
+        ide.ask_about_change("")
+    }),
+    ("agent.explain_commit", "Explain Commit with Agent", "what the commit selected in the Git window changes, and why", Ide::ask_to_explain_commit),
+    ("agent.review_commit", "Review Commit with Agent", "mistakes and missing tests in the commit selected in the Git window", Ide::ask_to_review_commit),
+    ("agent.ask_about_commit", "Ask Agent About a Commit...", "the commit selected in the Git window, with a question to be typed", |ide| {
+        ide.ask_about_commit("")
+    }),
+    (
+        "agent.resolve_conflict",
+        "Resolve Merge Conflict with Agent",
+        "the merge conflict at the caret, those of the open file, or those of the files selected in the Git window",
+        Ide::ask_to_resolve,
+    ),
+    ("agent.ask_about_check", "Ask Agent Why the Check Failed", "the check selected in the GitHub tab, with what its log says", Ide::ask_about_check),
 ];
+
+/// Answers a tool when what its question is about was read.
+fn question_written(ide: &Ide) -> Outcome<Ide> {
+    if !ide.is_reading_question() {
+        return Outcome::Done(Value::Null);
+    }
+
+    let deadline = ide.services.clock.now_ms() + READ_TIMEOUT_MS;
+    Outcome::Wait(Box::new(move |ide: &mut Ide| {
+        let late = ide.services.clock.now_ms() > deadline;
+
+        match ide.is_reading_question() {
+            true => late.then(|| Err(ToolError::failed("what the question is about is still being read; it is written once that is done"))),
+            false => Some(ide.question_ended().map(|_| Value::Null).map_err(ToolError::failed)),
+        }
+    }))
+}
 
 fn register_question_tools(registry: &mut Registry<Ide>) {
     for (name, title, about, ask) in QUESTIONS {
         let description =
             format!("Writes a question for the agent about {about}, and puts it into the message field or the agent's terminal. Does not send it.");
-        registry.add(ToolSpec::new(name, Level::Edit, description).command(title), move |ide: &mut Ide, _: NoArgs| ask(ide).map_err(ToolError::failed));
+        registry.add_outcome(ToolSpec::new(name, Level::Edit, description).command(title), move |ide: &mut Ide, _: NoArgs| {
+            ask(ide).map_err(ToolError::failed)?;
+            Ok(question_written(ide))
+        });
     }
 }
 

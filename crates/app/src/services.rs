@@ -130,6 +130,11 @@ pub trait System: Send + Sync {
     fn show_in_folder(&self, _path: &str) -> Result<(), String> {
         Err("no file manager can be opened here".to_string())
     }
+    /// Shows `news` as a notification of the system, in place of the one
+    /// before; `opened` is called when the user clicks it.
+    fn notify(&self, _news: &crate::news::News, _opened: crate::news::Opened) {}
+    /// Takes the notification away: the user is back, or AIDE ends.
+    fn withdraw_news(&self) {}
     /// Shows a page in the user's browser.
     fn open_url(&self, _url: &str) -> Result<(), String> {
         Err("no browser can be opened here".to_string())
@@ -149,6 +154,19 @@ pub trait System: Send + Sync {
     /// The id of this process.
     fn pid(&self) -> u32 {
         0
+    }
+    /// Whether a program can be started held, for a debugger to attach to
+    /// before it runs (Windows).
+    fn holds_programs(&self) -> bool {
+        false
+    }
+    /// Where the system looks for applications.
+    fn app_menu(&self) -> crate::menu_entry::AppMenu {
+        crate::menu_entry::AppMenu::Desktop
+    }
+    /// Writes a shortcut to `program` into `file` (Windows).
+    fn save_shortcut(&self, _file: &str, _program: &str) -> Result<(), String> {
+        Err("there are no shortcuts here".to_string())
     }
     /// Whether the taskbar button of the app has a menu that can list
     /// projects (the Jump List of Windows).
@@ -203,10 +221,20 @@ pub(crate) struct TestSystem {
     pub fonts: Vec<aide_ui::FontFile>,
     /// The programs that run.
     pub processes: Vec<crate::processes::ProcessInfo>,
+    /// Whether programs can be started held.
+    pub holds_programs: bool,
+    /// Where applications are looked for, when a test minds.
+    pub menu: Option<crate::menu_entry::AppMenu>,
+    /// The shortcuts written: the file and the program.
+    pub shortcuts: std::sync::Mutex<Vec<(String, String)>>,
     /// The instances whose window was brought to the front.
     pub shown: std::sync::Mutex<Vec<u32>>,
     /// The paths shown in the file manager.
     pub revealed: std::sync::Mutex<Vec<String>>,
+    /// The notifications shown, and what a click on one calls.
+    pub notified: std::sync::Mutex<Vec<(crate::news::News, crate::news::Opened)>>,
+    /// How often they were taken away.
+    pub withdrawn: std::sync::atomic::AtomicUsize,
 }
 
 #[cfg(test)]
@@ -241,6 +269,14 @@ impl System for TestSystem {
         Ok(())
     }
 
+    fn notify(&self, news: &crate::news::News, opened: crate::news::Opened) {
+        self.notified.lock().unwrap().push((news.clone(), opened));
+    }
+
+    fn withdraw_news(&self) {
+        self.withdrawn.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn pick(&self, _: &Pick) -> Result<Option<String>, String> {
         self.picked.lock().unwrap().take().unwrap_or(Ok(None))
     }
@@ -251,6 +287,19 @@ impl System for TestSystem {
 
     fn command_key(&self) -> bool {
         self.command_key
+    }
+
+    fn holds_programs(&self) -> bool {
+        self.holds_programs
+    }
+
+    fn app_menu(&self) -> crate::menu_entry::AppMenu {
+        self.menu.unwrap_or(crate::menu_entry::AppMenu::Desktop)
+    }
+
+    fn save_shortcut(&self, file: &str, program: &str) -> Result<(), String> {
+        self.shortcuts.lock().unwrap().push((file.to_string(), program.to_string()));
+        Ok(())
     }
 
     fn code_fonts(&self) -> Vec<aide_ui::FontFile> {
@@ -321,6 +370,9 @@ pub struct Services {
     pub clipboard: Box<dyn Clipboard>,
     pub clock: Arc<dyn Clock>,
     pub processes: Arc<dyn ProcessHost>,
+    /// Closed while the open folder is not trusted: `processes` then
+    /// starts nothing.
+    pub gate: Arc<aide_process::Gate>,
     pub background: Arc<dyn Background>,
     pub system: Arc<dyn System>,
     /// Directory for per-user state (settings, layouts); `None` disables it.
@@ -358,6 +410,7 @@ pub(crate) fn test_services_with(fs: aide_workspace::MemoryFs, processes: aide_p
     let fs = Arc::new(fs);
     Services {
         processes: Arc::new(processes),
+        gate: Arc::new(aide_process::Gate::opened()),
         background: Arc::new(InlineBackground),
         system: Arc::new(TestSystem::default()),
         fs: fs.clone(),

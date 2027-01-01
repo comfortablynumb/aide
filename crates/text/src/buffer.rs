@@ -2,7 +2,7 @@ use crate::change::Change;
 use crate::clock::{Clock, SystemClock};
 use crate::edit::Transaction;
 use crate::error::TextError;
-use crate::history::{History, HistoryEntry, HistoryState};
+use crate::history::{History, HistoryEntry, HistoryState, StepId};
 use crate::line_ending::LineEnding;
 use crate::selection::SelectionSet;
 use ropey::Rope;
@@ -34,7 +34,8 @@ pub struct Reverted {
 pub struct Buffer {
     rope: Rope,
     version: u64,
-    saved_version: Option<u64>,
+    /// Names the text the file holds.
+    saved: Option<StepId>,
     line_ending: LineEnding,
     history: History,
     clock: Arc<dyn Clock>,
@@ -50,7 +51,8 @@ impl Buffer {
         let line_ending = LineEnding::detect(text);
         let rope = Rope::from_str(&LineEnding::normalize(text));
 
-        Self { rope, version: 0, saved_version: Some(0), line_ending, history: History::default(), clock }
+        let history = History::default();
+        Self { rope, version: 0, saved: Some(history.text_id()), line_ending, history, clock }
     }
 
     pub fn rope(&self) -> &Rope {
@@ -81,19 +83,20 @@ impl Buffer {
         self.line_ending = line_ending;
     }
 
-    /// True when the content differs from what was last saved.
+    /// True when the content differs from what was last saved. Undoing
+    /// everything since then makes it false again.
     pub fn is_dirty(&self) -> bool {
-        self.saved_version != Some(self.version)
+        self.saved != Some(self.history.text_id())
     }
 
     pub fn mark_saved(&mut self) {
-        self.saved_version = Some(self.version);
+        self.saved = Some(self.history.text_id());
         self.history.break_group();
     }
 
     /// The text is no longer what the file holds, whatever was typed.
     pub fn mark_unsaved(&mut self) {
-        self.saved_version = None;
+        self.saved = None;
     }
 
     /// Content as it should be written to disk, with original line endings.
@@ -124,6 +127,7 @@ impl Buffer {
             before: selections.before,
             after: selections.after,
             time_ms: self.clock.now_ms(),
+            id: 0,
         });
         Ok(applied.changes)
     }
@@ -162,6 +166,16 @@ impl Buffer {
         self.history.can_redo()
     }
 
+    /// The step that [`Buffer::undo`] takes back next.
+    pub fn undo_step(&self) -> Option<StepId> {
+        self.history.undo_step()
+    }
+
+    /// The step that [`Buffer::redo`] makes again next.
+    pub fn redo_step(&self) -> Option<StepId> {
+        self.history.redo_step()
+    }
+
     /// Ends the current undo group (cursor moved, focus lost, saved).
     pub fn break_undo_group(&mut self) {
         self.history.break_group();
@@ -173,7 +187,9 @@ impl Buffer {
 
     /// Restores a persisted history. Only valid for unchanged file content.
     pub fn restore_history(&mut self, state: HistoryState) {
+        let is_saved = !self.is_dirty();
         self.history = History::from_state(state);
+        self.saved = is_saved.then(|| self.history.text_id());
     }
 
     fn replay(&mut self, transaction: &Transaction) -> Vec<Change> {
@@ -244,6 +260,20 @@ mod tests {
         buffer.mark_saved();
         assert!(!buffer.is_dirty());
         buffer.undo().unwrap();
+        assert!(buffer.is_dirty());
+        buffer.redo().unwrap();
+        assert!(!buffer.is_dirty(), "the saved text again");
+        type_text(&mut buffer, 2, "z");
+        buffer.undo().unwrap();
+        assert!(!buffer.is_dirty(), "typing after saving is a step of its own");
+        buffer.undo().unwrap();
+        type_text(&mut buffer, 1, "y");
+        assert!(buffer.is_dirty(), "another step, even if it types the same");
+        buffer.mark_saved();
+        buffer.restore_history(HistoryState::default());
+        assert!(!buffer.is_dirty() && !buffer.can_undo());
+        buffer.mark_unsaved();
+        buffer.restore_history(HistoryState::default());
         assert!(buffer.is_dirty());
     }
 

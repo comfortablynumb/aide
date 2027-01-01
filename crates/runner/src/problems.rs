@@ -27,7 +27,7 @@ pub struct Problem {
 
 /// Recognises compiler messages in build output, line by line. Understands
 /// rustc, clang/gcc, MSVC and Go formats.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct ProblemParser {
     /// A rustc header waiting for its `-->` location line.
     pending: Option<(Severity, String)>,

@@ -22,8 +22,12 @@ pub enum Icon {
     Terminal,
     Branch,
     BottomPanel,
-    /// The tick of a checked box.
+    /// The tick of a checked box, and of a test that passed.
     Check,
+    /// A test that failed, one that was left out, one that runs.
+    Cross,
+    Skipped,
+    Dots,
     /// A sheet of paper with a folded corner: a file in a tree.
     File,
     /// The arrow of a closed and of an open row of a tree.
@@ -408,6 +412,63 @@ const PIN: Rows = [
     "................",
 ];
 
+const CROSS: Rows = [
+    "................",
+    "................",
+    "................",
+    "...##......##...",
+    "...###....###...",
+    "....###..###....",
+    ".....######.....",
+    "......####......",
+    "......####......",
+    ".....######.....",
+    "....###..###....",
+    "...###....###...",
+    "...##......##...",
+    "................",
+    "................",
+    "................",
+];
+
+const SKIPPED: Rows = [
+    "................",
+    "................",
+    ".....######.....",
+    "...###....###...",
+    "...#........#...",
+    "..##........##..",
+    "..#..........#..",
+    "..#..######..#..",
+    "..#..######..#..",
+    "..#..........#..",
+    "..##........##..",
+    "...#........#...",
+    "...###....###...",
+    ".....######.....",
+    "................",
+    "................",
+];
+
+const DOTS: Rows = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "..##...##...##..",
+    "..##...##...##..",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+
 impl Icon {
     fn rows(self) -> &'static Rows {
         match self {
@@ -425,6 +486,9 @@ impl Icon {
             Icon::Branch => &BRANCH,
             Icon::BottomPanel => &BOTTOM_PANEL,
             Icon::Check => &CHECK,
+            Icon::Cross => &CROSS,
+            Icon::Skipped => &SKIPPED,
+            Icon::Dots => &DOTS,
             Icon::File => &FILE,
             Icon::ChevronRight => &CHEVRON_RIGHT,
             Icon::ChevronDown => &CHEVRON_DOWN,
@@ -454,16 +518,27 @@ impl Icon {
 
         runs
     }
+
+    /// What is painted for it in the middle of `rect`.
+    fn pieces(self, rect: Rect) -> impl Iterator<Item = Rect> {
+        let size = ICON_SIZE as f32;
+        let (left, top) = (rect.x + ((rect.w - size) / 2.0).round(), rect.y + ((rect.h - size) / 2.0).round());
+        self.runs().into_iter().map(move |run| Rect::new(left + run.start as f32, top + run.row as f32, run.len as f32, 1.0))
+    }
 }
 
 impl Painter<'_> {
     /// Draws `icon` in the middle of `rect`.
     pub fn icon(&mut self, rect: Rect, icon: Icon, color: Color) {
-        let size = ICON_SIZE as f32;
-        let (left, top) = (rect.x + ((rect.w - size) / 2.0).round(), rect.y + ((rect.h - size) / 2.0).round());
+        for piece in icon.pieces(rect) {
+            self.scene.rect(piece, color);
+        }
+    }
 
-        for run in icon.runs() {
-            self.scene.rect(Rect::new(left + run.start as f32, top + run.row as f32, run.len as f32, 1.0), color);
+    /// The same for a place that is only in view as far as `shown`.
+    pub fn cut_icon(&mut self, (rect, shown): (Rect, Rect), icon: Icon, color: Color) {
+        for piece in icon.pieces(rect) {
+            self.scene.rect(piece.intersect(&shown), color);
         }
     }
 }
@@ -472,7 +547,10 @@ impl Painter<'_> {
 mod tests {
     use super::*;
 
-    const ALL_ICONS: [Icon; 19] = [
+    const ALL_ICONS: [Icon; 22] = [
+        Icon::Cross,
+        Icon::Skipped,
+        Icon::Dots,
         Icon::ChevronUp,
         Icon::Pin,
         Icon::File,

@@ -24,6 +24,12 @@ pub fn base64_encode(bytes: &[u8]) -> String {
     output
 }
 
+/// A number that differs for different bytes; the same one always and
+/// everywhere, so that it can name files.
+pub fn hash_of(bytes: impl Iterator<Item = u8>) -> u64 {
+    bytes.fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3))
+}
+
 /// `1 file`, `2 files`: a count with its noun, `plural` being the ending.
 pub fn count_of(count: usize, what: &str, plural: &str) -> String {
     format!("{count} {what}{}", if count == 1 { "" } else { plural })
@@ -81,6 +87,18 @@ pub(crate) fn capitalized(text: &str) -> String {
     chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
+/// How long something took, for people: `<1 ms`, `12 ms`, `3.4 s`, `2 min 5 s`.
+pub fn duration(millis: f32) -> String {
+    let seconds = (millis / 1000.0).round() as u64;
+
+    match millis {
+        _ if millis < 1.0 => "<1 ms".to_string(),
+        _ if millis < 999.5 => format!("{millis:.0} ms"),
+        _ if seconds < 60 => format!("{:.1} s", millis / 1000.0),
+        _ => format!("{} min {} s", seconds / 60, seconds % 60),
+    }
+}
+
 /// The size of a file for people: `12 bytes`, `3.4 KB`, `12 MB`.
 pub fn file_size(bytes: u64) -> String {
     const STEP: f64 = 1024.0;
@@ -102,6 +120,12 @@ mod tests {
     fn file_sizes_are_short() {
         let sizes: Vec<String> = [1, 900, 1536, 20_480, 3_145_728, 104_857_600].into_iter().map(file_size).collect();
         assert_eq!(sizes, ["1 byte", "900 bytes", "1.5 KB", "20 KB", "3.0 MB", "100 MB"]);
+    }
+
+    #[test]
+    fn durations_are_short() {
+        let texts = [0.2, 1.0, 12.4, 999.4, 999.6, 3_440.0, 59_960.0, 125_000.0].map(duration);
+        assert_eq!(texts, ["<1 ms", "1 ms", "12 ms", "999 ms", "1.0 s", "3.4 s", "1 min 0 s", "2 min 5 s"]);
     }
 
     #[test]

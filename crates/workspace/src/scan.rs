@@ -3,7 +3,49 @@ use ignore::{DirEntry, WalkBuilder, WalkState};
 use std::sync::Mutex;
 
 /// File names that mark the root of a buildable project.
-pub const PROJECT_MARKERS: &[&str] = &["Cargo.toml", "go.mod", "go.work", "CMakeLists.txt", "meson.build", "Makefile", "compile_commands.json"];
+pub const PROJECT_MARKERS: &[&str] = &[
+    "Cargo.toml",
+    "go.mod",
+    "go.work",
+    "CMakeLists.txt",
+    "meson.build",
+    "Makefile",
+    "compile_commands.json",
+    "pyproject.toml",
+    "setup.py",
+    "manage.py",
+    "requirements.txt",
+    "pytest.ini",
+    "package.json",
+    "deno.json",
+    "composer.json",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "build.sbt",
+    "project.clj",
+    "build.zig",
+    "Package.swift",
+    "pubspec.yaml",
+    "mix.exs",
+    "rebar.config",
+    "gleam.toml",
+    "stack.yaml",
+    "dune-project",
+    "shard.yml",
+    "dub.json",
+    "dub.sdl",
+    "Rakefile",
+];
+
+/// Extensions of project files with names of their own.
+const MARKER_EXTENSIONS: &[&str] = &["sln", "slnx", "csproj", "fsproj", "vbproj", "cabal", "nimble"];
+
+/// Whether the file at `path` is one that tells what a project is.
+pub fn is_project_marker(path: &str) -> bool {
+    let name = crate::file_name_of(path);
+    PROJECT_MARKERS.contains(&name) || name.rsplit_once('.').is_some_and(|(_, extension)| MARKER_EXTENSIONS.contains(&extension))
+}
 
 /// One entry found by a workspace scan. Content is never read here.
 #[derive(Debug, Clone, PartialEq, Eq)]

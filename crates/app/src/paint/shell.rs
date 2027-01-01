@@ -211,30 +211,47 @@ fn paint_status(ide: &Ide, painter: &mut Painter, bar: Rect) {
     let right = paint_memory(ide, painter, bar);
     let right = paint_update(ide, painter, (bar, right));
     let shown = ide.editors.active_document().filter(|document| !document.is_picture());
-    let Some((document, view)) = shown.zip(ide.editors.active_view()) else {
-        return;
-    };
+    let shown = shown.zip(ide.editors.active_view());
+    let mut parts = shown.map(|(document, view)| caret_parts(document, view)).unwrap_or_default();
+    parts.extend(branch_parts(ide));
 
+    if let Some((document, _)) = shown {
+        parts.extend(file_parts(document));
+        let dialect = document.lexical().is_some_and(|lexical| lexical.sql_dialect().is_some());
+        parts.push(StatusPart { button: dialect.then_some(("sql.select_dialect", "SQL dialect")), ..StatusPart::text(ide.language_label()) });
+        parts.extend(focus_part(ide));
+    }
+
+    if !parts.is_empty() {
+        paint_parts(painter, (bar, right), &parts);
+    }
+}
+
+/// What has the keyboard, when that is not the file.
+fn focus_part(ide: &Ide) -> Option<StatusPart> {
+    match &ide.focus {
+        Focus::Tree => Some(StatusPart::text("focus: Project".to_string())),
+        Focus::Panel(id) => Some(StatusPart::text(format!("focus: {}", Ide::panel_title(id)))),
+        Focus::Editor | Focus::Popup => None,
+    }
+}
+
+/// Where the caret is, and how many there are.
+fn caret_parts(document: &aide_editor::Document, view: &aide_editor::View) -> Vec<StatusPart> {
     let point = document.rope().offset_to_point(view.selections.primary().head);
     let carets = view.selections.len();
-    let mut parts = vec![StatusPart::text(format!("{}:{}", point.line + 1, point.column + 1))];
+    let place = StatusPart::text(format!("{}:{}", point.line + 1, point.column + 1));
+    std::iter::once(place).chain((carets > 1).then(|| StatusPart::text(format!("{carets} carets")))).collect()
+}
 
-    if carets > 1 {
-        parts.push(StatusPart::text(format!("{carets} carets")));
-    }
-
-    parts.extend(ide.vcs_branch_label().map(|branch| StatusPart::text(format!("\u{2442} {branch}"))));
-    parts.extend(file_parts(document));
-    let dialect = document.lexical().is_some_and(|lexical| lexical.sql_dialect().is_some());
-    parts.push(StatusPart { text: ide.language_label(), button: dialect.then_some(("sql.select_dialect", "SQL dialect")) });
-
-    match &ide.focus {
-        Focus::Tree => parts.push(StatusPart::text("focus: Project".to_string())),
-        Focus::Panel(id) => parts.push(StatusPart::text(format!("focus: {}", Ide::panel_title(id)))),
-        Focus::Editor | Focus::Popup => {}
-    }
-
-    paint_parts(painter, (bar, right), &parts);
+/// The branch, and how its checks stand on GitHub.
+fn branch_parts(ide: &Ide) -> Vec<StatusPart> {
+    let branch = ide.vcs_branch_label().map(|branch| StatusPart::text(format!("\u{2442} {branch}")));
+    let checks = ide.github_mark().map(|(state, text)| StatusPart {
+        color: (state == aide_vcs::CiState::Failed).then_some(ide.theme.error),
+        ..StatusPart::button(text.to_string(), "github.show", "Checks on GitHub")
+    });
+    branch.into_iter().chain(checks).collect()
 }
 
 /// A piece of the status bar; as a button it runs a command and says
@@ -242,36 +259,43 @@ fn paint_status(ide: &Ide, painter: &mut Painter, bar: Rect) {
 struct StatusPart {
     text: String,
     button: Option<(&'static str, &'static str)>,
+    /// Set for what is to be noticed.
+    color: Option<aide_ui::Color>,
 }
 
 impl StatusPart {
     fn text(text: String) -> Self {
-        Self { text, button: None }
+        Self { text, button: None, color: None }
+    }
+
+    fn button(text: String, command: &'static str, about: &'static str) -> Self {
+        Self { text, button: Some((command, about)), color: None }
     }
 }
 
 /// How the file is indented and stored.
 fn file_parts(document: &aide_editor::Document) -> [StatusPart; 3] {
     [
-        StatusPart { text: document.settings.indent().label(), button: Some(("file.select_indentation", "Indentation")) },
-        StatusPart { text: document.buffer().line_ending().name().to_string(), button: Some(("file.select_line_ending", "Line endings")) },
-        StatusPart { text: document.encoding.name().to_string(), button: Some(("file.select_encoding", "Encoding")) },
+        StatusPart::button(document.settings.indent().label(), "file.select_indentation", "Indentation"),
+        StatusPart::button(document.buffer().line_ending().name().to_string(), "file.select_line_ending", "Line endings"),
+        StatusPart::button(document.encoding.name().to_string(), "file.select_encoding", "Encoding"),
     ]
 }
 
 fn paint_parts(painter: &mut Painter, (bar, right): (Rect, f32), parts: &[StatusPart]) {
     let text = parts.iter().map(|part| part.text.as_str()).collect::<Vec<_>>().join(GAP);
     let x = right - painter.ui_width(&text);
-    painter.ui_text(bar, x, &text, painter.theme.text_dim);
     painter.scene.node("status-position", &text, bar);
     let mut end = 0;
 
     for part in parts {
         end += part.text.len();
+        let width = painter.ui_width(&part.text);
+        let at = x + painter.ui_width(&text[..end]) - width;
+        painter.ui_text(bar, at, &part.text, part.color.unwrap_or(painter.theme.text_dim));
 
         if let Some((command, about)) = part.button {
-            let (at, width) = (x + painter.ui_width(&text[..end]), painter.ui_width(&part.text));
-            let cell = Rect::new(at - width - 6.0, bar.y, width + 12.0, bar.h);
+            let cell = Rect::new(at - 6.0, bar.y, width + 12.0, bar.h);
             painter.widget(cell, Target::Command(command.into()), "button", &format!("{about}: {}", part.text));
         }
 

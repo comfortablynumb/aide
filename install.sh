@@ -3,8 +3,11 @@
 #
 #   ./install.sh                         latest release into ~/.local/bin
 #   AIDE_VERSION=v0.2.0 ./install.sh     that release
+#   AIDE_ARCHIVE=aide.tar.gz ./install.sh  a release you downloaded yourself
 #   AIDE_DIR=/usr/local/bin ./install.sh another folder
+#   AIDE_NO_MENU=1 ./install.sh          leave the applications menu alone
 #
+# On Linux AIDE is added to the applications menu of the desktop.
 # On macOS the application goes to ~/Applications/AIDE.app (another folder:
 # AIDE_APP_DIR=/Applications) and `aide` in the folder above starts it.
 # Running the script again replaces both with the newer release.
@@ -74,7 +77,9 @@ PLATFORM=$(platform)
 TEMP=$(mktemp -d)
 trap 'rm -rf "$TEMP"' EXIT
 
-if has_gh; then
+if [ -n "${AIDE_ARCHIVE:-}" ]; then
+    cp "$AIDE_ARCHIVE" "$TEMP/aide-archive-$PLATFORM.tar.gz"
+elif has_gh; then
     save_with_gh "$TEMP"
 else
     save_with_curl "$TEMP"
@@ -99,6 +104,11 @@ install_binary() {
     cp "$1" "$DIR/aide"
     chmod +x "$DIR/aide"
     echo "Installed AIDE to $DIR/aide"
+
+    # Releases before there was such an option refuse it.
+    if [ -z "${AIDE_NO_MENU:-}" ] && "$DIR/aide" --add-to-menu > /dev/null 2>&1; then
+        echo "Added AIDE to the applications menu."
+    fi
 }
 
 tar -xzf "$TEMP"/aide-*-"$PLATFORM".tar.gz -C "$TEMP"

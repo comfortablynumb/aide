@@ -4,7 +4,8 @@
 //! [`TreeWatch::rest_after`]).
 
 use crate::ide::Ide;
-use aide_workspace::{Disk, FileIndex, FolderWatch, Look};
+use aide_workspace::{is_project_marker, Disk, FileIndex, FileSystem, FolderWatch, KnownProject, Look};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 /// The least time between two looks.
@@ -22,11 +23,27 @@ struct Round {
     look: Look,
     /// The folders as they were, in case the look came too late.
     before: FolderWatch,
+    /// See [`stamp_of`].
+    projects: u64,
     took_ms: u64,
+}
+
+/// The names and times of the files that tell what the projects are:
+/// another number means that one of them came, changed or went.
+fn stamp_of<'a>(fs: &dyn FileSystem, files: impl Iterator<Item = &'a str>) -> u64 {
+    let mut hasher = DefaultHasher::new();
+
+    for file in files.filter(|file| is_project_marker(file)) {
+        (file, fs.stat(file).map(|stat| stat.modified_ms).ok()).hash(&mut hasher);
+    }
+
+    hasher.finish()
 }
 
 pub(crate) struct TreeWatch {
     folders: FolderWatch,
+    /// The project files as the last look saw them.
+    projects: Option<u64>,
     /// A look is under way.
     looking: bool,
     /// When the next look is due.
@@ -40,7 +57,7 @@ pub(crate) struct TreeWatch {
 impl Default for TreeWatch {
     fn default() -> Self {
         let (outbox, inbox) = channel();
-        Self { folders: FolderWatch::default(), looking: false, next_ms: 0, away: false, inbox, outbox }
+        Self { folders: FolderWatch::default(), projects: None, looking: false, next_ms: 0, away: false, inbox, outbox }
     }
 }
 
@@ -50,8 +67,18 @@ impl TreeWatch {
         self.away = !focused;
 
         if focused {
-            self.next_ms = 0;
+            self.look_soon();
         }
+    }
+
+    /// Another program is in front.
+    pub(crate) fn is_away(&self) -> bool {
+        self.away
+    }
+
+    /// Something is worth a look before the rest is over.
+    pub(crate) fn look_soon(&mut self) {
+        self.next_ms = 0;
     }
 
     fn rest_after(&self, took_ms: u64) -> u64 {
@@ -92,17 +119,22 @@ impl Ide {
         };
         let (root, paths, generation) = (workspace.root.clone(), workspace.index.snapshot(), workspace.index.generation());
         let (fs, scanner, clock) = (self.services.fs.clone(), self.services.scanner.clone(), self.services.clock.clone());
+        let kinds = self.kinds_to_follow();
         let watch = &mut self.os.tree_watch;
         watch.looking = true;
         let (before, outbox, waker) = (std::mem::take(&mut watch.folders), watch.outbox.clone(), self.waker.clone());
 
         self.services.background.spawn(Box::new(move || {
             let started = clock.now_ms();
-            let look = before.look(Disk { fs: fs.as_ref(), scanner: scanner.as_ref() }, &root, &paths);
+            let look = before.look(Disk { fs: fs.as_ref(), scanner: scanner.as_ref() }, KnownProject { root: &root, paths: &paths }, &kinds);
+            let projects = match &look.index {
+                Some(index) => stamp_of(fs.as_ref(), index.files()),
+                None => stamp_of(fs.as_ref(), paths.files()),
+            };
             // Given back first: the index may change without a copy.
             drop(paths);
-            let news = look.index.is_some();
-            let _ = outbox.send(Round { generation, look, before, took_ms: clock.now_ms().saturating_sub(started) });
+            let news = look.index.is_some() || !look.touched.is_empty();
+            let _ = outbox.send(Round { generation, look, before, projects, took_ms: clock.now_ms().saturating_sub(started) });
 
             if news {
                 waker();
@@ -125,16 +157,20 @@ impl Ide {
         }
 
         watch.folders = round.look.folders;
+        let before = watch.projects.replace(round.projects);
+        let mut is_new = before.is_some_and(|before| before != round.projects);
+        self.tell_servers(&round.look.touched);
 
         if let Some(index) = round.look.index {
             let markers =
                 |ide: &Ide| ide.workspace.as_ref().map(|workspace| workspace.index.project_markers().iter().map(|path| path.to_string()).collect::<Vec<_>>());
             let before = markers(self);
             self.take_index(index);
+            is_new |= markers(self) != before;
+        }
 
-            if markers(self) != before {
-                self.discover_run_configs();
-            }
+        if is_new {
+            self.discover_run_configs();
         }
     }
 
@@ -194,6 +230,23 @@ mod tests {
         settle(&mut ide);
         assert_eq!(rows(&ide), ["w", "src", "b.rs", "new.rs", "a.rs"]);
         assert!(ide.take_redraw() && ide.tree.selected.as_deref() == Some("/w/src/b.rs"));
+    }
+
+    #[test]
+    fn what_can_be_run_follows_the_project_files() {
+        let (mut ide, clock) = ide();
+        ide.services.processes = Arc::new(aide_process::MockProcessHost::new().installed("npm"));
+        let names = |ide: &Ide| ide.run.configs.iter().map(|config| config.name.clone()).collect::<Vec<_>>();
+        let write = |ide: &mut Ide, scripts: &str| {
+            ide.services.fs.write("/w/package.json", format!("{{ \"scripts\": {{ {scripts} }} }}").as_bytes()).unwrap();
+            clock.advance_ms(LOOK_EVERY_MS);
+            settle(ide);
+            ide.tick();
+        };
+        write(&mut ide, "\"dev\": \"vite\"");
+        assert_eq!(names(&ide), ["npm run dev"]);
+        write(&mut ide, "\"dev\": \"vite\", \"build\": \"vite build\"");
+        assert_eq!(names(&ide), ["npm run dev", "npm run build"]);
     }
 
     #[test]

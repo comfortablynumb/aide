@@ -33,7 +33,7 @@ impl LanguageSupport for RustLanguage {
     }
 
     fn server(&self) -> Option<ServerSpec> {
-        Some(ServerSpec { command: "rust-analyzer".into(), args: Vec::new(), language_id: "rust".into() })
+        Some(ServerSpec { command: "rust-analyzer".into(), args: Vec::new(), language_id: "rust".into(), also_reads: Vec::new() })
     }
 }
 

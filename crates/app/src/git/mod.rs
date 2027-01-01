@@ -21,8 +21,10 @@ use std::collections::BTreeSet;
 
 pub use commits::{LogOf, Planning};
 pub(crate) use ignore::unversioned_path;
-pub(crate) use load::Loads;
+pub(crate) use load::{load_diff, DiffRequest, Loaded, Loads};
 pub(crate) use operation::run_job;
+#[cfg(test)]
+pub(crate) use operation::test_support;
 pub use operation::{GitJob, GitPick};
 
 pub const TOOLBAR: f32 = 30.0;
@@ -50,6 +52,8 @@ pub enum GitTab {
     Agent,
     /// The commits and what the selected one changed.
     Log,
+    /// The checks of the branch on GitHub and the log of one of them.
+    GitHub,
     /// Output of a command: an annotation, the history of a file.
     Output,
 }
@@ -90,14 +94,14 @@ impl GitTab {
 }
 
 impl GitRects {
-    /// Lays the window out in `body`, the panel below its tab header.
-    pub fn new(mut body: Rect, share: f32, row: f32, tab: GitTab) -> Self {
+    /// Lays the window out in `body`, the panel below its tab header. The
+    /// list takes `share` of the width; `None` when there is none.
+    pub fn new(mut body: Rect, share: Option<f32>, row: f32, tab: GitTab) -> Self {
         let toolbar = body.take_top(TOOLBAR);
         let whole = body;
-
-        if tab == GitTab::Output {
+        let Some(share) = share else {
             return Self { toolbar, content: body, body: whole, ..Self::default() };
-        }
+        };
 
         let widest = (body.w - MIN_CONTENT).max(MIN_LIST);
         let mut list = body.take_left((body.w * share).clamp(MIN_LIST, widest).round());
@@ -202,6 +206,8 @@ pub struct GitUi {
     pub stale: bool,
     pub diff: FileDiff,
     pub log: LogView,
+    /// What GitHub says about the branches that were pushed.
+    pub github: crate::github::GitHubView,
     /// The interactive rebase being planned in the Log tab.
     pub planning: Option<Planning>,
     /// The commit a new branch is asked for.
@@ -218,6 +224,8 @@ pub struct GitUi {
     pub job: GitJob,
     /// The commit message an agent is writing.
     pub(crate) draft: draft::Draft,
+    /// Questions for the agent that are being read.
+    pub(crate) reading: crate::ask::Reading,
     pub rects: GitRects,
     pub(crate) loads: Loads,
 }
@@ -239,6 +247,7 @@ impl Default for GitUi {
             stale: true,
             diff: FileDiff::default(),
             log: LogView::default(),
+            github: Default::default(),
             planning: None,
             branch_at: None,
             tag: Default::default(),
@@ -248,6 +257,7 @@ impl Default for GitUi {
             dropping: 0,
             job: GitJob::default(),
             draft: Default::default(),
+            reading: Default::default(),
             rects: GitRects::default(),
             loads: Loads::default(),
         }

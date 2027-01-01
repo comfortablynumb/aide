@@ -1,11 +1,15 @@
 //! The contract every language bundle implements: a `language.toml`, a
 //! Tree-sitter grammar, entry-point detection and a language server launch.
 
+mod servers;
+
 use aide_syntax::{run_query_in, Grammar, GrammarSource, QueryCaptureInfo, Tree};
 use aide_text::Rope;
 use aide_workspace::LanguageConfig;
 use serde::Serialize;
 use std::sync::Arc;
+
+pub use servers::{known_servers, language_id, project_files, server_called, KnownServer, Package};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -30,6 +34,8 @@ pub struct ServerSpec {
     pub args: Vec<String>,
     /// LSP `languageId` sent in `textDocument/didOpen`.
     pub language_id: String,
+    /// Extensions of files it reads besides those of the language.
+    pub also_reads: Vec<String>,
 }
 
 /// A parsed file handed to entry-point detection.

@@ -79,6 +79,7 @@ impl Ide {
     /// Opens the worktree of the agent in front as a project of its own.
     pub fn open_worktree(&mut self) -> Result<(), String> {
         let folder = self.front_home()?.folder;
+        self.trust_copy(&folder);
         self.open_project(&folder).map(|_| ())
     }
 

@@ -108,7 +108,7 @@ fn parse_entry(line: &str) -> Option<StatusEntry> {
 }
 
 /// Removes the quotes git puts around paths with special characters.
-fn unquote(path: &str) -> String {
+pub(crate) fn unquote(path: &str) -> String {
     let Some(inner) = path.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')) else {
         return path.to_string();
     };

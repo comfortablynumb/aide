@@ -1,3 +1,4 @@
+use crate::term_session::TermPlace;
 use aide_ui::DockSide;
 
 /// What a mouse position refers to. Recorded while painting.
@@ -147,7 +148,16 @@ pub enum Target {
     /// button, and the terminal itself.
     TermTab(Option<usize>),
     TermTabClose(usize),
-    TermArea,
+    /// The screen of a program in a tool window.
+    TermArea(TermPlace),
+    /// The list of tests in the Run window: a row, the button that runs
+    /// it again, the edge to the output, and the background.
+    TestRow(usize),
+    TestAgain(usize),
+    /// A row of the GitHub tab: the pull request, a workflow or a check.
+    GitHubRow(usize),
+    TestSplitter,
+    TestPane,
     /// The bar that asks what to do with a file changed outside AIDE.
     DiskBar,
     /// A button beside a merge conflict: the version it keeps.
@@ -155,10 +165,14 @@ pub enum Target {
         index: usize,
         keep: aide_vcs::Keep,
     },
+    /// The button beside it that asks the agent.
+    ConflictQuestion(usize),
     /// The arrow or the mark that folds and unfolds the block of a line.
     Fold(usize),
     /// The arrow of a row of the call hierarchy.
     CallArrow(usize),
+    /// The box of a file in the preview of a rename.
+    PreviewCheck(usize),
     /// The mark of a line changed since the last commit.
     ChangeMark(usize),
     AgentRow(usize),
@@ -205,6 +219,7 @@ impl Target {
     /// Whether the target is a part of the Git tool window.
     pub fn is_git(&self) -> bool {
         let row = matches!(self, Target::GitRow(_) | Target::GitArrow(_) | Target::GitCheck(_) | Target::GitCommitRow(_) | Target::GitPlanStep(_));
+        let row = row || matches!(self, Target::GitHubRow(_));
         let change = matches!(self, Target::GitStageChange(_) | Target::GitRollbackChange(_) | Target::AgentKeepChange(_) | Target::AgentUndoChange(_));
         row || change || matches!(self, Target::GitTab(_) | Target::GitMessage | Target::GitSplitter | Target::GitPane(_))
     }
@@ -213,6 +228,11 @@ impl Target {
     pub fn is_agent(&self) -> bool {
         let page = matches!(self, Target::AgentTab | Target::AgentArea | Target::AgentRow(_) | Target::AgentInput | Target::AgentChoice(_));
         page || matches!(self, Target::AgentMember(_) | Target::AgentWorktree)
+    }
+
+    /// Whether the target is a part of the list of tests.
+    pub fn is_tests(&self) -> bool {
+        matches!(self, Target::TestRow(_) | Target::TestAgain(_) | Target::TestSplitter | Target::TestPane)
     }
 
     /// Whether the target is a part of a form dialog.
@@ -253,7 +273,8 @@ impl Target {
                 | Target::DebugPane(_)
                 | Target::AgentArea
                 | Target::AgentInput
-                | Target::TermArea
+                | Target::TermArea(_)
+                | Target::TestPane
                 | Target::DiskBar
                 | Target::GitMessage
                 | Target::GitArrow(_)

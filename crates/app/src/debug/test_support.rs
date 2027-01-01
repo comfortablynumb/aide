@@ -2,7 +2,7 @@
 //! the test, message by message.
 
 use crate::ide::Ide;
-use crate::services::test_services_with;
+use crate::services::{test_services_with, Services};
 use aide_process::{MockProcessHost, MockRun};
 use aide_runner::{Action, RunConfig, Toolchain};
 use aide_workspace::MemoryFs;
@@ -11,9 +11,16 @@ use serde_json::{json, Value};
 pub(crate) const SOURCE: &str = "/w/main.c";
 
 pub(crate) fn ide() -> Ide {
-    let fs = MemoryFs::new().with_file(SOURCE, "int main() {\n    int total = 4;\n    return total;\n}\n");
-    let host = MockProcessHost::new().installed("lldb-dap").on("lldb-dap", MockRun::ok(""));
-    let mut ide = Ide::new(test_services_with(fs, host));
+    started(services(MockProcessHost::new().installed("lldb-dap").on("lldb-dap", MockRun::ok(""))))
+}
+
+pub(crate) fn services(host: MockProcessHost) -> Services {
+    test_services_with(MemoryFs::new().with_file(SOURCE, "int main() {\n    int total = 4;\n    return total;\n}\n"), host)
+}
+
+/// Debugs a C program with one breakpoint; its adapter has not answered.
+pub(crate) fn started(services: Services) -> Ide {
+    let mut ide = Ide::new(services);
     let mut config = RunConfig::new("app", Action::Run, Toolchain::File).step(aide_process::CommandSpec::new("/w/app").args(["one"]).cwd("/w"));
     config.program = Some("/w/app".into());
     ide.set_breakpoint(SOURCE, 2, Some(aide_dap::SourceBreakpoint::at(2)));

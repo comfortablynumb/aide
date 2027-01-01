@@ -6,7 +6,7 @@
 use crate::ide::Ide;
 use crate::run::resolve_tool_path;
 use aide_process::ProcessHost;
-use aide_runner::{check_for, check_problems, Check, Problem, Surroundings};
+use aide_runner::{check_for, check_problems, Check, Problem};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -72,10 +72,8 @@ impl Ide {
     }
 
     fn check_of(&self, path: &str) -> Option<Check> {
-        let root = &self.workspace.as_ref()?.root;
-        let (fs, processes) = (&self.services.fs, &self.services.processes);
-        let around = Surroundings { root, find_program: &|name| processes.find_program(name), read: &|path| fs.read_to_string(path).ok() };
-        check_for(path, self.check_command(path), &around)
+        self.workspace.as_ref()?;
+        self.programs(path).around(|around| check_for(path, self.check_command(path), around))
     }
 
     /// Whether the language server runs the linter of this file already.
@@ -112,7 +110,7 @@ impl Ide {
     }
 
     pub(crate) fn check_saved(&mut self, path: &str) {
-        if !self.checks_on_save() || self.is_checked_by_server(path) {
+        if !self.checks_on_save() || !self.is_trusted() || self.is_checked_by_server(path) {
             return;
         }
 

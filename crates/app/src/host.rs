@@ -138,6 +138,10 @@ impl WindowApp for WindowHost {
         self.ide.system_theme(light);
     }
 
+    fn calls_user(&self) -> bool {
+        self.ide.calls_the_user()
+    }
+
     fn close_requested(&mut self) {
         self.ide.request_exit();
     }

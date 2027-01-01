@@ -12,17 +12,31 @@ use aide_ui::Point;
 /// How many detected configurations a language shows before "more".
 const SHOWN: usize = 4;
 const SAVED: &str = "Saved";
-/// The groups of the list, in order.
+/// The groups that come first, in order; those of other languages
+/// follow as their configurations were found.
 const GROUPS: [&str; 4] = [SAVED, "Rust", "Go", C_GROUP];
 const C_GROUP: &str = "C / C++";
 
-fn group_of(toolchain: Toolchain) -> &'static str {
-    match toolchain {
+fn group_of(config: &RunConfig) -> &'static str {
+    match config.toolchain {
         Toolchain::Custom => SAVED,
         Toolchain::Cargo => "Rust",
         Toolchain::Go => "Go",
         Toolchain::CMake | Toolchain::Make | Toolchain::File => C_GROUP,
+        Toolchain::Script => config.language.unwrap_or("Other"),
     }
+}
+
+fn groups_of(configs: &[RunConfig]) -> Vec<&'static str> {
+    let mut groups = GROUPS.to_vec();
+
+    for group in configs.iter().map(group_of) {
+        if !groups.contains(&group) {
+            groups.push(group);
+        }
+    }
+
+    groups
 }
 
 /// The few configurations of a language worth showing first: two that
@@ -67,10 +81,10 @@ impl Ide {
         let current = self.run.current().map(|config| config.name.clone());
         let mut items: Vec<MenuItem> = Vec::new();
 
-        for group in GROUPS {
+        for group in groups_of(&self.run.configs) {
             // A name is listed once: choosing is by name.
             let mut seen = std::collections::BTreeSet::new();
-            let of_group = self.run.configs.iter().filter(|config| group_of(config.toolchain) == group);
+            let of_group = self.run.configs.iter().filter(|config| group_of(config) == group);
             let configs: Vec<&RunConfig> = of_group.filter(|config| seen.insert(config.name.as_str())).collect();
 
             if configs.is_empty() {
@@ -152,6 +166,18 @@ mod tests {
         let items = &ide.menu.as_ref().unwrap().items;
         assert!(items[2].separated && items[8].separated && items[10].separated && !items[0].separated && !items[3].separated);
         assert!(items[3].checked, "the first one that runs is the one in use");
+    }
+
+    #[test]
+    fn other_languages_follow_as_they_were_found() {
+        let mut ide = ide();
+        let script = |name: &str, language| RunConfig { language, ..RunConfig::new(name, Action::Run, Toolchain::Script) };
+        let (npm, python) = (Some("JavaScript"), Some("Python"));
+        let found = [script("npm run dev", npm), script("app.py", python), script("npm start", npm), script("odd", None)];
+        ide.run.configs = found.into_iter().chain([RunConfig::new("go run .", Action::Run, Toolchain::Go)]).collect();
+        ide.open_config_menu();
+        let expected = ["Go", "go run .", "JavaScript", "npm run dev", "npm start", "Python", "app.py", "Other", "odd", "Edit Configurations..."];
+        assert_eq!(labels(&ide), expected);
     }
 
     #[test]

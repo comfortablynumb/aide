@@ -48,7 +48,7 @@ pub fn initialize(root: Option<&str>, process_id: u32) -> Value {
                 "applyEdit": true,
                 "symbol": {},
                 "fileOperations": { "willRename": true },
-                "workspaceEdit": { "documentChanges": true },
+                "workspaceEdit": { "documentChanges": true, "resourceOperations": ["create", "rename"] },
                 "inlayHint": { "refreshSupport": true },
                 "semanticTokens": { "refreshSupport": true },
             },

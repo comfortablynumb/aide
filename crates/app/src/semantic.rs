@@ -141,6 +141,7 @@ impl Ide {
 
         for path in self.semantic.later.take_due(now) {
             self.request_tokens(&path);
+            self.request_problems(&path);
         }
     }
 
@@ -197,6 +198,7 @@ impl Ide {
 
     pub(crate) fn clear_server_views(&mut self) {
         self.semantic = SemanticState::default();
+        self.lsp.asked_problems = Refresh::default();
         self.hints.clear();
         self.clear_lenses();
     }
@@ -213,6 +215,8 @@ impl Ide {
         for path in paths {
             self.refresh_server_views(&path);
         }
+
+        self.request_problems_of_open_files();
     }
 }
 

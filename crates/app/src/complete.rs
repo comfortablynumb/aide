@@ -5,7 +5,7 @@
 use crate::ide::Ide;
 use crate::lsp::Completion;
 use aide_editor::EditorAction;
-use aide_lsp::CompletionItem;
+use aide_lsp::{CompletionItem, Inserts};
 use aide_text::{is_word_char, Rope, RopeExt};
 use std::collections::HashMap;
 
@@ -61,6 +61,7 @@ pub(crate) fn nearby_words(rope: &Rope, line: usize, typing: &str) -> Vec<Comple
 fn word_item(word: String, far: usize) -> CompletionItem {
     let detail = "word in this file".to_string();
     CompletionItem {
+        inserts: Inserts::Text,
         label: word.clone(),
         detail,
         kind: "text",
@@ -97,7 +98,7 @@ fn takes_arguments(detail: &str) -> bool {
 /// (`next` is what follows the caret) or the name is only mentioned, as
 /// in an import (`before` is the line up to the name).
 pub(crate) fn call_of(item: &CompletionItem, before: &str, next: Option<char>) -> Option<Call> {
-    let callable = matches!(item.kind, "function" | "method" | "constructor");
+    let callable = matches!(item.kind, "function" | "method" | "constructor") && item.inserts == Inserts::Text;
     let inserted = item.edit.as_ref().map_or(item.insert_text.as_str(), |edit| edit.text.as_str());
     let mentioned = ["use ", "pub use ", "import ", "from ", "#include"].iter().any(|start| before.trim_start().starts_with(start));
 
@@ -106,6 +107,23 @@ pub(crate) fn call_of(item: &CompletionItem, before: &str, next: Option<char>) -
     }
 
     Some(if takes_arguments(&item.detail) { Call::Arguments } else { Call::Empty })
+}
+
+/// Where the text that `item` takes the place of starts: at the word at
+/// `anchor`, or before it when the name begins with what is no letter,
+/// as `$total`, `margin-top` and `./lib` do.
+pub(crate) fn replaced_from(item: &CompletionItem, rope: &Rope, (anchor, caret): (usize, usize)) -> usize {
+    let line = rope.offset_to_point(anchor).line;
+
+    if let Some(edit) = &item.edit {
+        return if edit.range.start.line == line { edit.range.start.to_offset(rope).min(anchor) } else { anchor };
+    }
+
+    let (before, text) = (rope.slice(rope.line_start(line)..anchor).to_string(), item.insert_text.as_str());
+    let typed = rope.slice(anchor..caret).to_string().to_lowercase();
+    let is_there = |at: &usize| before.ends_with(&text[..*at]) && text[*at..].to_lowercase().starts_with(&typed);
+    let shared = text.char_indices().map(|(at, _)| at).rfind(is_there).unwrap_or(0);
+    anchor - text[..shared].chars().count()
 }
 
 impl Ide {
@@ -157,9 +175,26 @@ mod tests {
     use super::*;
     use aide_ui::{InputEvent, Key, KeyPress, Modifiers};
 
+    #[test]
+    fn a_name_may_start_before_the_word() {
+        let item = |text: &str| CompletionItem { insert_text: text.into(), ..function("") };
+        let from = |line: &str, item: &CompletionItem| {
+            let rope = Rope::from_str(line);
+            let caret = rope.len_chars();
+            replaced_from(item, &rope, (crate::assist::word_start(&rope, caret), caret))
+        };
+        assert_eq!((from("echo $to", &item("$total")), from("  margin-to", &item("margin-top")), from("x.pri", &item("print"))), (5, 2, 2));
+        assert_eq!((from("  a.Ma", &item("a.main")), from("x = $", &item("$total"))), (2, 4), "case does not count");
+        let position = |character: u32| aide_lsp::LspPosition { line: 0, character: character as _ };
+        let range = aide_lsp::LspRange { start: position(6), end: position(10) };
+        let path = CompletionItem { edit: Some(aide_lsp::TextEdit { range, text: "./lib".into() }), ..item("lib") };
+        assert_eq!(from("from './li", &path), 6, "the server knows best");
+    }
+
     fn function(detail: &str) -> CompletionItem {
         let name = "run".to_string();
         CompletionItem {
+            inserts: Inserts::Text,
             label: name.clone(),
             detail: detail.into(),
             kind: "function",

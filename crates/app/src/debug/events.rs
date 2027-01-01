@@ -23,6 +23,8 @@ impl Ide {
 
             self.request_redraw();
         }
+
+        self.drain_debug_terminal();
     }
 
     /// The adapter's process is gone. One that never answered could not
@@ -36,6 +38,7 @@ impl Ide {
                 "could not start: {adapter} exited before answering. Run `{adapter}` in a terminal to see why \
                  (often a library it needs is missing, e.g. the Python runtime of LLDB), or set another `adapter` under [debug] in settings.toml"
             )),
+            None if self.debug.phase() == "starting" && self.start_without_terminal("the debugger ended while it started it") => {}
             None => self.end_debug("ended: the debug adapter exited"),
         }
     }
@@ -48,6 +51,10 @@ impl Ide {
             }
             None => return,
         };
+
+        if self.retry_without_terminal(&events) {
+            return;
+        }
 
         for event in events {
             self.debug_event(event);
@@ -76,6 +83,7 @@ impl Ide {
             DapEvent::DataBreakpoints(verdicts) => self.data_verdict(&verdicts),
             DapEvent::Memory(result) => self.memory_arrived(result),
             DapEvent::Code(result) => self.code_arrived(result),
+            DapEvent::RunInTerminal(request) => self.start_debuggee(request),
             DapEvent::Failed { command, message } => self.debug_failed(&command, &message),
         }
     }
@@ -85,9 +93,15 @@ impl Ide {
         self.send_all_breakpoints();
         self.send_exception_stops();
         self.with_session(aide_dap::DebugSession::configuration_done);
+        self.release_debuggee();
     }
 
     fn debug_stopped(&mut self, stop: StopInfo) {
+        if self.skip_attach_stop(&stop) {
+            return;
+        }
+
+        self.debug.ui.show_stop();
         let thread = stop.thread_id;
         self.set_status(format!("Paused: {}", if stop.description.is_empty() { &stop.reason } else { &stop.description }));
         let debug = &mut self.debug;

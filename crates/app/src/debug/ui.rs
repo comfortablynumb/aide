@@ -90,6 +90,9 @@ pub struct DebugUi {
     pub console_scroll: usize,
     /// The user scrolled the console away from its end.
     pub console_detached: bool,
+    /// The console is shown while the program runs, and the variables
+    /// when it pauses: the user has not chosen a view.
+    pub(crate) until_stop: bool,
     pub pane: DebugPane,
     /// Selected line of the tree.
     pub selected: Option<usize>,
@@ -108,6 +111,7 @@ impl Default for DebugUi {
             tree_scroll: 0,
             console_scroll: 0,
             console_detached: false,
+            until_stop: false,
             pane: DebugPane::default(),
             selected: None,
             input: TextField::default(),
@@ -118,6 +122,13 @@ impl Default for DebugUi {
 }
 
 impl DebugUi {
+    /// The program paused.
+    pub(crate) fn show_stop(&mut self) {
+        if std::mem::take(&mut self.until_stop) {
+            self.view = DebugView::Variables;
+        }
+    }
+
     /// Scrolls the frames so that frame `index` shows.
     pub(crate) fn reveal_frame(&mut self, index: usize) {
         self.frames_scroll = reveal(self.frames_scroll, index, rows_in(self.rects.frames, 24.0));
@@ -187,11 +198,12 @@ impl Ide {
         let ui = &mut self.debug.ui;
         ui.rects = DebugRects::new(body, ui.frames_share, row);
         ui.clamp(counts, row, line);
+        self.debug.terminal.lay_out(ui.rects.console, (line, self.metrics.cell));
     }
 
     pub(crate) fn show_debug_view(&mut self, view: DebugView) {
         self.debug.ui.view = view;
-        self.debug.ui.typing = false;
+        (self.debug.ui.typing, self.debug.ui.until_stop) = (false, false);
         self.focus = Focus::Panel("debug".into());
         self.refresh_low();
     }

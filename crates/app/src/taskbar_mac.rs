@@ -40,11 +40,21 @@ extern "C" {
 }
 
 /// # Safety
-/// Call on the main thread.
-unsafe fn text(value: &str) -> *mut AnyObject {
+/// Call with an autorelease pool in place, as on the main thread.
+pub(crate) unsafe fn text(value: &str) -> *mut AnyObject {
     let string: *mut AnyObject = msg_send![class!(NSString), alloc];
     let string: *mut AnyObject = msg_send![string, initWithBytes: value.as_ptr().cast::<c_void>(), length: value.len(), encoding: UTF8];
     msg_send![string, autorelease]
+}
+
+/// The text of an `NSString`; `None` for nil.
+///
+/// # Safety
+/// `string` is nil or an `NSString`; its bytes are copied before it can
+/// go away.
+pub(crate) unsafe fn string_of(string: *mut AnyObject) -> Option<String> {
+    let bytes: *const c_char = if string.is_null() { std::ptr::null() } else { msg_send![string, UTF8String] };
+    (!bytes.is_null()).then(|| CStr::from_ptr(bytes).to_string_lossy().into_owned())
 }
 
 /// Adds a row to `menu`: a heading when it has no `folder`, else an
@@ -115,13 +125,8 @@ extern "C" fn dock_menu(_delegate: &AnyObject, _selector: Sel, _application: *mu
 /// the chosen row stands for.
 extern "C" fn open_project(_target: &AnyObject, _selector: Sel, sender: *mut AnyObject) {
     // SAFETY: the sender is the menu item, whose represented object is
-    // the `NSString` put there by `add_row`; its bytes are copied before
-    // the string can go away.
-    let folder = unsafe {
-        let represented: *mut AnyObject = msg_send![sender, representedObject];
-        let bytes: *const c_char = if represented.is_null() { std::ptr::null() } else { msg_send![represented, UTF8String] };
-        (!bytes.is_null()).then(|| CStr::from_ptr(bytes).to_string_lossy().into_owned())
-    };
+    // the `NSString` put there by `add_row`.
+    let folder = unsafe { string_of(msg_send![sender, representedObject]) };
 
     if let Some((folder, program)) = folder.zip(std::env::current_exe().ok()) {
         use std::process::{Command, Stdio};
@@ -166,7 +171,7 @@ extern "C" fn reopen(_target: &AnyObject, _selector: Sel, _event: *mut AnyObject
 
 /// Lets the instance `pid` take the place in front, which macOS 14 and
 /// later want to be told.
-fn yield_to(pid: u32) {
+pub(crate) fn yield_to(pid: u32) {
     // SAFETY: called on the main thread; the message is sent only to a
     // system that knows it.
     unsafe {

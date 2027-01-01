@@ -1,13 +1,16 @@
 //! Replace in Files: the matches are listed first, then a dialog asks,
-//! then every file is rewritten. Files open in a tab are edited there, so
-//! that it can be undone; the others are written to disk.
+//! then every file is rewritten. Files open in a tab are edited there, the
+//! others are written to disk. One Undo takes all of it back.
 
 use crate::find::{FileSearch, Query};
 use crate::form::{Field, Form, FormButton, FormEvent, FormKind};
 use crate::ide::Ide;
+use crate::local_history::Reason;
+use crate::refactor::{described, Order, Source, Step};
 use crate::replace::replacement_of;
 use crate::util::count_of;
-use aide_text::Edit;
+use aide_lsp::FileEdits;
+use aide_text::{Edit, Rope};
 use regex::Regex;
 use serde::Serialize;
 use std::ops::Range;
@@ -15,6 +18,9 @@ use std::ops::Range;
 /// Matches looked for at most. Past it nothing is replaced: it would
 /// change some files and not others.
 pub(crate) const REPLACE_LIMIT: usize = 100_000;
+/// Matches one Undo can take back; for more the record of them would take
+/// too much memory.
+pub(crate) const UNDO_LIMIT: usize = 20_000;
 
 /// What to do with the matches once the search ends.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,7 +102,11 @@ impl Ide {
         let (from, to) = (crate::util::truncate(&replacing.query.text, 25), crate::util::truncate(&replacing.replacement, 25));
         form.set_fields(vec![Field::heading(&format!("Replace {what}"))]);
         // Not in the heading, which is drawn in capitals.
-        form.note = format!("\"{from}\" becomes \"{to}\". Undo does not reach files that are not open.");
+        let undo = match found.matches.len() > UNDO_LIMIT {
+            true => "These are too many for Undo to reach files that are not open; the local history keeps what they were.",
+            false => "Undo takes all of it back.",
+        };
+        form.note = format!("\"{from}\" becomes \"{to}\". {undo}");
         form.buttons = vec![FormButton { key: "cancel", label: "Cancel", primary: false }, FormButton { key: "replace", label: "Replace All", primary: true }];
         self.show_form(form);
     }
@@ -129,15 +139,23 @@ impl Ide {
         let mut paths: Vec<String> = self.find.results.matches.iter().map(|usage| usage.location.path.clone()).collect();
         paths.dedup();
         let mut done = Replaced::default();
+        let (mut steps, can_undo) = (Vec::new(), self.find.results.matches.len() <= UNDO_LIMIT);
 
         for path in paths {
             match self.replace_in(&path, &pattern, (&replacing.query, &replacing.replacement)) {
-                Ok(count) => {
-                    done.matches += count;
-                    done.files += usize::from(count > 0);
+                Ok(Some(step)) => {
+                    done.matches += step.there.edits.len();
+                    done.files += 1;
+                    steps.extend(can_undo.then_some(step));
                 }
+                Ok(None) => {}
                 Err(error) => done.failed.push(format!("{path}: {error}")),
             }
+        }
+
+        if !steps.is_empty() {
+            let (from, to) = (crate::util::truncate(&replacing.query.text, 25), crate::util::truncate(&replacing.replacement, 25));
+            self.remember_change(format!("Replace \"{from}\" by \"{to}\""), steps);
         }
 
         self.report_replaced(&done);
@@ -153,36 +171,29 @@ impl Ide {
         self.request_redraw();
     }
 
-    fn replace_in(&mut self, path: &str, pattern: &Regex, with: (&Query, &str)) -> Result<usize, String> {
-        if let Some(index) = self.editors.find_path(path) {
-            return self.replace_in_tab(index, pattern, with);
+    /// Replaces the matches of one file; `None` when it has none.
+    fn replace_in(&mut self, path: &str, pattern: &Regex, with: (&Query, &str)) -> Result<Option<Step>, String> {
+        let edits = |rope: &Rope| {
+            let place = |(range, new): (Range<usize>, String)| Edit::new(rope.byte_to_char(range.start), rope.byte_to_char(range.end), new);
+            let edits: Vec<Edit> = line_edits(&rope.to_string(), pattern, with).into_iter().map(place).collect();
+            FileEdits::new(path, described(rope, &edits))
+        };
+
+        if let Some(rope) = self.rope_of(path) {
+            let file = edits(rope);
+            return if file.is_empty() { Ok(None) } else { self.plan_tab(Order::new(file)).and_then(|planned| self.change_tab(planned)).map(Some) };
         }
 
-        let (text, encoding) = self.read_file(path).map_err(|error| error.to_string())?;
-        let edits = line_edits(&text, pattern, with);
+        let fs = self.services.fs.clone();
+        let source = Source::read(fs.as_ref(), path)?;
+        let file = edits(&source.text);
 
-        if !edits.is_empty() {
-            let (bytes, _) = encoding.encode_or_utf8(&with_edits(&text, &edits));
-            self.keep_version(path, crate::local_history::Reason::Replaced);
-            self.services.fs.write(path, &bytes).map_err(|error| error.to_string())?;
+        if file.is_empty() {
+            return Ok(None);
         }
 
-        Ok(edits.len())
-    }
-
-    fn replace_in_tab(&mut self, index: usize, pattern: &Regex, with: (&Query, &str)) -> Result<usize, String> {
-        let rope = self.editors.document(index).ok_or("the tab is gone")?.rope();
-        let edits: Vec<Edit> = line_edits(&rope.to_string(), pattern, with)
-            .into_iter()
-            .map(|(range, new)| Edit::new(rope.byte_to_char(range.start), rope.byte_to_char(range.end), new))
-            .collect();
-        let count = edits.len();
-
-        if count > 0 {
-            self.apply_edits_to_tab(index, edits).map_err(|error| error.to_string())?;
-        }
-
-        Ok(count)
+        self.note_user_edit(path);
+        source.change(file)?.write(fs.as_ref(), self.keeper(Reason::Replaced).as_ref()).map(Some)
     }
 }
 

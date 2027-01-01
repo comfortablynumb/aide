@@ -2,6 +2,7 @@
 //! is saved: which one a file has, and how its messages are read.
 
 use crate::custom::split_command;
+use crate::local::{folders, local_program, parent, Surroundings};
 use crate::problems::{split_location, Problem, ProblemParser, Severity};
 use aide_process::CommandSpec;
 
@@ -43,15 +44,6 @@ const LINTERS: [Linter; 8] = [
     linter(&["yaml", "yml"], "yamllint", &["-f", "parsable", FILE], Home::Project),
 ];
 
-/// What is asked about the computer to find a linter.
-pub struct Surroundings<'a> {
-    /// The open folder.
-    pub root: &'a str,
-    /// Full path of an installed program.
-    pub find_program: &'a dyn Fn(&str) -> Option<String>,
-    pub read: &'a dyn Fn(&str) -> Option<String>,
-}
-
 /// A linter ready to run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {
@@ -62,29 +54,12 @@ pub struct Check {
     pub key: String,
 }
 
-fn parent(path: &str) -> Option<&str> {
-    path.rsplit_once('/').map(|(folder, _)| folder).filter(|folder| !folder.is_empty())
-}
-
-/// The folders around a file, the nearest first, up to `root`.
-fn folders<'a>(file: &'a str, root: &'a str) -> impl Iterator<Item = &'a str> {
-    std::iter::successors(parent(file), |folder| parent(folder)).take_while(move |folder| folder.len() >= root.len() && folder.starts_with(root))
-}
-
 /// The workspace around a file, or its package.
 fn cargo_home(file: &str, around: &Surroundings) -> Option<String> {
     let manifests: Vec<(&str, String)> =
         folders(file, around.root).filter_map(|folder| Some((folder, (around.read)(&format!("{folder}/Cargo.toml"))?))).collect();
     let workspace = manifests.iter().find(|(_, text)| text.lines().any(|line| line.trim() == "[workspace]"));
     workspace.or(manifests.first()).map(|(folder, _)| folder.to_string())
-}
-
-/// ESLint belongs to a project; one installed for the whole computer
-/// comes second.
-fn local_program(name: &str, file: &str, around: &Surroundings) -> Option<String> {
-    let names = if cfg!(windows) { [format!("{name}.cmd"), name.to_string()] } else { [name.to_string(), format!("{name}.cmd")] };
-    let candidates = folders(file, around.root).flat_map(|folder| names.iter().map(move |name| format!("{folder}/node_modules/.bin/{name}")));
-    candidates.into_iter().find(|path| (around.read)(path).is_some()).or_else(|| (around.find_program)(name))
 }
 
 fn to_check(name: &str, words: Vec<String>, (cwd, file): (&str, &str), program: String) -> Check {
@@ -192,7 +167,8 @@ mod tests {
         let installed = ["cargo", "cargo-clippy", "go", "ruff", "mypy"];
         let read = |path: &str| files.iter().find(|(name, _)| *name == path).map(|(_, text)| text.to_string());
         let find_program = |name: &str| installed.contains(&name).then(|| name.to_string());
-        check_for(file, command, &Surroundings { root: "/w", find_program: &find_program, read: &read })
+        let exists = |path: &str| read(path).is_some();
+        check_for(file, command, &Surroundings { root: "/w", find_program: &find_program, exists: &exists, read: &read, search_path: "" })
     }
 
     fn shown(check: Option<Check>) -> (String, String) {

@@ -43,6 +43,7 @@ pub fn register(registry: &mut Registry<Ide>) {
     }
 
     register_open(registry);
+    register_trust(registry);
     let to_folder = "Moves a file or folder of the project into another folder of it, as dragging it there does. #include lines that name it are corrected.";
     registry.add(ToolSpec::new("project.move", Level::Edit, to_folder), |ide: &mut Ide, args: MoveArgs| {
         ide.move_to_folder(&args.path, &args.folder).map_err(ToolError::failed)
@@ -67,7 +68,7 @@ struct MoveArgs {
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 struct OpenArgs {
-    /// Folder to open as a project.
+    /// Path of the folder.
     path: String,
 }
 
@@ -96,6 +97,23 @@ fn register_open(registry: &mut Registry<Ide>) {
     });
     let recent = "Lists the folders opened as projects lately, the latest first.";
     registry.add(ToolSpec::new("project.recent", Level::Read, recent), |ide: &mut Ide, _: NoArgs| Ok(ide.recent_projects()));
+}
+
+/// Whether the programs of the folder may run.
+fn register_trust(registry: &mut Registry<Ide>) {
+    let ask = "Asks the user whether the open folder can be trusted. Until then AIDE starts nothing from it: no language server, Git, build, linter, terminal or agent.";
+    registry.add(ToolSpec::new("project.trust_dialog", Level::Edit, ask).command("Trust This Folder..."), |ide: &mut Ide, _: NoArgs| {
+        ide.ask_trust();
+        Ok(())
+    });
+    let trust = "Trusts a folder and everything in it, without asking the user.";
+    registry.add(ToolSpec::new("project.trust", Level::System, trust), |ide: &mut Ide, args: OpenArgs| {
+        ide.trust_folder(&aide_workspace::normalize_path(&args.path)).map_err(ToolError::failed)
+    });
+    let distrust = "Stops trusting the open folder: nothing more is started from it.";
+    registry.add(ToolSpec::new("project.distrust", Level::Execute, distrust).command("Stop Trusting This Folder"), |ide: &mut Ide, _: NoArgs| {
+        ide.distrust_folder().map_err(ToolError::failed)
+    });
 }
 
 fn find_in_folder(ide: &mut Ide) -> Result<(), String> {

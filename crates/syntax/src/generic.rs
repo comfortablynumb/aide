@@ -4,18 +4,31 @@
 
 use crate::langs::{Flavor, Lang, LANGS};
 use crate::lexical::LexSpan;
+use crate::more_langs::MORE;
 
 /// The entry for a file, by its whole name or its extension, both in
 /// lower case; its index in the table.
 pub(crate) fn lang_for(name: &str, extension: &str) -> Option<u8> {
     let named = |lang: &Lang| lang.files.iter().any(|file| file.strip_suffix('*').map_or(*file == name, |prefix| name.starts_with(prefix)));
-    let by_name = LANGS.iter().position(named);
-    let found = by_name.or_else(|| LANGS.iter().position(|lang| !extension.is_empty() && lang.extensions.contains(&extension)));
+    let by_name = all().position(named);
+    let found = by_name.or_else(|| all().position(|lang| !extension.is_empty() && lang.extensions.contains(&extension)));
     found.map(|index| index as u8)
 }
 
 pub(crate) fn lang(index: u8) -> &'static Lang {
-    &LANGS[index as usize]
+    let index = index as usize;
+    LANGS.get(index).unwrap_or_else(|| &MORE[index - LANGS.len()])
+}
+
+fn all() -> impl Iterator<Item = &'static Lang> {
+    LANGS.iter().chain(MORE)
+}
+
+/// Extensions of the files of the language called `name`.
+pub(crate) fn extensions_of(name: &str) -> &'static [&'static str] {
+    // A file without an extension of its own still counts as one.
+    let named = |lang: &Lang| if lang.extensions.is_empty() { lang.files } else { lang.extensions };
+    all().find(|lang| lang.name == name).map_or(&[], named)
 }
 
 /// The coloured parts of `line`, which starts inside a block comment
@@ -290,6 +303,9 @@ mod tests {
             ("a.tsx", "typescript"),
             ("pom.xml", "xml"),
             (".gitignore", "ignore"),
+            ("main.dart", "dart"),
+            ("app.vue", "vue"),
+            ("lib.hs", "haskell"),
         ];
 
         for (file, expected) in named {
@@ -297,11 +313,12 @@ mod tests {
         }
 
         assert_eq!((name_of("notes.txt"), name_of("readme")), (None, None));
-        let mut extensions: Vec<&str> = LANGS.iter().flat_map(|lang| lang.extensions.iter().copied()).collect();
+        let mut extensions: Vec<&str> = all().flat_map(|lang| lang.extensions.iter().copied()).collect();
         let count = extensions.len();
         extensions.sort_unstable();
         extensions.dedup();
         assert_eq!(extensions.len(), count, "an extension belongs to one language");
+        assert!(all().count() < u8::MAX as usize);
     }
 
     #[test]
@@ -323,6 +340,17 @@ mod tests {
         let java = lang(lang_for("a.java", "java").unwrap());
         let inside: Vec<_> = lex_generic(java, "end */ int x;", true).into_iter().map(|span| (span.range, span.scope)).collect();
         assert_eq!(inside, [(0..6, "comment"), (7..10, "type.builtin")]);
+    }
+
+    #[test]
+    fn languages_with_other_comments_and_cases() {
+        let haskell = parts("a.hs", "area :: Double -- r' {- x -}");
+        assert_eq!(haskell, [("Double", "type.builtin"), ("-- r' {- x -}", "comment")]);
+        assert_eq!(parts("a.ml", "let f = (* a *) fun x -> x"), [("let", "keyword"), ("(* a *)", "comment"), ("fun", "keyword")]);
+        assert_eq!(parts("a.exs", "def run(x), do: nil # all")[..2], [("def", "keyword"), ("run", "function")]);
+        assert_eq!(parts("a.f90", "PROGRAM main ! starts"), [("PROGRAM", "keyword"), ("! starts", "comment")]);
+        assert_eq!(parts("a.pas", "Begin { x } s := 'a'; end."), [("Begin", "keyword"), ("{ x }", "comment"), ("'a'", "string"), ("end", "keyword")]);
+        assert_eq!(parts("a.dart", "@override Widget build()"), [("@override", "attribute"), ("build", "function")]);
     }
 
     #[test]

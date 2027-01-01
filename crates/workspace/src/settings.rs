@@ -264,6 +264,39 @@ pub struct TerminalSettings {
     pub program: Option<Vec<String>>,
 }
 
+/// The `[run]` section of a settings file.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct RunSettings {
+    /// Run programs in a terminal, where they can be typed to (default
+    /// true); false reads them through pipes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<bool>,
+    /// Commands by file extension that run a file, in place of the known
+    /// interpreters; `{file}` is the file.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub commands: BTreeMap<String, String>,
+}
+
+/// A `[servers.LANGUAGE]` section: the language server of a language.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ServerSettings {
+    /// The program and its arguments; an empty list for no server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<Vec<String>>,
+    /// Extensions of the files of a language AIDE does not know.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extensions: Vec<String>,
+    /// What the protocol calls the language, if that is another name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language_id: Option<String>,
+    /// What the server is told when it asks for its settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<toml::Table>,
+    /// What it is given when it starts: its `initializationOptions`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<toml::Table>,
+}
+
 /// The `[sql]` section of a settings file.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct SqlSettings {
@@ -291,6 +324,10 @@ pub struct GitSettings {
     /// Git tool window (default false: in one column).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side_by_side: Option<bool>,
+    /// After a push, ask GitHub how the checks of the commit go until they
+    /// have ended (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_ci: Option<bool>,
 }
 
 /// The `[check]` section of the user's settings file.
@@ -324,6 +361,15 @@ pub struct UpdateSettings {
     pub check: Option<bool>,
 }
 
+/// The `[notifications]` section of the user's settings file.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct NotificationSettings {
+    /// Tell with a notification of the system what happens while another
+    /// program is in front (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
 /// A `settings.toml`, used for both the user file and `.aide/settings.toml`.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct SettingsFile {
@@ -343,6 +389,8 @@ pub struct SettingsFile {
     #[serde(default)]
     pub updates: UpdateSettings,
     #[serde(default)]
+    pub notifications: NotificationSettings,
+    #[serde(default)]
     pub debug: DebugSettings,
     #[serde(default)]
     pub language_servers: LanguageServerSettings,
@@ -351,6 +399,8 @@ pub struct SettingsFile {
     #[serde(default)]
     pub terminal: TerminalSettings,
     #[serde(default)]
+    pub run: RunSettings,
+    #[serde(default)]
     pub sql: SqlSettings,
     #[serde(default)]
     pub local_history: LocalHistorySettings,
@@ -358,6 +408,9 @@ pub struct SettingsFile {
     pub git: GitSettings,
     #[serde(default)]
     pub check: CheckSettings,
+    /// Language servers by language: `[servers.python]`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub servers: BTreeMap<String, ServerSettings>,
 }
 
 impl SettingsFile {
@@ -399,6 +452,42 @@ impl SettingsLayers {
         self.project.editor.apply_to(&mut settings);
         apply_language_patch(&self.project, name, &mut settings);
         settings
+    }
+
+    /// What the settings say about the server of `language`: the project
+    /// first, then the user.
+    pub fn server(&self, language: &str) -> ServerSettings {
+        let [project, user] = [&self.project, &self.user].map(|file| file.servers.get(language).cloned().unwrap_or_default());
+        ServerSettings {
+            command: project.command.or(user.command),
+            extensions: if project.extensions.is_empty() { user.extensions } else { project.extensions },
+            language_id: project.language_id.or(user.language_id),
+            settings: project.settings.or(user.settings),
+            options: project.options.or(user.options),
+        }
+    }
+
+    /// The languages that have a server in the settings.
+    pub fn served_languages(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = self.project.servers.keys().chain(self.user.servers.keys()).map(String::as_str).collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
+    /// The language that the settings give files such as `path`.
+    pub fn language_of(&self, path: &str) -> Option<&str> {
+        let extension = crate::extension_of(path);
+        let has = |server: &&ServerSettings| {
+            !extension.is_empty() && server.extensions.iter().any(|own| own.trim_start_matches('.').eq_ignore_ascii_case(&extension))
+        };
+        [&self.project, &self.user].into_iter().find_map(|file| file.servers.iter().find(|(_, server)| has(server)).map(|(name, _)| name.as_str()))
+    }
+
+    /// The command that runs a file such as `path`.
+    pub fn run_command(&self, path: &str) -> Option<&str> {
+        let extension = crate::extension_of(path);
+        [&self.project, &self.user].into_iter().find_map(|file| file.run.commands.get(&extension)).map(String::as_str)
     }
 
     /// Whether the project itself says how the file is indented.
@@ -450,6 +539,21 @@ mod tests {
         assert_eq!(go_settings.rulers, vec![120]);
         let plain = layers.resolve("/w/notes.txt", None);
         assert_eq!(plain.indent_width, 8);
+    }
+
+    #[test]
+    fn a_language_server_is_named_by_the_project_or_the_user() {
+        let user = "[servers.python]\ncommand = [\"pylsp\"]\n[servers.python.settings.pylsp]\nplugins = {}\n[servers.odin]\ncommand = [\"ols\"]\nextensions = [\".odin\"]\n[run.commands]\nodin = \"odin run {file} -file\"\n";
+        let project = "[servers.python]\ncommand = []\nlanguage_id = \"py\"\n";
+        let layers = SettingsLayers { user: SettingsFile::parse(user, "u").unwrap(), project: SettingsFile::parse(project, "p").unwrap(), editorconfig: None };
+        let python = layers.server("python");
+        assert_eq!((python.command, python.language_id.as_deref()), (Some(Vec::new()), Some("py")));
+        assert!(python.settings.unwrap().contains_key("pylsp"), "what the project leaves out comes from the user");
+        assert_eq!(layers.server("go"), ServerSettings::default());
+        assert_eq!((layers.language_of("/w/a.ODIN"), layers.language_of("/w/a.py"), layers.language_of("/w/odin")), (Some("odin"), None, None));
+        assert_eq!(layers.served_languages(), ["odin", "python"]);
+        assert_eq!((layers.run_command("/w/a.odin"), layers.run_command("/w/a.rs")), (Some("odin run {file} -file"), None));
+        assert_eq!(SettingsFile::parse(&layers.user.to_toml(), "again").unwrap(), layers.user);
     }
 
     #[test]

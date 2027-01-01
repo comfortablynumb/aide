@@ -1,3 +1,4 @@
+use crate::status::unquote;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -14,6 +15,24 @@ pub enum MarkKind {
 pub struct LineMark {
     pub line: usize,
     pub kind: MarkKind,
+}
+
+/// How many lines of a file a diff adds and takes away; nothing for one
+/// that is no text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileCount {
+    pub path: String,
+    pub lines: Option<(usize, usize)>,
+}
+
+/// Parses the output of `git diff --numstat`.
+pub fn parse_numstat(text: &str) -> Vec<FileCount> {
+    let parse = |line: &str| {
+        let mut fields = line.splitn(3, '\t');
+        let (added, removed, path) = (fields.next()?, fields.next()?, fields.next()?);
+        Some(FileCount { path: unquote(path), lines: added.parse().ok().zip(removed.parse().ok()) })
+    };
+    text.lines().filter_map(parse).collect()
 }
 
 /// Changed lines of the new file from a unified diff made with `-U0`.
@@ -59,5 +78,12 @@ mod tests {
         let marks: Vec<_> = parse_marks(diff).into_iter().map(|mark| (mark.line, mark.kind)).collect();
         assert_eq!(marks, vec![(2, MarkKind::Modified), (3, MarkKind::Modified), (11, MarkKind::Added), (21, MarkKind::Deleted)]);
         assert!(parse_marks("").is_empty());
+    }
+
+    #[test]
+    fn counts_the_lines_of_each_file() {
+        let counts = parse_numstat("10\t2\tsrc/a.rs\n-\t-\tlogo.png\n1\t0\tdocs/{old => new}/a b.md\n2\t1\t\"a\\\"b.md\"\n\n");
+        let counts: Vec<_> = counts.iter().map(|file| (file.path.as_str(), file.lines)).collect();
+        assert_eq!(counts, [("src/a.rs", Some((10, 2))), ("logo.png", None), ("docs/{old => new}/a b.md", Some((1, 0))), ("a\"b.md", Some((2, 1)))]);
     }
 }

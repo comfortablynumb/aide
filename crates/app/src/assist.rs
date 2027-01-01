@@ -4,9 +4,10 @@
 use crate::ide::{Focus, Ide};
 use crate::lsp::{Completion, HoverInfo, Usage};
 use crate::popup::{Popup, PopupAction, PopupItem, PopupMode};
+use crate::refactor::Order;
 use crate::text_field::TextField;
 use aide_editor::EditorAction;
-use aide_lsp::{CompletionItem, LspEvent, LspLocation, LspPosition, Pending, Request, SymbolInfo};
+use aide_lsp::{CompletionItem, Inserts, LspEvent, LspLocation, LspPosition, Pending, Request, SymbolInfo};
 use aide_text::{is_word_char, Edit, Rope, RopeExt};
 use aide_ui::{Key, KeyPress};
 use serde_json::Value;
@@ -84,7 +85,7 @@ impl Ide {
         let sent = self.caret_params().and_then(|(index, path, position)| self.lsp_request(index, request, build(&path, position), false));
 
         if sent.is_none() {
-            self.set_status(self.why_no_answer());
+            self.no_answer();
         }
 
         sent.is_some()
@@ -156,7 +157,7 @@ impl Ide {
         };
 
         if self.lsp_request(index, Request::Formatting, params, false).is_none() {
-            self.set_status(self.why_no_answer());
+            self.no_answer();
         }
     }
 
@@ -176,15 +177,21 @@ impl Ide {
         self.focus = Focus::Popup;
     }
 
-    /// Sends the rename typed into the prompt.
-    pub(crate) fn finish_rename(&mut self, new_name: &str) {
+    /// Sends the rename typed into the prompt. With `looks_first` what it
+    /// changes is listed before it is made.
+    pub(crate) fn finish_rename(&mut self, new_name: &str, looks_first: bool) {
         let Some((path, position)) = self.lsp.rename_at.take() else {
             return;
         };
-        let sent = self.editors.find_path(&path).and_then(|index| self.lsp_request(index, Request::Rename, aide_lsp::rename(&path, position, new_name), false));
+        let Some((index, offset)) = self.editors.find_path(&path).and_then(|index| Some((index, position.to_offset(self.editors.document(index)?.rope()))))
+        else {
+            return;
+        };
+        let title = self.rename_title(index, offset, new_name);
 
-        if sent.is_none() {
-            self.set_status(self.why_no_answer());
+        match self.lsp_request(index, Request::Rename, aide_lsp::rename(&path, position, new_name), false) {
+            Some((_, request)) => self.rename_asked(request, title, looks_first),
+            None => self.no_answer(),
         }
     }
 
@@ -205,11 +212,13 @@ impl Ide {
             LspEvent::Actions { pending, actions } => self.show_code_actions(&pending.path, actions),
             LspEvent::Signature { info, .. } => self.show_signature(info),
             LspEvent::ApplyEdit { files } => {
-                if let Err(error) = self.apply_edit_set(&files) {
-                    self.set_status(error);
-                }
+                let done = self.change_files("Changed as the language server asked", files.into_iter().map(Order::new).collect());
+                self.status_of(done);
             }
-            LspEvent::Edits { pending, files } => self.apply_server_edits(&pending, &files),
+            LspEvent::Edits { pending, files } => {
+                let done = self.server_edits_came(&pending, files);
+                self.status_of(done);
+            }
             _ => {}
         }
     }
@@ -321,14 +330,25 @@ impl Ide {
             return;
         };
         let text = item.edit.as_ref().map_or(item.insert_text.clone(), |edit| edit.text.clone());
-        let start = completion.anchor.min(caret);
+        let anchor = completion.anchor.min(caret);
+        let start = self.editors.active_document().map_or(anchor, |document| crate::complete::replaced_from(item, document.rope(), (anchor, caret)));
 
-        if item.kind == "snippet" {
-            if let Err(error) = self.insert_snippet(&item.label, caret - start) {
-                self.set_status(error);
+        match item.inserts {
+            Inserts::Snippet => {
+                let done = self.insert_snippet(&item.label, caret - anchor);
+                return self.status_of(done);
             }
+            Inserts::Template => {
+                let imports = self.import_edits(index, &completion, start);
 
-            return;
+                if !imports.is_empty() {
+                    let done = self.apply_edits_to_tab(index, imports).map(|_| ()).map_err(|error| error.to_string());
+                    self.status_of(done);
+                }
+
+                return self.insert_template(&text, caret - start);
+            }
+            Inserts::Text => {}
         }
 
         let call = self.editors.active_document().and_then(|document| {
@@ -400,6 +420,7 @@ impl Ide {
     pub(crate) fn list_usages(&mut self, usages: Vec<Usage>) {
         self.lsp.usages = usages;
         self.lsp.calls = None;
+        self.lsp.refactor.preview = None;
         self.panels.remove("usages");
         self.show_panel("usages");
     }
@@ -424,26 +445,6 @@ impl Ide {
             })
             .collect()
     }
-
-    fn apply_server_edits(&mut self, pending: &Pending, files: &[aide_lsp::FileEdits]) {
-        self.lsp_sync();
-
-        if !self.lsp.is_current(pending) {
-            return self.set_status("The text changed meanwhile: try again");
-        }
-
-        let mut edits = 0;
-
-        for file in files {
-            match self.apply_file_edits(file) {
-                Ok(count) => edits += count,
-                Err(error) => return self.set_status(error.to_string()),
-            }
-        }
-
-        let what = if pending.request == Request::Rename { "Renamed" } else { "Reformatted" };
-        self.set_status(format!("{what}: {edits} edits in {} files", files.iter().filter(|file| !file.edits.is_empty()).count()));
-    }
 }
 
 #[cfg(test)]
@@ -452,6 +453,7 @@ mod tests {
 
     fn item(label: &str) -> CompletionItem {
         CompletionItem {
+            inserts: Inserts::Text,
             label: label.into(),
             detail: String::new(),
             kind: "function",

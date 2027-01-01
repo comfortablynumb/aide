@@ -88,6 +88,8 @@ pub struct Geometry {
     pub editor_area: Rect,
     /// The second pane of a split editor.
     pub other: Option<OtherPane>,
+    /// The bar over everything while the folder is not trusted.
+    pub trust_bar: Option<Rect>,
     /// The bar that asks what to do with a file changed outside AIDE.
     pub disk_bar: Option<Rect>,
     /// The minimap of the active editor, when it is shown.
@@ -303,6 +305,7 @@ impl Ide {
         self.settings.project = self.load_settings_file(&format!("{root}/.aide/settings.toml"));
         self.load_user_settings();
         self.set_status(format!("Opened {root} ({} files)", index.files().count()));
+        self.review_trust(&root);
         self.remember_project(&root);
         self.workspace = Some(Workspace { root, index });
         self.editors.snippets = Default::default();
@@ -329,6 +332,50 @@ impl Ide {
         self.load_shortcuts();
         self.reload_keymap();
         self.apply_appearance();
+    }
+
+    /// Reads the settings of the user and the project again.
+    pub(crate) fn reload_settings(&mut self) {
+        if let Some(root) = self.workspace.as_ref().map(|workspace| workspace.root.clone()) {
+            self.settings.project = self.load_settings_file(&format!("{root}/.aide/settings.toml"));
+        }
+
+        self.load_user_settings();
+
+        // They can give the files of an extension a language.
+        for index in self.editors.document_tabs() {
+            let path = self.editors.document(index).and_then(|document| document.path.clone());
+            let name = path.and_then(|path| self.language_name(&path));
+
+            if let Some((document, _)) = self.editors.pair_mut(index) {
+                document.set_language(name);
+            }
+        }
+    }
+
+    /// Settings that were saved in a tab apply at once.
+    fn settings_saved(&mut self, path: &str) {
+        let user = self.services.user_dir.as_ref().map(|dir| format!("{dir}/settings.toml"));
+        let project = self.workspace.as_ref().map(|workspace| format!("{}/.aide/settings.toml", workspace.root));
+
+        if ![user, project].iter().flatten().any(|file| file == path) {
+            return;
+        }
+
+        // While there is a mistake in them, the ones from before stay.
+        let text = self.services.fs.read_to_string(path).unwrap_or_default();
+
+        if let Err(error) = SettingsFile::parse(&text, path) {
+            return self.set_status(error.to_string());
+        }
+
+        let servers = |ide: &Self| (ide.settings.project.servers.clone(), ide.settings.user.servers.clone());
+        let before = servers(self);
+        self.reload_settings();
+
+        if before != servers(self) {
+            self.restart_language_servers();
+        }
     }
 
     /// Switches the keymap preset and remembers it in the user settings.
@@ -369,6 +416,11 @@ impl Ide {
         self.languages.config_in(path, self.workspace.as_ref().map(|workspace| &workspace.index))
     }
 
+    /// The name of that language, or the one the settings give the file.
+    fn language_name(&self, path: &str) -> Option<String> {
+        self.settings.language_of(path).or_else(|| self.language_of(path).map(|config| config.name())).map(str::to_string)
+    }
+
     /// Opens `path` in a tab, or activates the tab that already shows it.
     pub fn open_file(&mut self, path: &str) -> Result<usize, IdeError> {
         let path = normalize_path(path);
@@ -384,8 +436,8 @@ impl Ide {
         let (text, encoding) = if picture { self.services.fs.stat(&path).map(|_| Default::default())? } else { self.read_file(&path)? };
         let language = self.language_of(&path);
         let settings = self.settings.resolve(&path, language);
-        let name = language.map(|config| config.name().to_string());
-        let grammar = name.as_deref().and_then(|name| self.languages.grammar(name));
+        let grammar = language.and_then(|config| self.languages.grammar(config.name()));
+        let name = self.language_name(&path);
         let config = DocumentConfig { path: Some(path), language: name, settings, grammar };
         let dialect = self.sql_dialect_of(config.path.as_deref().unwrap_or_default());
         let mut document = if picture { Document::of_picture(config) } else { Document::new(&text, config) };
@@ -468,22 +520,39 @@ impl Ide {
             self.apply_edits_to_tab(index, edits)?;
         }
 
+        self.write_document(index, &path)
+    }
+
+    /// Saves a tab as it is, without the clean-up.
+    pub(crate) fn store_tab(&mut self, index: usize) -> Result<(), IdeError> {
+        let path = self.editors.document(index).and_then(|document| document.path.clone()).ok_or(IdeError::NoActiveEditor)?;
+        self.write_document(index, &path)
+    }
+
+    fn write_document(&mut self, index: usize, path: &str) -> Result<(), IdeError> {
         let language = self.editors.document(index).and_then(|document| document.language.clone());
-        self.keep_saved(index, &path);
-        let note = self.write_tab(index, &path)?.unwrap_or_default();
+        self.keep_saved(index, path);
+        let note = self.write_tab(index, path)?.unwrap_or_default();
 
         if let Some((document, _)) = self.editors.pair_mut(index) {
             document.mark_saved();
         }
 
         self.lsp_sync();
-        self.lsp_saved(&path, language.as_deref());
-        self.check_saved(&path);
+        self.lsp_saved(path, language.as_deref());
+        self.check_saved(path);
         self.set_status(format!("Saved {path}{note}"));
         self.save_breakpoints();
-        self.custom_configs_saved(&path);
-        self.build_file_saved(&path);
-        self.snippets_saved(&path);
+        self.custom_configs_saved(path);
+        self.build_file_saved(path);
+        self.settings_saved(path);
+
+        // What can be run may be different now.
+        if aide_workspace::is_project_marker(path) {
+            self.os.tree_watch.look_soon();
+        }
+
+        self.snippets_saved(path);
         self.vcs_refresh();
         Ok(())
     }
@@ -506,6 +575,11 @@ impl Ide {
     pub fn run_command(&mut self, name: &str, arguments: Value) -> Result<Value, ToolError> {
         let registry = self.registry.clone();
         self.dirty = true;
+        self.note_command(name, &arguments);
+
+        if !self.agent_may(name) {
+            return Err(ToolError::failed(format!("`{name}` is above the level of tools this agent may use")));
+        }
 
         if let Some(result) = self.run_plugin_command(name) {
             return result.map(|()| Value::Null).map_err(ToolError::failed);
@@ -544,13 +618,13 @@ impl Ide {
         self.pending.push(PendingCall { waiter, deadline_ms, reply });
     }
 
-    /// Polls parked tool calls; called on every wake of the UI thread.
     /// Takes in what the workers reported and does the periodic chores.
     fn drain_workers(&mut self) {
         let mut laps = self.laps();
         self.drain_run_events();
         laps.lap("tick.run");
         self.drain_lsp_events();
+        self.drain_refactor();
         self.drain_checks();
         laps.lap("tick.lsp_events");
         self.drain_debug_events();
@@ -564,13 +638,7 @@ impl Ide {
         self.drain_shots();
         self.overview_tick();
         laps.lap("tick.vcs");
-        self.apply_auto_hide();
-        self.drain_coverage();
-        self.drain_pastes();
-        self.drain_profiles();
-        self.drain_terminal();
-        self.drain_shells();
-        self.drain_picks();
+        self.drain_panels();
         laps.lap("tick.panels");
         self.lsp_sync();
         self.tokens_tick();
@@ -597,10 +665,25 @@ impl Ide {
         self.record_laps(laps);
     }
 
+    /// What the tool windows and dialogs wait for.
+    fn drain_panels(&mut self) {
+        self.apply_auto_hide();
+        self.drain_coverage();
+        self.drain_pastes();
+        self.drain_profiles();
+        self.drain_terminal();
+        self.drain_shells();
+        self.drain_picks();
+    }
+
+    /// Called on every wake of the UI thread: takes in what came from
+    /// outside, and polls the parked tool calls.
     pub fn tick(&mut self) {
         let started = self.timer();
         self.drain_workers();
         self.watch_quit();
+        self.trust_tick();
+        self.news_tick();
         self.note_active_file();
         self.drag_scroll();
         let now = self.services.clock.now_ms();

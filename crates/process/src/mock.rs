@@ -1,5 +1,5 @@
 use crate::pty::{Pty, PtySize, SharedPty};
-use crate::spec::{Captured, Child, CommandSpec, ProcessError, ProcessHost, SharedChild};
+use crate::spec::{Captured, Child, CommandSpec, ProcessError, ProcessHost, Serving, SharedChild};
 use std::io::{Cursor, Read, Write};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -35,6 +35,8 @@ pub struct MockProcessHost {
     rules: Mutex<Vec<Rule>>,
     programs: Mutex<Vec<String>>,
     pub runs: Mutex<Vec<CommandSpec>>,
+    /// The programs started without a terminal, in order.
+    children: Mutex<Vec<Arc<MockChild>>>,
     /// The pseudo-terminals started, oldest first.
     pub ptys: Arc<Mutex<Vec<Arc<MockPty>>>>,
 }
@@ -50,6 +52,11 @@ impl MockProcessHost {
         self
     }
 
+    /// The same from now on, in place of what was said before.
+    pub fn now(&self, prefix: &str, run: MockRun) {
+        self.rules.lock().unwrap().insert(0, (prefix.to_string(), run));
+    }
+
     /// Makes `find_program` report `name` as installed.
     pub fn installed(self, name: &str) -> Self {
         self.programs.lock().unwrap().push(name.to_string());
@@ -58,6 +65,18 @@ impl MockProcessHost {
 
     pub fn displayed_runs(&self) -> Vec<String> {
         self.runs.lock().unwrap().iter().map(CommandSpec::display).collect()
+    }
+
+    /// What was written to the standard input of the program started as
+    /// number `started` so far.
+    pub fn input_of(&self, started: usize) -> String {
+        self.children.lock().unwrap().get(started).map(|child| child.written()).unwrap_or_default()
+    }
+
+    fn terminal(&self, run: MockRun, size: PtySize) -> SharedPty {
+        let pty = Arc::new(MockPty { child: MockChild::new(run), sizes: Mutex::new(vec![size]), released: Mutex::new(false) });
+        self.ptys.lock().unwrap().push(pty.clone());
+        pty
     }
 
     fn lookup(&self, spec: &CommandSpec) -> Result<MockRun, ProcessError> {
@@ -71,12 +90,21 @@ impl MockProcessHost {
 
 impl ProcessHost for MockProcessHost {
     fn spawn(&self, spec: &CommandSpec) -> Result<SharedChild, ProcessError> {
-        Ok(Arc::new(MockChild::new(self.lookup(spec)?)))
+        let child = Arc::new(MockChild::new(self.lookup(spec)?));
+        self.children.lock().unwrap().push(child.clone());
+        Ok(child)
     }
 
     /// The scripted output stands in for what the connection would carry.
     fn spawn_serving(&self, spec: &CommandSpec) -> Result<SharedChild, ProcessError> {
         self.spawn(&crate::socket::with_address(spec, "127.0.0.1:0"))
+    }
+
+    /// The scripted error output is what appears in the terminal.
+    fn spawn_serving_pty(&self, spec: &CommandSpec, size: PtySize) -> Result<Serving, ProcessError> {
+        let run = self.lookup(&crate::socket::with_address(spec, "127.0.0.1:0"))?;
+        let terminal = self.terminal(MockRun { stdout: String::new(), ..run.clone() }, size);
+        Ok(Serving { connection: Arc::new(MockChild::new(MockRun { stderr: String::new(), ..run })), terminal })
     }
 
     fn capture(&self, spec: &CommandSpec) -> Result<Captured, ProcessError> {
@@ -85,9 +113,7 @@ impl ProcessHost for MockProcessHost {
     }
 
     fn spawn_pty(&self, spec: &CommandSpec, size: PtySize) -> Result<SharedPty, ProcessError> {
-        let pty = Arc::new(MockPty { child: MockChild::new(self.lookup(spec)?), sizes: Mutex::new(vec![size]) });
-        self.ptys.lock().unwrap().push(pty.clone());
-        Ok(pty)
+        Ok(self.terminal(self.lookup(spec)?, size))
     }
 
     fn find_program(&self, name: &str) -> Option<String> {
@@ -132,33 +158,45 @@ impl MockChild {
         Self { run, stdout_taken: Mutex::new(false), stderr_taken: Mutex::new(false), end: Arc::default(), stdin: Arc::default() }
     }
 
+    fn written(&self) -> String {
+        String::from_utf8_lossy(&self.stdin.lock().unwrap()).into_owned()
+    }
+
     pub fn was_killed(&self) -> bool {
         *self.end.killed.lock().unwrap()
     }
 }
 
-/// A finished program in a pseudo-terminal: replays the scripted
-/// standard output as what it drew, records what was typed and the
-/// sizes it was given.
+/// A finished program in a pseudo-terminal: replays the scripted output
+/// as what it drew, with the line ends of a terminal, and records what
+/// was typed and the sizes it was given.
 pub struct MockPty {
     child: MockChild,
     pub sizes: Mutex<Vec<PtySize>>,
+    released: Mutex<bool>,
 }
 
 impl MockPty {
     /// What was typed into the terminal.
     pub fn typed(&self) -> String {
-        String::from_utf8_lossy(&self.child.stdin.lock().unwrap()).into_owned()
+        self.child.written()
     }
 
     pub fn was_killed(&self) -> bool {
         self.child.was_killed()
     }
+
+    pub fn was_released(&self) -> bool {
+        *self.released.lock().unwrap()
+    }
 }
 
 impl Pty for MockPty {
     fn take_output(&self) -> Option<Box<dyn Read + Send>> {
-        self.child.take_stdout()
+        let run = &self.child.run;
+        let drawn = format!("{}{}", run.stdout, run.stderr).replace("\r\n", "\n").replace('\n', "\r\n");
+        let output = take_once(&self.child.stdout_taken, &drawn)?;
+        Some(if run.lasts { Box::new(output.chain(Silence(self.child.end.clone()))) } else { output })
     }
 
     fn take_input(&self) -> Option<Box<dyn Write + Send>> {
@@ -175,6 +213,14 @@ impl Pty for MockPty {
 
     fn wait(&self) -> Option<i32> {
         self.child.wait()
+    }
+
+    fn id(&self) -> u32 {
+        self.child.id()
+    }
+
+    fn release(&self) {
+        *self.released.lock().unwrap() = true;
     }
 }
 

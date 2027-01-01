@@ -1,6 +1,7 @@
-use crate::pty::{PtySize, SharedPty};
+use crate::programs::{off_path, on_path};
+use crate::pty::{PtyChild, PtySize, SharedPty};
 use crate::socket::SocketChild;
-use crate::spec::{Captured, Child, CommandSpec, ProcessError, ProcessHost, SharedChild};
+use crate::spec::{Captured, Child, CommandSpec, ProcessError, ProcessHost, Serving, SharedChild};
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -12,11 +13,17 @@ const WAIT_POLL: Duration = Duration::from_millis(15);
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RealProcessHost;
 
-/// The program to start: on Windows a bare name is looked up on `PATH`, so
-/// that `.cmd` and `.bat` launchers (npm tools) start like executables.
+/// The program to start. On Windows a bare name is looked up on `PATH`,
+/// so that `.cmd` and `.bat` launchers (npm tools) start like
+/// executables; elsewhere the system does that, and only what is not
+/// there is looked up.
 fn resolve(program: &str) -> String {
-    let bare = cfg!(windows) && !program.contains(['/', '\\']);
-    let found = if bare { RealProcessHost.find_program(program) } else { None };
+    let found = match program.contains(['/', '\\']) {
+        true => None,
+        false if cfg!(windows) => RealProcessHost.find_program(program),
+        false if on_path(program).is_some() => None,
+        false => off_path(program),
+    };
     // In the system's own spelling: cmd.exe reads a `/` in its own path
     // as the start of an option.
     found.map(|path| path.replace('/', std::path::MAIN_SEPARATOR_STR)).unwrap_or_else(|| program.to_string())
@@ -72,17 +79,24 @@ fn output_of(spec: &CommandSpec) -> std::io::Result<std::process::Output> {
     output
 }
 
-fn spawn_error(spec: &CommandSpec, error: std::io::Error) -> ProcessError {
-    ProcessError::Spawn { program: spec.program.clone(), reason: error.to_string() }
+/// Starts a program with `start`, which gets its command with the address
+/// it has to serve, and connects to it.
+fn serve(spec: &CommandSpec, start: impl FnOnce(&CommandSpec) -> Result<SharedChild, ProcessError>) -> Result<SharedChild, ProcessError> {
+    let address = crate::socket::free_address().map_err(|error| SocketChild::failed(spec, error))?;
+    let process = start(&crate::socket::with_address(spec, &address))?;
+    let connected = crate::socket::connect(&address).and_then(|stream| SocketChild::new(process.clone(), stream));
+
+    match connected {
+        Ok(child) => Ok(Arc::new(child)),
+        Err(error) => {
+            process.kill();
+            Err(SocketChild::failed(spec, error))
+        }
+    }
 }
 
-/// The file names a program can have in a folder of the `PATH`, in the
-/// order they are tried. On Windows the names it can start come first:
-/// npm puts a shell script `npx` next to `npx.cmd`, and only the second
-/// is a program there.
-fn file_names(name: &str, windows: bool) -> Vec<String> {
-    let extensions: &[&str] = if windows { &[".exe", ".cmd", ".bat", ""] } else { &[""] };
-    extensions.iter().map(|extension| format!("{name}{extension}")).collect()
+fn spawn_error(spec: &CommandSpec, error: std::io::Error) -> ProcessError {
+    ProcessError::Spawn { program: spec.program.clone(), reason: error.to_string() }
 }
 
 impl ProcessHost for RealProcessHost {
@@ -94,17 +108,18 @@ impl ProcessHost for RealProcessHost {
     }
 
     fn spawn_serving(&self, spec: &CommandSpec) -> Result<SharedChild, ProcessError> {
-        let address = crate::socket::free_address().map_err(|error| SocketChild::failed(spec, error))?;
-        let process = self.spawn(&crate::socket::with_address(spec, &address))?;
-        let connected = crate::socket::connect(&address).and_then(|stream| SocketChild::new(process.clone(), stream));
+        serve(spec, |spec| self.spawn(spec))
+    }
 
-        match connected {
-            Ok(child) => Ok(Arc::new(child)),
-            Err(error) => {
-                process.kill();
-                Err(SocketChild::failed(spec, error))
-            }
-        }
+    fn spawn_serving_pty(&self, spec: &CommandSpec, size: PtySize) -> Result<Serving, ProcessError> {
+        let mut terminal = None;
+        let connection = serve(spec, |spec| {
+            let pty = self.spawn_pty(spec, size)?;
+            terminal = Some(pty.clone());
+            Ok(Arc::new(PtyChild(pty)))
+        })?;
+        let terminal = terminal.ok_or_else(|| ProcessError::Spawn { program: spec.program.clone(), reason: "it has no terminal".to_string() })?;
+        Ok(Serving { connection, terminal })
     }
 
     fn capture(&self, spec: &CommandSpec) -> Result<Captured, ProcessError> {
@@ -132,13 +147,7 @@ impl ProcessHost for RealProcessHost {
     }
 
     fn find_program(&self, name: &str) -> Option<String> {
-        let path = std::env::var_os("PATH")?;
-        let names = file_names(name, cfg!(windows));
-
-        std::env::split_paths(&path)
-            .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
-            .find(|candidate| candidate.is_file())
-            .map(|found| found.to_string_lossy().replace('\\', "/"))
+        on_path(name).or_else(|| off_path(name))
     }
 }
 
@@ -167,7 +176,9 @@ impl Child for RealChild {
     }
 
     fn kill(&self) {
-        kill_tree(self.id);
+        // Build tools start the real program as a grandchild.
+        #[cfg(windows)]
+        crate::tree_win::kill_tree(self.id);
         self.with(|child| drop(child.kill()));
     }
 
@@ -187,21 +198,9 @@ impl Child for RealChild {
     }
 }
 
-/// Build tools start the real program as a grandchild; take the tree down.
-#[cfg(windows)]
-pub(crate) fn kill_tree(id: u32) {
-    let mut command = Command::new("taskkill");
-    command.args(["/PID", &id.to_string(), "/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null());
-    hide_console(&mut command);
-    let _ = command.status();
-}
-
-#[cfg(not(windows))]
-fn kill_tree(_: u32) {}
-
 #[cfg(test)]
 mod tests {
-    use super::{file_names, in_folder};
+    use super::in_folder;
 
     #[test]
     fn a_relative_program_path_is_taken_from_the_folder_of_the_command_on_windows() {
@@ -212,11 +211,5 @@ mod tests {
         assert_eq!(in_folder("C:/bin/tool.exe", Some("C:/w"), true), "C:/bin/tool.exe");
         assert_eq!(in_folder("/bin/sh", Some("C:/w"), true), "/bin/sh");
         assert_eq!(in_folder("./api", None, true), "./api");
-    }
-
-    #[test]
-    fn windows_tries_the_names_it_can_start_before_the_bare_one() {
-        assert_eq!(file_names("npx", true), ["npx.exe", "npx.cmd", "npx.bat", "npx"]);
-        assert_eq!(file_names("npx", false), ["npx"]);
     }
 }

@@ -57,8 +57,9 @@ impl Ide {
         };
         let lines = diff_lines(&self.text_before_write(&path), &content);
         let (added, removed) = count_changes(&lines);
+        let question = format!("accept or reject the change to {}", self.relative_path(&path));
         self.agent.reviews.push_back(PendingWrite { request, path, content, diff: hunks(&lines, CONTEXT_LINES), added, removed });
-        self.agent_wants_attention();
+        self.agent_news(crate::news::AgentNews::Asks(question));
     }
 
     /// Accepts or rejects the oldest write under review.

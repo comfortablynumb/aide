@@ -146,11 +146,14 @@ fn register_changes(registry: &mut Registry<Ide>) {
     let init = ToolSpec::new("vcs.init", Level::Execute, "Creates a git repository in the open folder.").command("Git: Create Repository");
     registry.add(init, |ide: &mut Ide, _: NoArgs| change(ide, text(&["init"])));
 
-    for (name, verb, what) in [
-        ("vcs.fetch", "fetch", "Downloads new commits from the remote."),
-        ("vcs.pull", "pull", "Fetches and merges the upstream branch."),
-        ("vcs.push", "push", "Uploads the branch's commits to its upstream."),
-    ] {
+    let push = "Uploads the branch's commits. A branch that is not on the remote yet is created there and followed from then on.";
+    registry.add_outcome(ToolSpec::new("vcs.push", Level::System, push).command("Git: Push"), |ide: &mut Ide, _: NoArgs| {
+        super::git_change::wait_for_git(ide, Ide::push_branch)
+    });
+
+    for (name, verb, what) in
+        [("vcs.fetch", "fetch", "Downloads new commits from the remote."), ("vcs.pull", "pull", "Fetches and merges the upstream branch.")]
+    {
         let spec = ToolSpec::new(name, Level::System, what).command(format!("Git: {}", crate::util::capitalized(verb)));
         registry.add_outcome(spec, move |ide: &mut Ide, _: NoArgs| {
             let title = crate::util::capitalized(verb);

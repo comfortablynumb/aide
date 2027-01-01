@@ -57,6 +57,8 @@ impl Ide {
         let page = rows_in(self.vcs.ui.rects.content, self.metrics.line) as isize - 1;
 
         match press.key {
+            // Selects more of the text, where one can.
+            Key::Up | Key::Down if press.modifiers.shift && self.panel_has_selection("git") => return false,
             Key::Up => self.scroll_git(GitPane::Content, -1),
             Key::Down => self.scroll_git(GitPane::Content, 1),
             Key::PageUp => self.scroll_git(GitPane::Content, -page.max(1)),
@@ -92,6 +94,10 @@ impl Ide {
                     self.activate_git_row(&row);
                 }
             }
+            (Key::Enter, _) if self.vcs.ui.tab == GitTab::GitHub => {
+                let done = self.open_on_github();
+                self.status_of(done);
+            }
             (Key::Escape | Key::Enter | Key::Left | Key::Right | Key::Space | Key::Delete | Key::Backspace, _) => return false,
             (_, Some(text)) if commits => {
                 self.vcs.ui.typing = true;
@@ -114,6 +120,10 @@ impl Ide {
             let ui = &self.vcs.ui;
             let selected = ui.planning.as_ref().map_or(ui.log.selected, |planning| planning.selected);
             return self.select_git_commit(moved(Some(selected), self.git_commit_count()));
+        }
+
+        if self.vcs.ui.tab == GitTab::GitHub {
+            return self.move_github_selection(delta);
         }
 
         let rows = self.git_rows();

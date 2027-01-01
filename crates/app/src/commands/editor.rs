@@ -34,8 +34,6 @@ fn simple_actions() -> Vec<(&'static str, &'static str, EditorAction)> {
         ("add_next_occurrence", "Add Selection for Next Occurrence", EditorAction::AddNextOccurrence),
         ("select_all_occurrences", "Select All Occurrences", EditorAction::SelectAllOccurrences),
         ("collapse_selections", "Collapse Selections", EditorAction::CollapseSelections),
-        ("undo", "Undo", EditorAction::Undo),
-        ("redo", "Redo", EditorAction::Redo),
         ("duplicate_line", "Duplicate Line or Selection", EditorAction::DuplicateLine),
         ("delete_line", "Delete Line", EditorAction::DeleteLine),
         ("move_lines_up", "Move Line Up", EditorAction::MoveLinesUp),
@@ -70,8 +68,19 @@ pub fn register(registry: &mut Registry<Ide>) {
         add_action(registry, format!("editor.{name}"), title.to_string(), action);
     }
 
+    register_history(registry);
     register_clipboard(registry);
     register_clips(registry);
+}
+
+fn register_history(registry: &mut Registry<Ide>) {
+    for (name, title, redo) in [("editor.undo", "Undo", false), ("editor.redo", "Redo", true)] {
+        let about = format!("{title} in the active editor. When its last step is a change of several files, such as a rename, this goes for all of them.");
+        registry.add(ToolSpec::new(name, Level::Edit, about).command(title), move |ide: &mut Ide, _: NoArgs| {
+            ide.step_history(redo);
+            Ok(())
+        });
+    }
 }
 
 fn add_action(registry: &mut Registry<Ide>, name: String, title: String, action: EditorAction) {

@@ -7,7 +7,10 @@ use std::ops::RangeInclusive;
 
 /// Longer pieces of code are named, not shown: the agent reads the file.
 const MOST_CODE_LINES: usize = 200;
-const LINE_CHARS: usize = 400;
+pub(super) const LINE_CHARS: usize = 400;
+/// Lines of diffs or conflicts that go along with a question; what does
+/// not fit is named.
+pub(super) const MOST_LINES: usize = 600;
 
 /// A block of code; the marks around it are longer than any in `text`.
 pub(super) fn fenced(language: &str, text: &str) -> String {

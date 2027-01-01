@@ -48,6 +48,7 @@ impl Ide {
     /// enough. Problems already listed stay until the servers return.
     pub(crate) fn rest_tick(&mut self) {
         let now = self.services.clock.now_ms();
+        self.stop_unused_servers();
 
         if self.works_alone() || self.lsp.rest.last_used_ms.is_none() {
             self.lsp.rest.last_used_ms = Some(now);

@@ -24,38 +24,58 @@ const HELP_SIZE: f32 = 11.5;
 /// tall as the tallest one.
 const TREE_BODY: f32 = 480.0;
 const HEADING: f32 = 34.0;
+/// Height of a line of text.
+const LINE: f32 = 22.0;
 const FOOTER: f32 = 100.0;
 const LABEL: f32 = 170.0;
 const STEP: f32 = 24.0;
 /// Width of a choice drawn at the top right of a form.
 const CORNER: f32 = 200.0;
 const MARGIN: f32 = 18.0;
+/// Room above and below a text of several lines in its field.
+const TALL: f32 = 6.0;
 const OPTION: f32 = 24.0;
 const OPTIONS_SHOWN: usize = 8;
 
-fn row_height(field: &Field) -> f32 {
+/// How much higher a text field of several lines is than others; `line`
+/// is the height of a line of code.
+fn extra_height(field: &Field, line: f32) -> f32 {
+    if field.rows > 1 {
+        field.rows as f32 * line + 2.0 * TALL - (ROW - 8.0)
+    } else {
+        0.0
+    }
+}
+
+fn row_height(field: &Field, line: f32) -> f32 {
     if field.corner {
         0.0
     } else if field.control == Control::Heading {
         HEADING
+    } else if field.control == Control::Line {
+        LINE
     } else if has_help(field) {
-        ROW + HELP
+        ROW + HELP + extra_height(field, line)
     } else {
-        ROW
+        ROW + extra_height(field, line)
     }
 }
 
 /// Whether the help of the field is written under it; an action row
 /// has it beside its label.
 fn has_help(field: &Field) -> bool {
-    !field.hint.is_empty() && !field.corner && !matches!(field.control, Control::Action | Control::Heading)
+    !field.hint.is_empty() && !field.corner && field.control != Control::Action && !field.control.is_text()
 }
 
 /// Size of the dialog; in a window of its own it has no title row.
 pub(crate) fn size(ide: &Ide, form: &Form) -> Point {
-    let rows: f32 = form.fields.iter().map(row_height).sum();
+    let rows: f32 = form.fields.iter().map(|field| row_height(field, ide.metrics.line)).sum();
     let body = if form.side.is_empty() { rows + 14.0 } else { (rows + ROW + 14.0).clamp(TREE_BODY, BODY) };
-    let width = if form.side.is_empty() { 640.0 } else { 880.0 };
+    let width = match form.side.is_empty() {
+        true if form.fields.iter().any(|field| field.rows > 1) => 780.0,
+        true => 640.0,
+        false => 880.0,
+    };
     Point::new(width, body + FOOTER + if ide.modals.detached { 0.0 } else { TITLE })
 }
 
@@ -158,6 +178,26 @@ fn paint_help(painter: &mut Painter, line: Rect, help: &str) {
     painter.scene.label(DrawTextSpec { origin, clip: line, font: Font::Ui, size: HELP_SIZE }, help, painter.theme.text_dim);
 }
 
+/// Paints a row without a value: a heading, a line of text or a button.
+/// Tells whether it was one.
+fn paint_plain(painter: &mut Painter, row: Rect, (index, field, focused): (usize, &Field, bool)) -> bool {
+    match &field.control {
+        Control::Heading => {
+            painter.ui_text(Rect::new(row.x, row.y + 8.0, row.w, row.h - 8.0), row.x + MARGIN, &field.label.to_uppercase(), painter.theme.accent);
+        }
+        Control::Line => {
+            painter.ui_text(row, row.x + MARGIN, &tail(painter, &field.label, row.w - MARGIN * 2.0), painter.theme.text);
+        }
+        Control::Action => {
+            paint_action(painter, Rect::new(row.x + MARGIN, row.y + 3.0, row.w - MARGIN * 2.0, row.h - 6.0), (field, focused));
+            painter.widget(row, Target::FormField(index), "button", &field.label);
+        }
+        _ => return false,
+    }
+
+    true
+}
+
 /// Paints the rows; returns where the text field that has the keyboard is.
 fn paint_fields(painter: &mut Painter, mut area: Rect, form: &Form) -> Option<Rect> {
     area.take_top(6.0);
@@ -168,20 +208,11 @@ fn paint_fields(painter: &mut Painter, mut area: Rect, form: &Form) -> Option<Re
     }
 
     for (index, field) in form.fields.iter().enumerate().filter(|(_, field)| !field.corner) {
-        let row = area.take_top(row_height(field));
+        let row = area.take_top(row_height(field, painter.metrics.line));
         let focused = index == form.focus;
 
-        match &field.control {
-            Control::Heading => {
-                painter.ui_text(Rect::new(row.x, row.y + 8.0, row.w, row.h - 8.0), row.x + MARGIN, &field.label.to_uppercase(), painter.theme.accent);
-                continue;
-            }
-            Control::Action => {
-                paint_action(painter, Rect::new(row.x + MARGIN, row.y + 3.0, row.w - MARGIN * 2.0, row.h - 6.0), (field, focused));
-                painter.widget(row, Target::FormField(index), "button", &field.label);
-                continue;
-            }
-            _ => {}
+        if paint_plain(painter, row, (index, field, focused)) {
+            continue;
         }
 
         if focused {
@@ -192,7 +223,8 @@ fn paint_fields(painter: &mut Painter, mut area: Rect, form: &Form) -> Option<Re
         painter.ui_text(top, row.x + MARGIN, &tail(painter, &field.label, LABEL - 10.0), painter.theme.text);
         // The row first: the arrows of a choice are clicked over it.
         painter.widget(row, Target::FormField(index), "field", &format!("{}: {}", field.label, form.value(&field.key)));
-        let control = Rect::new(row.x + MARGIN + LABEL, row.y + 4.0, row.w - LABEL - MARGIN * 2.0, ROW - 8.0);
+        let height = ROW - 8.0 + extra_height(field, painter.metrics.line);
+        let control = Rect::new(row.x + MARGIN + LABEL, row.y + 4.0, row.w - LABEL - MARGIN * 2.0, height);
         paint_control(painter, control, (index, field, focused));
 
         if form.wrong == Some(index) {
@@ -252,7 +284,7 @@ fn paint_control(painter: &mut Painter, control: Rect, (index, field, focused): 
         }
         Control::Choice { options, selected } => paint_choice(painter, control, (index, options.get(*selected).map(String::as_str).unwrap_or_default())),
         Control::Check(on) => paint_switch(painter, control, *on),
-        Control::Action | Control::Heading => {}
+        Control::Action | Control::Heading | Control::Line => {}
     }
 }
 
@@ -322,7 +354,12 @@ fn paint_text(painter: &mut Painter, field: Rect, (index, value, focused): (usiz
     painter.fill(field, if focused { painter.theme.accent } else { painter.theme.separator });
     painter.fill(field.inset(1.0), painter.theme.editor_bg);
     let area = Rect::new(field.x + 8.0, field.y, field.w - 16.0 - arrow, field.h);
-    text_field::paint(painter, area, text, FieldLook { id: FieldId::Form(index), focused, hint: &value.placeholder });
+    let look = FieldLook { id: FieldId::Form(index), focused, hint: &value.placeholder };
+
+    match value.rows > 1 {
+        true => text_field::paint_message(painter, Rect::new(area.x, area.y + TALL, area.w, area.h - 2.0 * TALL), text, look),
+        false => text_field::paint(painter, area, text, look),
+    }
 }
 
 /// `‹ value ›`: the arrows step back and forth through the values.

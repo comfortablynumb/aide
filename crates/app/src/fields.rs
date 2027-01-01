@@ -44,11 +44,6 @@ impl FieldId {
             FieldId::Shortcuts => Target::ShortcutFilter,
         }
     }
-
-    /// Fields drawn in the code font, wrapped over several rows.
-    fn is_message(self) -> bool {
-        matches!(self, FieldId::AgentMessage | FieldId::Command | FieldId::CommitMessage)
-    }
 }
 
 /// A press on a field: which one, where its text is, and how it was
@@ -61,6 +56,12 @@ pub(crate) struct FieldPress {
 }
 
 impl Ide {
+    /// Fields drawn in the code font, wrapped over several rows.
+    fn is_message(&self, id: FieldId) -> bool {
+        let is_tall = |index: usize| self.modals.form.as_ref().and_then(|form| form.fields.get(index)).is_some_and(|field| field.rows > 1);
+        matches!(id, FieldId::AgentMessage | FieldId::Command | FieldId::CommitMessage) || matches!(id, FieldId::Form(index) if is_tall(index))
+    }
+
     fn field(&self, id: FieldId) -> Option<&TextField> {
         match id {
             FieldId::Query => self.popup.as_ref().map(|popup| &popup.query),
@@ -98,6 +99,7 @@ impl Ide {
     /// Gives a key to a field: typing, moving, selecting, copying and
     /// pasting in it.
     pub(crate) fn type_in(&mut self, id: FieldId, press: &KeyPress) -> FieldKey {
+        let is_tall = self.is_message(id);
         // Out of its place while the clipboard, a neighbour, is used.
         let Some(mut field) = self.field_mut(id).map(std::mem::take) else {
             return FieldKey::Ignored;
@@ -105,6 +107,7 @@ impl Ide {
         let clipboard = self.services.clipboard.as_mut();
         let done = match id {
             FieldId::AgentMessage | FieldId::CommitMessage => field.key(press, clipboard),
+            FieldId::Form(_) if is_tall => field.key(press, clipboard),
             // Paths and commands: a break inside them is no separator.
             FieldId::Form(_) => field.line_key(press, clipboard, ""),
             _ => field.line_key(press, clipboard, " "),
@@ -162,7 +165,7 @@ impl Ide {
         };
         let (x, y) = (position.x - press.area.x, position.y - press.area.y);
 
-        if !press.id.is_message() {
+        if !self.is_message(press.id) {
             return offset_at(field, x + press.scroll, |text| self.text_width(text));
         }
 

@@ -32,6 +32,7 @@ pub(crate) fn paint_bar(ide: &Ide, painter: &mut Painter) {
             ("Accept Incoming", "merge.accept_incoming", theme.accent),
             ("Accept Both", "merge.accept_both", theme.text),
             ("Compare", "merge.compare", theme.text),
+            ("Ask Agent", "agent.resolve_conflict", theme.text),
         ],
         ConflictState::Resolved => &[("Mark as Resolved", "merge.mark_resolved", theme.accent)],
     };
@@ -91,12 +92,13 @@ pub(super) fn paint_buttons(ide: &Ide, frame: &EditorFrame, painter: &mut Painte
         }
 
         let at = frame.after_text(conflict.start, &painter.metrics);
+        let choices = CHOICES.map(|(label, keep)| (label, Target::Conflict { index, keep }));
         let mut x = at.x;
 
-        for (label, keep) in CHOICES {
+        for (label, target) in choices.into_iter().chain([("Ask Agent", Target::ConflictQuestion(index))]) {
             let area = Rect::new(x, at.y, painter.ui_width(label) + PADDING, painter.metrics.line).intersect(&frame.text);
             painter.ui_text_centered(area, label, painter.theme.text);
-            painter.widget(area, Target::Conflict { index, keep }, "button", label);
+            painter.widget(area, target, "button", label);
             x += area.w + 4.0;
         }
     }

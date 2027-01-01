@@ -107,7 +107,14 @@ impl Ide {
         let [program, args @ ..] = command.as_slice() else {
             return Err("`program` under [terminal] is empty".to_string());
         };
-        let found = self.services.processes.find_program(program).unwrap_or_else(|| program.clone());
+        self.start_in_tab(program, args, folder)
+    }
+
+    /// Shows the window and starts a program in a new tab of it.
+    fn start_in_tab(&mut self, program: &str, args: &[String], folder: String) -> Result<(), String> {
+        self.dock.show("terminal");
+        self.lay_out();
+        let found = self.services.processes.find_program(program).unwrap_or_else(|| program.to_string());
         let spec = CommandSpec::new(&found).args(args.iter().cloned()).cwd(folder);
         let mut session = self.spawn_term(&spec, TermPlace::Shell).map_err(|error| format!("could not start {program}: {error}"))?;
         session.name = name_of(program);
@@ -121,7 +128,16 @@ impl Ide {
     /// Opens a tab and gives it the keyboard.
     pub fn new_shell_tab(&mut self, folder: Option<String>) -> Result<(), String> {
         self.open_shell(folder)?;
-        self.dock.show("terminal");
+        self.focus = Focus::Panel("terminal".to_string());
+        Ok(())
+    }
+
+    /// Runs a program that asks the user things in a tab of its own, which
+    /// goes as that of a shell does.
+    pub(crate) fn open_program_tab(&mut self, program: &str, args: &[&str]) -> Result<(), String> {
+        let folder = self.workspace.as_ref().map(|workspace| workspace.root.clone()).ok_or("no folder is open")?;
+        let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+        self.start_in_tab(program, &args, folder)?;
         self.focus = Focus::Panel("terminal".to_string());
         Ok(())
     }
@@ -191,6 +207,7 @@ impl Ide {
 
         if wrote {
             tabs.wrote_ms = Some(now);
+            self.take_shell_calls();
             self.close_ended_shells(now);
             self.request_redraw();
         } else if tabs.wrote_ms.is_some_and(|wrote| now.saturating_sub(wrote) >= QUIET_MS) {
@@ -321,7 +338,9 @@ mod tests {
         ide.new_shell_tab(None).unwrap();
         ide.paint();
         let (rows, cols) = ide.terminal.tabs.active().unwrap().screen.size();
-        assert_eq!(*ptys.lock().unwrap()[0].sizes.lock().unwrap().last().unwrap(), PtySize { rows: rows as u16, cols: cols as u16 });
+        let sizes = ptys.lock().unwrap()[0].sizes.lock().unwrap().clone();
+        assert_eq!(sizes, [PtySize { rows: rows as u16, cols: cols as u16 }], "from the start, before anything was painted");
+        assert_ne!((rows, cols), crate::term_session::FIRST_SIZE);
         ide.drain_shells();
         let session = ide.terminal.tabs.active().unwrap();
         assert_eq!((session.screen.text()[0].as_str(), session.exited), ("$", Some(Some(0))), "it ended at once");

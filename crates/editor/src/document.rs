@@ -1,6 +1,6 @@
 use crate::reparse::Reparse;
 use aide_syntax::{highlight_range, syntax_errors, Grammar, HighlightSpan, Lexical, SyntaxIssue, Tree};
-use aide_text::{Buffer, Change, EditSelections, LineEnding, Rope, SelectionSet, TextError, Transaction};
+use aide_text::{Buffer, Change, EditSelections, HistoryState, LineEnding, Rope, SelectionSet, TextError, Transaction};
 use aide_workspace::{EditorSettings, Encoding, Indent};
 use std::ops::Range;
 use std::sync::Arc;
@@ -44,12 +44,17 @@ pub struct Document {
     outbox: Vec<Change>,
 }
 
+/// The language that was given, or the one the text is coloured as.
+fn named(language: Option<String>, lexical: Option<Lexical>) -> Option<String> {
+    language.or(lexical.map(|lexical| lexical.name().to_string()))
+}
+
 impl Document {
     pub fn new(text: &str, config: DocumentConfig) -> Self {
         let buffer = Buffer::from_text(text);
         let grammar = config.grammar.filter(|_| text.len() <= SYNTAX_SIZE_LIMIT);
         let lexical = config.path.as_deref().filter(|_| grammar.is_none()).and_then(Lexical::for_path);
-        let language = config.language.or(lexical.map(|lexical| lexical.name().to_string()));
+        let language = named(config.language, lexical);
         let (path, settings) = (config.path, config.settings);
         let (encoding, reparse) = (Encoding::default(), Reparse::default());
         let mut document = Self {
@@ -123,6 +128,11 @@ impl Document {
         self.grammar.as_ref()
     }
 
+    /// Changes what language the text counts as; its colours stay.
+    pub fn set_language(&mut self, language: Option<String>) {
+        self.language = named(language, self.lexical);
+    }
+
     pub fn lexical(&self) -> Option<Lexical> {
         self.lexical
     }
@@ -159,6 +169,11 @@ impl Document {
         let reverted = self.buffer.redo()?;
         self.after_changes(reverted.changes);
         Some(reverted.selections)
+    }
+
+    /// Leaves nothing to undo or redo.
+    pub fn forget_history(&mut self) {
+        self.buffer.restore_history(HistoryState::default());
     }
 
     pub fn break_undo_group(&mut self) {

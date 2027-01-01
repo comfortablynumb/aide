@@ -11,6 +11,8 @@ use aide_ui::{Color, Point, Rect, TextSpan};
 use aide_vcs::{Check, DiffRow, LineKind};
 
 const PADDING: f32 = 10.0;
+/// What is free between the buttons of a change and the edge.
+const BESIDE: f32 = 6.0;
 /// Characters of a line that are drawn.
 const MAX_LINE: usize = 400;
 
@@ -23,13 +25,15 @@ struct Columns {
     number: f32,
     /// Where the `+` or `-` stands; the text follows it.
     mark: f32,
+    /// Where the text ends.
+    end: f32,
 }
 
 fn columns(painter: &Painter, area: Rect, rows: &[DiffRow]) -> Columns {
     let last = rows.iter().filter_map(|row| row.old_line.max(row.new_line)).max().unwrap_or(1);
     let digits = last.to_string().len().max(3);
     let number = (digits as f32 + 1.5) * painter.metrics.cell;
-    Columns { digits, number, mark: area.x + number * 2.0 + 6.0 }
+    Columns { digits, number, mark: area.x + number * 2.0 + 6.0, end: area.right() }
 }
 
 pub(super) fn paint(ide: &Ide, painter: &mut Painter) {
@@ -56,12 +60,25 @@ pub(super) fn paint(ide: &Ide, painter: &mut Painter) {
 
     for (slot, row) in ui.diff.rows.iter().skip(ui.content_scroll).take(visible).enumerate() {
         let place = Rect::new(area.x, area.y + slot as f32 * line, area.w, line).intersect(&area);
-        paint_row(painter, place, (row, columns));
+        let change = ui.diff.starts.binary_search(&(ui.content_scroll + slot)).ok();
+        let buttons = change.map_or(0.0, |_| buttons_width(ide, painter));
+        paint_row(painter, place, (row, Columns { end: area.right() - buttons, ..columns }));
 
-        if let Ok(change) = ui.diff.starts.binary_search(&(ui.content_scroll + slot)) {
+        if let Some(change) = change {
             paint_buttons(ide, painter, place, change);
         }
     }
+}
+
+/// How much of the first line of a change its buttons take, which are
+/// the same for every change.
+fn buttons_width(ide: &Ide, painter: &Painter) -> f32 {
+    let (first, second) = match ide.vcs.ui.tab {
+        GitTab::Agent => agent_change_widths(painter),
+        _ if ide.vcs.ui.diff.staged.is_empty() => return 0.0,
+        _ => change_widths(painter),
+    };
+    first + second + BESIDE
 }
 
 /// What can be done with a change, at the end of its first line.
@@ -72,14 +89,18 @@ fn paint_buttons(ide: &Ide, painter: &mut Painter, row: Rect, change: usize) {
     }
 }
 
+fn agent_change_widths(painter: &Painter) -> (f32, f32) {
+    (painter.ui_width("Keep") + 16.0, painter.ui_width("Undo") + 16.0)
+}
+
 /// Keep and Undo for a change of the agent.
 fn paint_agent_change_buttons(painter: &mut Painter, row: Rect, change: usize) {
     if row.h < CHECK {
         return;
     }
 
-    let (keep, undo) = (painter.ui_width("Keep") + 16.0, painter.ui_width("Undo") + 16.0);
-    let area = Rect::new(row.right() - keep - undo - 6.0, row.y, keep + undo, row.h).intersect(&row);
+    let (keep, undo) = agent_change_widths(painter);
+    let area = Rect::new(row.right() - keep - undo - BESIDE, row.y, keep + undo, row.h).intersect(&row);
     painter.fill(area, painter.theme.popup_bg);
     let (left, right) = (Rect::new(area.x, area.y, keep, area.h).intersect(&row), Rect::new(area.x + keep, area.y, undo, area.h).intersect(&row));
     painter.ui_text_centered(left, "Keep", painter.theme.success);
@@ -92,7 +113,9 @@ fn paint_agent_change_buttons(painter: &mut Painter, row: Rect, change: usize) {
 fn paint_sides(ide: &Ide, painter: &mut Painter, area: Rect) {
     let ui = &ide.vcs.ui;
     let (diff, line) = (&ui.diff, painter.metrics.line);
-    super::compare::paint_rows(painter, area, &Sides { rows: &diff.rows, sides: &diff.sides, scroll: ui.content_scroll, column: ui.content_column });
+    let (rows, sides, scroll, column) = (&diff.rows, &diff.sides, ui.content_scroll, ui.content_column);
+    let buttons = (&diff.starts[..], buttons_width(ide, painter));
+    super::compare::paint_rows(painter, area, &Sides { rows, sides, scroll, column, buttons });
 
     for (change, start) in diff.starts.iter().enumerate().filter(|(_, start)| **start >= ui.content_scroll) {
         let y = area.y + (start - ui.content_scroll) as f32 * line;
@@ -105,6 +128,10 @@ fn paint_sides(ide: &Ide, painter: &mut Painter, area: Rect) {
     }
 }
 
+fn change_widths(painter: &Painter) -> (f32, f32) {
+    (painter.ui_width("Stage") + CHECK + 18.0, painter.ui_width("Roll Back") + 14.0)
+}
+
 /// At the end of the first line of a change: whether it goes into the
 /// next commit, and a way to undo it. Nothing for files that only go in
 /// as a whole.
@@ -112,8 +139,8 @@ fn paint_change_buttons(painter: &mut Painter, row: Rect, (change, staged): (usi
     let Some(staged) = staged.filter(|_| row.h >= CHECK) else {
         return;
     };
-    let (stage, undo) = (painter.ui_width("Stage") + CHECK + 18.0, painter.ui_width("Roll Back") + 14.0);
-    let area = Rect::new(row.right() - stage - undo - 6.0, row.y, stage + undo, row.h).intersect(&row);
+    let (stage, undo) = change_widths(painter);
+    let area = Rect::new(row.right() - stage - undo - BESIDE, row.y, stage + undo, row.h).intersect(&row);
     painter.fill(area, painter.theme.popup_bg);
     let (left, right) = (Rect::new(area.x, area.y, stage, area.h).intersect(&row), Rect::new(area.x + stage, area.y, undo, area.h).intersect(&row));
     let check = Rect::new(left.x + 6.0, left.y + ((left.h - CHECK) / 2.0).round(), CHECK, CHECK).intersect(&row);
@@ -201,5 +228,6 @@ fn paint_row(painter: &mut Painter, place: Rect, (row, columns): (&DiffRow, Colu
     };
     let text = crate::util::truncate(&row.text, MAX_LINE).replace('\t', "    ");
     let spans = vec![TextSpan { text: format!("{mark} "), color }, TextSpan { text, color: painter.theme.text }];
-    painter.code_line(Point::new(columns.mark, place.y), place, spans);
+    let clip = Rect::new(place.x, place.y, columns.end - place.x, place.h);
+    painter.code_line(Point::new(columns.mark, place.y), clip, spans);
 }

@@ -27,6 +27,7 @@ fn state(form: &Form) -> Value {
         Control::Check(_) => "switch",
         Control::Action => "action",
         Control::Heading => "heading",
+        Control::Line => "line",
     };
     let field = |field: &crate::form::Field| json!({ "key": field.key, "label": field.label, "kind": kind(&field.control), "value": form.value(&field.key), "help": field.hint, "options": field.options.iter().map(|option| option.value.as_str()).collect::<Vec<_>>() });
     let entry = |(index, item): (usize, &crate::form::SideItem)| json!({ "label": item.label, "heading": item.heading, "open": item.heading && item.open, "selected": index == form.side_selected && !item.heading });

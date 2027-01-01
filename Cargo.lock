@@ -91,6 +91,7 @@ dependencies = [
  "aide-vcs",
  "aide-workspace",
  "arboard",
+ "block2 0.5.1",
  "getrandom 0.3.4",
  "objc2 0.5.3",
  "regex",
@@ -230,6 +231,7 @@ version = "0.17.0"
 dependencies = [
  "aide-process",
  "aide-workspace",
+ "regex",
  "schemars",
  "serde",
  "serde_json",
@@ -291,6 +293,7 @@ name = "aide-vcs"
 version = "0.17.0"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]

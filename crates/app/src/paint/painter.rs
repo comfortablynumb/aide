@@ -25,9 +25,14 @@ impl Painter<'_> {
 
     /// UI text vertically centred in `row`, starting at `x`, clipped to `row`.
     pub fn ui_text(&mut self, row: Rect, x: f32, text: &str, color: Color) {
+        self.cut_text((row, row), x, text, color);
+    }
+
+    /// The same for a row that is only in view as far as `shown`.
+    pub fn cut_text(&mut self, (row, shown): (Rect, Rect), x: f32, text: &str, color: Color) {
         let size = self.metrics.ui_size;
         let origin = Point::new(x, row.y + self.metrics.center(row.h, size));
-        self.scene.label(DrawTextSpec { origin, clip: row, font: Font::Ui, size }, text, color);
+        self.scene.label(DrawTextSpec { origin, clip: shown, font: Font::Ui, size }, text, color);
     }
 
     /// UI text centred horizontally and vertically in `rect`.

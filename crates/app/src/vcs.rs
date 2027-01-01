@@ -150,7 +150,7 @@ impl Ide {
             return;
         };
 
-        if self.services.processes.find_program("git").is_none() {
+        if !self.is_trusted() || self.services.processes.find_program("git").is_none() {
             return;
         }
 
@@ -173,7 +173,8 @@ impl Ide {
             let snapshot =
                 snapshot.unwrap_or(Snapshot { root: String::new(), status: Status::default(), marks: BTreeMap::new(), operation: None, git_dir: None });
             self.vcs.root = Some(snapshot.root).filter(|root| !root.is_empty());
-            self.vcs.status = snapshot.status;
+            let before = std::mem::replace(&mut self.vcs.status, snapshot.status);
+            self.github_status_changed(&before);
             self.vcs.operation = snapshot.operation;
             self.vcs.git_dir = snapshot.git_dir;
             self.vcs.marks = snapshot.marks;

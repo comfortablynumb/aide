@@ -47,6 +47,20 @@ pub(crate) fn in_taskbar(attributes: WindowAttributes, _icon: Option<Icon>) -> W
     attributes
 }
 
+/// What the desktop knows a window by. On Linux that is the name of the
+/// entry in the applications menu, where the icon comes from.
+#[cfg(target_os = "linux")]
+pub(crate) fn named(attributes: WindowAttributes, app: &str) -> WindowAttributes {
+    use winit::platform::wayland::WindowAttributesExtWayland;
+    let name = app.to_lowercase();
+    attributes.with_name(name.clone(), name)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn named(attributes: WindowAttributes, _app: &str) -> WindowAttributes {
+    attributes
+}
+
 /// Shows `png` as the icon of the application in the Dock and the
 /// application switcher. A program started from a plain file, not from an
 /// application bundle, has no icon there otherwise. Call it on the main

@@ -32,7 +32,8 @@ impl LanguageSupport for GoLanguage {
     }
 
     fn server(&self) -> Option<ServerSpec> {
-        Some(ServerSpec { command: "gopls".into(), args: Vec::new(), language_id: "go".into() })
+        let also_reads = ["mod", "sum", "work"].map(String::from).to_vec();
+        Some(ServerSpec { command: "gopls".into(), args: Vec::new(), language_id: "go".into(), also_reads })
     }
 }
 

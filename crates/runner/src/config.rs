@@ -18,6 +18,9 @@ pub enum Toolchain {
     Make,
     /// A single source file compiled directly.
     File,
+    /// A command of any other language: an interpreter, or the tool of
+    /// its projects.
+    Script,
     /// Written by the user in `.aide/run.toml`.
     Custom,
 }
@@ -36,11 +39,17 @@ pub struct RunConfig {
     /// Entry source file (Cargo, CMake) or package directory (Go) of a run
     /// configuration; maps gutter run markers to configurations.
     pub source: Option<String>,
+    /// The language it is listed under when its toolchain does not tell.
+    pub language: Option<&'static str>,
+    /// It runs these tests of the last run again: their places in the
+    /// list of its results.
+    #[serde(skip)]
+    pub again: Option<Vec<usize>>,
 }
 
 impl RunConfig {
     pub fn new(name: impl Into<String>, action: Action, toolchain: Toolchain) -> Self {
-        Self { name: name.into(), action, toolchain, steps: Vec::new(), program: None, source: None }
+        Self { name: name.into(), action, toolchain, steps: Vec::new(), program: None, source: None, language: None, again: None }
     }
 
     pub fn step(mut self, step: CommandSpec) -> Self {

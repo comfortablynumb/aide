@@ -25,6 +25,8 @@ pub struct TermState {
     pub(crate) waiting: Option<String>,
     /// When the program wrote last.
     pub(crate) wrote_ms: u64,
+    /// Notices that the program stopped working.
+    pub(crate) watch: crate::news::Watch,
 }
 
 impl TermState {
@@ -52,7 +54,7 @@ impl Ide {
         let mut session = self.spawn_term(&spec, TermPlace::Agent).map_err(|error| format!("could not start the agent: {error}"))?;
         session.name = crate::agents::name_of(command);
         self.agent.term.session = Some(session);
-        self.agent.term.wrote_ms = self.services.clock.now_ms();
+        (self.agent.term.wrote_ms, self.agent.term.watch) = (self.services.clock.now_ms(), Default::default());
         // A message that was not sent yet goes to the program.
         self.agent.term.waiting = Some(self.agent.input.take()).filter(|message| !message.trim().is_empty());
         self.request_redraw();
@@ -74,7 +76,9 @@ impl Ide {
 
     /// Takes what the program wrote since the last frame.
     pub(crate) fn drain_agent_terminal(&mut self) {
-        if self.agent.term.session.as_mut().is_some_and(TermSession::drain) {
+        let wrote = self.agent.term.session.as_mut().is_some_and(TermSession::drain);
+
+        if wrote {
             self.agent.term.files_stale = true;
             self.agent.term.wrote_ms = self.services.clock.now_ms();
             self.agent.changes.look_later(self.agent.term.wrote_ms);
@@ -85,6 +89,7 @@ impl Ide {
             self.set_status(error);
         }
 
+        self.watch_agent_terminal(wrote);
         self.reload_files_the_agent_changed();
     }
 

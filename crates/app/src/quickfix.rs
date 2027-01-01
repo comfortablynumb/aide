@@ -3,7 +3,8 @@
 
 use crate::ide::Ide;
 use crate::popup::{PopupAction, PopupItem, PopupMode};
-use aide_lsp::{CodeAction, Diagnostic, FileEdits, LspPosition, LspRange, Request, SignatureInfo, SymbolInfo};
+use crate::refactor::Order;
+use aide_lsp::{CodeAction, Diagnostic, LspPosition, LspRange, Request, SignatureInfo, SymbolInfo};
 use serde_json::Value;
 
 const SYMBOL_LIMIT: usize = 60;
@@ -44,13 +45,13 @@ impl Ide {
             self.lsp.actions.clear();
             crate::commands::open_popup(self, PopupMode::QuickFix);
         } else if sent.is_none() {
-            self.set_status(self.why_no_answer());
+            self.no_answer();
         }
     }
 
     /// Whether something is offered here besides the language server's.
     fn has_own_fixes(&self) -> bool {
-        !self.c_fixes().is_empty() || self.agent_fixes().is_some()
+        !self.c_fixes().is_empty() || !self.agent_fixes().is_empty()
     }
 
     /// Remembers the offered actions; they are applied by index.
@@ -78,13 +79,13 @@ impl Ide {
         let wanted = |own: &PopupItem| query.is_empty() || aide_workspace::fuzzy_score(query, &own.label).is_some();
         let own = self.c_fixes().into_iter().filter(wanted);
         let served = self.lsp.actions.iter().enumerate().filter(|(_, action)| matches(action)).map(item);
-        own.chain(served).chain(self.agent_fixes().filter(wanted)).collect()
+        own.chain(served).chain(self.agent_fixes().into_iter().filter(wanted)).collect()
     }
 
     /// Applies one of the offered actions: its edits, then its command.
     pub fn apply_code_action(&mut self, index: usize) -> Result<String, String> {
         let action = self.lsp.actions.get(index).cloned().ok_or("no such quick fix; ask for the code actions again")?;
-        let edits = self.apply_edit_set(&action.files)?;
+        self.change_files(&action.title, action.files.iter().cloned().map(Order::new).collect())?;
         let tab = self.lsp.actions_path.clone().and_then(|path| self.editors.find_path(&path));
 
         if let Some((command, tab)) = action.command.as_ref().zip(tab) {
@@ -92,19 +93,7 @@ impl Ide {
         }
 
         self.lsp.actions.clear();
-        self.set_status(format!("{}: {edits} edits", action.title));
         Ok(action.title)
-    }
-
-    /// Applies edits to several files (buffers only) and counts them.
-    pub(crate) fn apply_edit_set(&mut self, files: &[FileEdits]) -> Result<usize, String> {
-        let mut edits = 0;
-
-        for file in files {
-            edits += self.apply_file_edits(file).map_err(|error| error.to_string())?;
-        }
-
-        Ok(edits)
     }
 
     /// Asks for the signature of the call around the caret.
@@ -202,12 +191,8 @@ mod tests {
         ide.open_folder("/w").unwrap();
         ide.open_file("/w/a.c").unwrap();
         let edit = TextEdit { range: LspRange { start: LspPosition { line: 0, character: 5 }, end: LspPosition { line: 0, character: 5 } }, text: ";".into() };
-        let action = CodeAction {
-            title: "Insert ';'".into(),
-            kind: "quickfix".into(),
-            files: vec![FileEdits { path: "/w/a.c".into(), edits: vec![edit] }],
-            command: None,
-        };
+        let action =
+            CodeAction { title: "Insert ';'".into(), kind: "quickfix".into(), files: vec![aide_lsp::FileEdits::new("/w/a.c", vec![edit])], command: None };
         ide.show_code_actions("/w/a.c", vec![action]);
         assert_eq!(ide.popup.as_ref().unwrap().items[0].label, "Insert ';'");
         assert_eq!(ide.quick_fix_items("zzz").len(), 0);

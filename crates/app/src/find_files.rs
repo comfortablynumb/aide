@@ -39,11 +39,16 @@ pub(crate) struct Scope {
 
 impl Scope {
     /// The files to search, in the order of the index.
-    pub fn candidates(mut self) -> Vec<Candidate> {
+    pub fn candidates(self) -> Vec<Candidate> {
+        self.candidates_where(|_| true)
+    }
+
+    /// Those of them that `fits` says.
+    pub fn candidates_where(mut self, fits: impl Fn(&str) -> bool) -> Vec<Candidate> {
         let (folder, mask, root) = (self.folder.take(), &self.mask, &self.root);
         let wanted =
             |path: &&str| folder.as_ref().is_none_or(|folder| path.starts_with(folder.as_str())) && mask.matches(aide_workspace::relative_to(path, root));
-        let paths: Vec<&str> = self.paths.files().filter(wanted).collect();
+        let paths: Vec<&str> = self.paths.files().filter(wanted).filter(|path| fits(path)).collect();
         paths.into_iter().map(|path| Candidate { path: path.to_string(), text: self.open.remove(path) }).collect()
     }
 }

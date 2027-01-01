@@ -29,6 +29,7 @@ impl Default for McpOptions {
 /// The UI-thread end of a running MCP server.
 pub struct McpLink {
     jobs: Receiver<Job>,
+    max_level: Level,
     pub endpoint: Endpoint,
 }
 
@@ -58,13 +59,13 @@ impl McpLink {
         }
 
         ide.set_status(format!("MCP server listening on {}", endpoint.url()));
-        Ok((Self { jobs, endpoint }, server))
+        Ok((Self { jobs, max_level: start.options.max_level, endpoint }, server))
     }
 
     /// Runs every queued tool call.
     pub fn drain(&self, ide: &mut Ide) {
         while let Ok(job) = self.jobs.try_recv() {
-            run_job(ide, job);
+            self.run_job(ide, job);
         }
     }
 
@@ -72,12 +73,20 @@ impl McpLink {
     /// threads are gone.
     pub fn wait(&self, ide: &mut Ide, timeout: Duration) -> bool {
         match self.jobs.recv_timeout(timeout) {
-            Ok(job) => run_job(ide, job),
+            Ok(job) => self.run_job(ide, job),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return false,
         }
 
         true
+    }
+
+    /// Runs a tool; what it sets off in turn stays within its level.
+    fn run_job(&self, ide: &mut Ide, job: Job) {
+        let reply = job.reply;
+        ide.os.trust.cap = Some(self.max_level);
+        ide.call_tool(&job.tool, job.arguments, Box::new(move |result| drop(reply.send(result))));
+        ide.os.trust.cap = None;
     }
 
     /// Removes the endpoint file if it still describes this instance.
@@ -91,11 +100,6 @@ impl McpLink {
             let _ = ide.services.fs.remove(&path);
         }
     }
-}
-
-fn run_job(ide: &mut Ide, job: Job) {
-    let reply = job.reply;
-    ide.call_tool(&job.tool, job.arguments, Box::new(move |result| drop(reply.send(result))));
 }
 
 fn endpoint_path(ide: &Ide) -> Option<String> {
@@ -141,7 +145,7 @@ mod tests {
         let (reply, result) = std::sync::mpsc::channel();
         let (sender, jobs) = std::sync::mpsc::channel();
         sender.send(Job { tool: "files.read".into(), arguments: json!({ "path": "a.txt" }), reply }).unwrap();
-        let link = McpLink { jobs, endpoint: link.endpoint };
+        let link = McpLink { jobs, max_level: Level::Read, endpoint: link.endpoint };
         link.drain(&mut ide);
         assert_eq!(result.recv().unwrap(), Ok(json!("hello")));
     }

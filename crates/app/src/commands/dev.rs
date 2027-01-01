@@ -21,6 +21,12 @@ struct BenchArgs {
     count: Option<usize>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct FocusArgs {
+    /// Whether AIDE is the program in front.
+    in_front: bool,
+}
+
 #[derive(Serialize)]
 struct DocumentMemory {
     path: Option<String>,
@@ -77,6 +83,12 @@ pub fn register(registry: &mut Registry<Ide>) {
     });
     let memory_text = "Memory of the process, the start-up stages with the memory at each, and the sizes of what the IDE keeps.";
     registry.add(ToolSpec::new("dev.memory", Level::Read, memory_text), |ide: &mut Ide, _: NoArgs| Ok(memory(ide)));
+    let focus = "Tells the IDE that its window came to the front or left it, as the system does: without a window there is none to tell. \
+                 What happens while it is not in front is shown as notifications.";
+    registry.add(ToolSpec::new("dev.focus", Level::Edit, focus), |ide: &mut Ide, args: FocusArgs| {
+        ide.handle_input(aide_ui::InputEvent::Focus(args.in_front));
+        Ok(())
+    });
     let bench = "Feeds input events through the real input path, one per frame (type, scroll, caret_down, mouse_move), and returns the timers \
                  of that run: latency.input_to_frame is what the user feels. Resets the timers first. Typing changes the active editor's text.";
     registry.add_outcome(ToolSpec::new("dev.bench", Level::Edit, bench), |ide: &mut Ide, args: BenchArgs| {

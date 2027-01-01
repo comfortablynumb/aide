@@ -66,7 +66,7 @@ impl SplashWindow {
 fn attributes(event_loop: &ActiveEventLoop, text: &SplashText) -> WindowAttributes {
     let size = LogicalSize::new(f64::from(WIDTH), f64::from(HEIGHT));
     let attributes = Window::default_attributes().with_title(text.name).with_inner_size(size).with_decorations(false).with_resizable(false);
-    let attributes = without_button(attributes.with_visible(false));
+    let attributes = crate::icon::named(without_button(attributes.with_visible(false)), text.name);
 
     match event_loop.primary_monitor().or_else(|| event_loop.available_monitors().next()) {
         Some(monitor) => {

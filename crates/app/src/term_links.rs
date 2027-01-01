@@ -5,7 +5,9 @@ use crate::ide::Ide;
 use crate::run::Location;
 use crate::target::Target;
 use crate::term_select::{text_of, word_at};
-use crate::term_session::TermPlace;
+use crate::term_session::{TermPlace, TermSession};
+use aide_runner::frame_in;
+use aide_term::{goes_on, Cell};
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -20,10 +22,49 @@ enum Goal {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TermLink {
     pub place: TermPlace,
-    /// Counted from the oldest line of the history.
+    /// The row under the mouse, counted from the oldest of the history.
     pub line: usize,
     pub columns: Range<usize>,
+    /// The parts on other rows, when the line was wrapped.
+    pub rest: Vec<(usize, Range<usize>)>,
     goal: Goal,
+}
+
+/// A line of a terminal wrapped over more rows than this is read in part.
+const MOST_ROWS: usize = 16;
+
+/// What a program wrote as one line, which may take several rows.
+struct WholeLine {
+    cells: Vec<Cell>,
+    /// The number of each row, and how many cells it has.
+    rows: Vec<(usize, usize)>,
+}
+
+impl WholeLine {
+    /// The line that the row `line` is a part of.
+    fn around(session: &TermSession, line: usize) -> Self {
+        let wraps = |line: usize| goes_on(session.cells(line));
+        let first = (line.saturating_sub(MOST_ROWS)..line).rev().take_while(|before| wraps(*before)).last().unwrap_or(line);
+        let end = session.screen.history_len() + session.screen.size().0;
+        let last = (line..end.min(line + MOST_ROWS)).find(|row| !wraps(*row)).unwrap_or(line);
+        let rows: Vec<(usize, &[Cell])> = (first..=last).map(|row| (row, session.cells(row))).collect();
+        Self { cells: rows.iter().flat_map(|(_, cells)| cells.iter().cloned()).collect(), rows: rows.iter().map(|(row, cells)| (*row, cells.len())).collect() }
+    }
+
+    /// Where the row `line` starts in it.
+    fn start_of(&self, line: usize) -> usize {
+        self.rows.iter().take_while(|(row, _)| *row < line).map(|(_, length)| length).sum()
+    }
+
+    /// The columns on each row that `columns` of the whole line are.
+    fn parts(&self, columns: &Range<usize>) -> Vec<(usize, Range<usize>)> {
+        let part = |(line, length): &(usize, usize)| {
+            let start = self.start_of(*line);
+            let on_row = columns.start.max(start)..columns.end.min(start + length);
+            (!on_row.is_empty()).then(|| (*line, on_row.start - start..on_row.end - start))
+        };
+        self.rows.iter().filter_map(part).collect()
+    }
 }
 
 /// `path`, `path:12`, `path:12:5` and `path(12,5)`.
@@ -44,6 +85,13 @@ fn split_place(text: &str) -> Option<(&str, usize, usize)> {
     let found = PLACE.captures(text)?;
     let number = |a: usize, b: usize| found.get(a).or(found.get(b)).and_then(|digits| digits.as_str().parse().ok()).unwrap_or(1);
     Some((found.get(1)?.as_str(), number(2, 4), number(3, 5)))
+}
+
+/// The columns that the characters `chars` of a line take up: wide ones
+/// take two each.
+fn columns_of(cells: &[Cell], chars: &Range<usize>) -> Range<usize> {
+    let column = |index: usize| cells.iter().enumerate().filter(|(_, cell)| !cell.is_spacer()).nth(index).map_or(cells.len(), |(column, _)| column);
+    column(chars.start)..column(chars.end)
 }
 
 impl Ide {
@@ -79,7 +127,7 @@ impl Ide {
     pub(crate) fn term_link(&self) -> Option<TermLink> {
         let position = self.input.pointer?;
         let place = match self.target_at(position)? {
-            Target::TermArea => TermPlace::Shell,
+            Target::TermArea(place) => place,
             Target::AgentArea => TermPlace::Agent,
             _ => return None,
         };
@@ -92,8 +140,24 @@ impl Ide {
         let row = ((position.y - area.y) / self.metrics.line) as usize;
         let column = ((position.x - area.x) / self.metrics.cell) as usize;
         let line = session.first_line() + row.min(session.screen.size().0.saturating_sub(1));
-        let cells = session.cells(line);
-        let word = cells.get(column).map(|_| word_at(cells, column))?;
+        // To the right of the text there is nothing.
+        session.cells(line).get(column)?;
+        let whole = WholeLine::around(session, line);
+        let (columns, goal) = self.link_in(&whole.cells, whole.start_of(line) + column, place)?;
+        let (mut here, rest): (Vec<_>, Vec<_>) = whole.parts(&columns).into_iter().partition(|(row, _)| *row == line);
+        Some(TermLink { place, line, columns: here.pop()?.1, rest, goal })
+    }
+
+    /// What the cell `column` of a whole line leads to, and the columns
+    /// that do.
+    fn link_in(&self, cells: &[Cell], column: usize, place: TermPlace) -> Option<(Range<usize>, Goal)> {
+        let named = frame_in(&text_of(cells)).filter(|frame| columns_of(cells, &frame.columns).contains(&column));
+
+        if let Some((path, frame)) = named.and_then(|frame| Some((self.written_path(&frame.path, place)?, frame))) {
+            return Some((columns_of(cells, &frame.columns), Goal::File(Location { path, line: frame.line, column: frame.column })));
+        }
+
+        let word = word_at(cells, column);
         let written = text_of(&cells[word.clone()]);
         let (skipped, text) = bare(&written);
         let columns = word.start + skipped..(word.start + skipped + text.chars().count()).min(cells.len());
@@ -109,7 +173,7 @@ impl Ide {
                 Goal::File(Location { path: self.written_path(path, place)?, line, column })
             }
         };
-        Some(TermLink { place, line, columns, goal })
+        Some((columns, goal))
     }
 
     /// Opens the link that is shown under the mouse.
@@ -186,6 +250,28 @@ mod tests {
         ide.handle_input(InputEvent::MouseDown { position, button: MouseButton::Left, clicks: 1, modifiers: Modifiers::CTRL });
         assert_eq!(ide.editors.active_document().unwrap().path.as_deref(), Some("/w/crates/app/src/deep.rs"));
         assert_eq!(ide.caret_line(), 1);
+    }
+
+    #[test]
+    fn the_place_in_the_stack_of_an_interpreter_is_a_link() {
+        let mut ide = ide("  File \"/w/crates/app/src/deep.rs\", line 3, in main\r\n\tat app.Deep.run(deep.rs:2)");
+        ide.handle_input(InputEvent::Modifiers(Modifiers::CTRL));
+        over(&mut ide, 40);
+        let link = ide.input.link.term.clone().expect("the number behind the path belongs to it");
+        assert_eq!((link.columns, link.goal), (8..42, Goal::File(Location { path: "/w/crates/app/src/deep.rs".into(), line: 3, column: 1 })));
+    }
+
+    #[test]
+    fn a_path_wrapped_over_two_rows_is_one_link() {
+        let mut ide = ide("");
+        let cols = ide.term(TermPlace::Shell).unwrap().screen.size().1;
+        let blanks = " ".repeat(cols - 10);
+        ide.terminal.tabs.active_mut().unwrap().feed(format!("{blanks}/w/crates/app/src/deep.rs:2").as_bytes());
+        ide.handle_input(InputEvent::Modifiers(Modifiers::CTRL));
+        over(&mut ide, cols - 3);
+        let link = ide.input.link.term.clone().unwrap();
+        assert_eq!((link.columns, link.rest), (cols - 10..cols, vec![(link.line + 1, 0..17)]));
+        assert_eq!(link.goal, Goal::File(Location { path: "/w/crates/app/src/deep.rs".into(), line: 2, column: 1 }));
     }
 
     #[test]

@@ -27,6 +27,11 @@ impl Adapter {
     pub fn is_delve(&self) -> bool {
         self.id == DELVE
     }
+
+    /// LLDB's adapter, also when the settings give its full path.
+    pub fn is_lldb(&self) -> bool {
+        ["lldb-dap", "lldb-vscode"].iter().any(|name| aide_workspace::file_name_of(&self.id.replace('\\', "/")).starts_with(name))
+    }
 }
 
 const DELVE: &str = "dlv";

@@ -65,7 +65,7 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter, body: Rect) -> bool {
     let Some(session) = ide.terminal.tabs.active() else {
         return false;
     };
-    painter.scene.hit(Rect::new(body.x, body.y + TABS, body.w, (body.h - TABS).max(0.0)), Target::TermArea);
+    painter.scene.hit(Rect::new(body.x, body.y + TABS, body.w, (body.h - TABS).max(0.0)), Target::TermArea(TermPlace::Shell));
     super::term::paint(ide, painter, (session, TermPlace::Shell));
 
     if !session.is_running() {

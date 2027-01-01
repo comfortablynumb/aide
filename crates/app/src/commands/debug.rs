@@ -1,6 +1,7 @@
 use super::resolve_path;
 use super::window::toggle_tool_window;
 use crate::ide::Ide;
+use crate::term_session::TermPlace;
 use aide_dap::{SourceBreakpoint, StepKind, Variable};
 use aide_tools::{JsonSchema, Level, NoArgs, Outcome, Registry, ToolError, ToolSpec};
 use serde::Deserialize;
@@ -17,6 +18,7 @@ pub fn register(registry: &mut Registry<Ide>) {
     register_session_tools(registry);
     register_offer_tools(registry);
     register_inspection_tools(registry);
+    register_input_tools(registry);
     super::debug_ui::register(registry);
 }
 
@@ -55,10 +57,11 @@ fn register_commands(registry: &mut Registry<Ide>) {
 /// Builds and debugs the named run configuration, or the selected one.
 fn start(ide: &mut Ide, name: Option<&str>) -> Result<(), String> {
     let config = match name {
-        Some(name) => ide.run.config(name).cloned().ok_or_else(|| format!("no run configuration is called `{name}`"))?,
+        Some(name) => ide.run.config(name).cloned().ok_or_else(|| ide.no_config(format!("no run configuration is called `{name}`")))?,
         None => match ide.run.current().cloned() {
             Some(config) => config,
-            None => super::run::current_file_config(ide).map_err(|error| format!("no run configuration was detected for this project, and {error}"))?,
+            None => super::run::current_file_config(ide)
+                .map_err(|error| ide.no_config(format!("no run configuration was detected for this project, and {error}")))?,
         },
     };
     ide.debug_config(config)
@@ -167,7 +170,7 @@ fn wait_for_stop(ide: &Ide, timeout_ms: Option<u64>) -> Outcome<Ide> {
         let debug = &ide.debug;
         let paused = debug.stops != seen && debug.stop.is_some() && debug.is_settled();
         let expired = ide.services.clock.now_ms() > deadline;
-        let done = paused || expired || debug.phase() == "inactive";
+        let done = paused || expired || debug.is_over();
         done.then(|| {
             let mut result = state(ide);
             result["timed_out"] = json!(expired && !paused);
@@ -251,6 +254,28 @@ fn register_session_tools(registry: &mut Registry<Ide>) {
     let status =
         ToolSpec::new("debug.state", Level::Read, "Phase, stop reason, source location, stack frames, loaded variables, watches and recent console output.");
     registry.add(status, |ide: &mut Ide, _: NoArgs| Ok(state(ide)));
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct TypedArgs {
+    text: String,
+}
+
+/// Typing into the debugged program, which runs in a terminal.
+fn register_input_tools(registry: &mut Registry<Ide>) {
+    let input = ToolSpec::new("debug.send_input", Level::Execute, "Types text into the debugged program; end it with a newline to press Enter.");
+    registry.add(input, |ide: &mut Ide, args: TypedArgs| match ide.debug.terminal.send_text(&args.text) {
+        true => Ok(()),
+        false => Err(ToolError::failed("no program is debugged in a terminal")),
+    });
+    let paste =
+        ToolSpec::new("debug.paste", Level::Execute, "Types the text of the clipboard into the debugged program.").command("Paste into the Debugged Program");
+    registry.add(paste, |ide: &mut Ide, _: NoArgs| {
+        let text = ide.services.clipboard.get().unwrap_or_default();
+        ide.paste_term(TermPlace::Debug, &text).map_err(ToolError::failed)
+    });
+    let copy = ToolSpec::new("debug.copy_selection", Level::Edit, "Copies what is selected on the screen of a debugged program that fills the console.");
+    registry.add(copy, |ide: &mut Ide, _: NoArgs| ide.copy_term(TermPlace::Debug).map_err(ToolError::failed));
 }
 
 #[derive(Deserialize, JsonSchema)]

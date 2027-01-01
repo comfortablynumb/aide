@@ -7,4 +7,4 @@ mod types;
 
 pub use low::{parse_address, Abilities, DataBreakpoint, Instruction, Memory};
 pub use session::{DapEvent, DapOutbox, DebugSession, Phase};
-pub use types::{ExceptionStops, Frame, LaunchSpec, Scope, SourceBreakpoint, StepKind, Thread, Variable, VerifiedBreakpoint};
+pub use types::{ExceptionStops, Frame, LaunchSpec, Scope, SourceBreakpoint, StepKind, TerminalRequest, Thread, Variable, VerifiedBreakpoint};

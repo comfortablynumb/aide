@@ -17,6 +17,8 @@ pub enum PopupAction {
     OpenProject(String),
     /// Accept (true) or decline the installer the debugger offers.
     DebugOffer(bool),
+    /// Installs this tool.
+    InstallTool(String),
     /// Shows the frames of this thread of the paused program.
     Thread(i64),
     /// Pastes this one of the texts copied last.
@@ -38,7 +40,7 @@ pub enum PopupAction {
     /// Talk to this agent (its id among the choices).
     Agent(String),
     /// Ask the agent this about the code at the caret.
-    Ask(String),
+    Ask(crate::ask::Subject, String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +125,8 @@ pub enum PopupMode {
     AddRunConfig,
     /// What debugging needs and AIDE can install: do it, or not now.
     DebugOffer,
+    /// The language servers that can be installed for the active file.
+    ServerOffer,
     /// The threads of the paused program.
     Threads,
     /// The running programs, to debug one of them.
@@ -130,7 +134,7 @@ pub enum PopupMode {
     /// The coding agents found on this computer.
     Agents,
     /// Questions for the agent about the code at the caret.
-    AskAgent,
+    AskAgent(crate::ask::Subject),
     /// A new value for the variable selected in the Debug tool window.
     SetValue,
     /// The condition of a breakpoint.
@@ -198,7 +202,7 @@ impl PopupMode {
     /// What the prompt asks for and what Enter does.
     pub fn hints(self) -> (&'static str, &'static str) {
         match self {
-            PopupMode::Rename => ("New name", "Enter renames every usage, Escape cancels"),
+            PopupMode::Rename => ("New name", "Enter renames every usage and saves the files; Shift+Enter lists the changes first"),
             PopupMode::Find => ("Text to find", "Enter selects the next match; F3 and Shift+F3 repeat. Alt+C case, Alt+W words, Alt+X regex"),
             PopupMode::Replace => ("Text to find", "Enter replaces the match and goes to the next, Ctrl+Enter replaces all. Tab changes field"),
             PopupMode::FindInFiles => {
@@ -233,8 +237,9 @@ impl PopupMode {
             PopupMode::Threads => ("Type to filter the threads", "No thread has that name"),
             PopupMode::Attach => ("Type a name or an id", "No such program is running"),
             PopupMode::Agents => ("Type to filter the agents", "No coding agent was found on this computer"),
-            PopupMode::AskAgent => ("Type a question, or choose one", "Type a question"),
+            PopupMode::AskAgent(_) => ("Type a question, or choose one", "Type a question"),
             PopupMode::DebugOffer => ("Enter installs it in the Run tool window, then debugging starts", "Nothing to install"),
+            PopupMode::ServerOffer => ("Enter installs the chosen one in the Terminal; Esc: not now", "Nothing to install"),
             _ => self.git_hints(),
         }
     }
@@ -327,7 +332,7 @@ impl Popup {
             PopupMode::Threads => "Threads",
             PopupMode::Attach => "Attach to Process",
             PopupMode::Agents => "Choose Agent",
-            PopupMode::AskAgent => "Ask Agent",
+            PopupMode::AskAgent(_) => "Ask Agent",
             PopupMode::SetValue => "Set Value",
             PopupMode::BreakpointCondition => "Breakpoint Condition",
             PopupMode::BreakpointHits => "Breakpoint Hit Count",
@@ -349,6 +354,7 @@ impl Popup {
             PopupMode::OpenProject => "Open Project",
             PopupMode::AddRunConfig => "Add Run Configuration",
             PopupMode::DebugOffer => "Debugging Needs a Tool",
+            PopupMode::ServerOffer => "Install a Language Server",
             mode => git_title(mode),
         }
     }

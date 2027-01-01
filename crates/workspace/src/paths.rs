@@ -108,6 +108,14 @@ pub fn relative_to<'a>(path: &'a str, root: &str) -> &'a str {
     }
 }
 
+/// Whether `path` is `folder` or something in it. On Windows it does not
+/// matter how the letters are written.
+pub fn is_inside(path: &str, folder: &str) -> bool {
+    let folder = folder.trim_end_matches('/');
+    let starts = path.get(..folder.len()).is_some_and(|start| if cfg!(windows) { start.eq_ignore_ascii_case(folder) } else { start == folder });
+    starts && matches!(path.as_bytes().get(folder.len()), None | Some(b'/'))
+}
+
 /// Parent directory of a path, or `None` at the top.
 pub fn parent_of(path: &str) -> Option<&str> {
     let index = path.rfind('/')?;
@@ -157,5 +165,9 @@ mod tests {
         assert_eq!(relative_to("/w/src/a.rs", "/w"), "src/a.rs");
         assert_eq!(relative_to("/other/a.rs", "/w"), "/other/a.rs");
         assert_eq!(parent_of("/w/src/a.rs"), Some("/w/src"));
+        let inside = [("/w/a", "/w"), ("/w", "/w"), ("/w", "/w/"), ("/w/a", "/")];
+        assert!(inside.iter().all(|(path, folder)| is_inside(path, folder)));
+        assert!(!is_inside("/wide", "/w") && !is_inside("/w", "/w/a"));
+        assert_eq!(is_inside("d:/Work/x", "D:/work"), cfg!(windows));
     }
 }

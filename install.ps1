@@ -1,9 +1,15 @@
 # Installs the latest release of AIDE on Windows.
 #
 #   .\install.ps1                      latest release into %LOCALAPPDATA%\Programs\aide, added to your PATH
+#                                      and to the Start menu
 #   .\install.ps1 -Version v0.2.0      that release
+#   .\install.ps1 -Archive aide.zip    a release you downloaded yourself
 #   .\install.ps1 -Dir C:\tools\aide   another folder
 #   .\install.ps1 -NoPath              leave PATH alone
+#   .\install.ps1 -NoMenu              leave the Start menu alone
+#
+# AIDE can stay open while a newer release is installed; the windows that are
+# open go on with the old one until they are closed.
 #
 # Needs nothing but PowerShell. The release is fetched over HTTPS; with the
 # GitHub CLI (`gh`) when it is installed and signed in, and with the token in
@@ -11,8 +17,10 @@
 # requests).
 param(
     [string]$Version = "latest",
+    [string]$Archive = "",
     [string]$Dir = (Join-Path $env:LOCALAPPDATA "Programs\aide"),
-    [switch]$NoPath
+    [switch]$NoPath,
+    [switch]$NoMenu
 )
 
 $ErrorActionPreference = "Stop"
@@ -68,6 +76,47 @@ function Save-WithHttp([string]$Folder) {
     Invoke-WebRequest -Uri $asset.url -Headers $headers -OutFile (Join-Path $Folder $asset.name) -UseBasicParsing
 }
 
+# Puts the program $Source in the place of $Target. Windows lets a program
+# that is running be renamed, but not replaced: the old one is moved aside,
+# and deleted now or, while it runs, by the next installation. Returns
+# whether it runs.
+function Install-Program([string]$Source, [string]$Target) {
+    $folder = Split-Path $Target
+    $aside = "$Target.old-" + [Guid]::NewGuid().ToString("N").Substring(0, 8)
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    $replaces = Test-Path $Target
+
+    if ($replaces) {
+        Move-Item $Target $aside
+    }
+
+    try {
+        Copy-Item $Source $Target
+    }
+    catch {
+        if ($replaces) {
+            Move-Item $aside $Target -Force
+        }
+
+        throw
+    }
+
+    Remove-Item (Join-Path $folder "aide.exe.old-*") -Force -ErrorAction SilentlyContinue
+
+    return Test-Path $aside
+}
+
+# Lets the program add itself to the Start menu. Releases before there was
+# such an option refuse it, which is no reason to stop.
+function Add-ToStartMenu([string]$Program) {
+    $output = Join-Path $temp "menu.txt"
+    $process = Start-Process $Program -ArgumentList "--add-to-menu" -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $output -RedirectStandardError "$output.errors"
+
+    if ($process.ExitCode -eq 0) {
+        Write-Host "Added AIDE to the Start menu."
+    }
+}
+
 function Add-ToUserPath([string]$Folder) {
     $current = [Environment]::GetEnvironmentVariable("Path", "User")
     $entries = @($current -split ";" | Where-Object { $_ })
@@ -84,19 +133,27 @@ $temp = Join-Path ([IO.Path]::GetTempPath()) ("aide-install-" + [Guid]::NewGuid(
 New-Item -ItemType Directory -Force $temp | Out-Null
 
 try {
-    if (Test-Gh) { Save-WithGh $temp } else { Save-WithHttp $temp }
+    if ($Archive) { Copy-Item $Archive $temp } elseif (Test-Gh) { Save-WithGh $temp } else { Save-WithHttp $temp }
 
-    $archive = Get-ChildItem $temp -Filter "aide-*-$Platform.zip" | Select-Object -First 1
-    Expand-Archive -Path $archive.FullName -DestinationPath $temp -Force
+    $package = Get-ChildItem $temp -Filter "*.zip" | Select-Object -First 1
+    Expand-Archive -Path $package.FullName -DestinationPath $temp -Force
     $binary = Get-ChildItem $temp -Recurse -Filter "aide.exe" | Select-Object -First 1
 
     if (-not $binary) {
-        throw "$($archive.Name) holds no aide.exe"
+        throw "$($package.Name) holds no aide.exe"
     }
 
-    New-Item -ItemType Directory -Force $Dir | Out-Null
-    Copy-Item $binary.FullName (Join-Path $Dir "aide.exe") -Force
-    Write-Host "Installed $($archive.BaseName) to $(Join-Path $Dir 'aide.exe')"
+    $program = Join-Path $Dir "aide.exe"
+    $runs = Install-Program $binary.FullName $program
+    Write-Host "Installed $($package.BaseName) to $program"
+
+    if ($runs) {
+        Write-Host "AIDE is open: close its windows and start it again to use the new version."
+    }
+
+    if (-not $NoMenu) {
+        Add-ToStartMenu $program
+    }
 
     if (-not $NoPath) {
         Add-ToUserPath $Dir

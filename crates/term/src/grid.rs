@@ -140,6 +140,7 @@ impl Grid {
         let mut gone = Vec::new();
 
         if wrap && (self.wrap_pending || self.col + width > self.cols) {
+            self.lines[self.row][self.cols - 1].wraps = true;
             self.col = 0;
             gone = self.line_feed(Cell::erased(cell.style));
         }
@@ -149,7 +150,7 @@ impl Grid {
         line[self.col] = cell;
 
         if width == 2 && self.col + 1 < self.cols {
-            line[self.col + 1] = Cell { ch: '\0', style: cell.style };
+            line[self.col + 1] = Cell::new('\0', cell.style);
         }
 
         self.wrap_pending = self.col + width >= self.cols;
@@ -273,7 +274,7 @@ mod tests {
     use crate::cell::Style;
 
     fn cell(ch: char) -> Cell {
-        Cell { ch, style: Style::default() }
+        Cell::new(ch, Style::default())
     }
 
     fn text(grid: &Grid) -> Vec<String> {

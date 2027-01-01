@@ -1,5 +1,5 @@
 use crate::low::{self, Abilities, DataBreakpoint, Instruction, Memory};
-use crate::types::{self, ExceptionStops, Frame, LaunchSpec, Scope, SourceBreakpoint, StepKind, Thread, Variable, VerifiedBreakpoint};
+use crate::types::{self, ExceptionStops, Frame, LaunchSpec, Scope, SourceBreakpoint, StepKind, TerminalRequest, Thread, Variable, VerifiedBreakpoint};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -72,6 +72,9 @@ pub enum DapEvent {
     DataBreakpoints(Vec<VerifiedBreakpoint>),
     Memory(Result<Memory, String>),
     Code(Result<Vec<Instruction>, String>),
+    /// The program is to be started in a terminal; answer with
+    /// `started_in_terminal`.
+    RunInTerminal(TerminalRequest),
     /// A request failed; `command` names it.
     Failed {
         command: String,
@@ -131,7 +134,7 @@ impl DebugSession {
             "linesStartAt1": true,
             "columnsStartAt1": true,
             "pathFormat": "path",
-            "supportsRunInTerminalRequest": false,
+            "supportsRunInTerminalRequest": session.launch.in_terminal,
             "supportsVariableType": true,
             "supportsMemoryReferences": true,
         });
@@ -255,7 +258,7 @@ impl DebugSession {
 
     /// Ends the session, and the debugged program unless it ran before.
     pub fn disconnect(&mut self) {
-        let started = self.launch.attach.is_none();
+        let started = self.launch.attach.is_none() || self.launch.owned;
         self.request(Sent::Other("disconnect"), "disconnect", json!({ "terminateDebuggee": started }));
     }
 
@@ -264,21 +267,44 @@ impl DebugSession {
         match message.get("type").and_then(Value::as_str) {
             Some("event") => self.event(message.get("event").and_then(Value::as_str).unwrap_or_default(), message.get("body").unwrap_or(&Value::Null)),
             Some("response") => self.response(message),
-            Some("request") => {
-                self.refuse(message);
-                Vec::new()
-            }
+            Some("request") => self.asked(message),
             _ => Vec::new(),
         }
     }
 
-    /// Reverse requests such as `runInTerminal` are not supported.
-    fn refuse(&mut self, message: &Value) {
+    /// A request of the adapter: only for a terminal, and only when one
+    /// was offered to it.
+    fn asked(&mut self, message: &Value) -> Vec<DapEvent> {
+        let command = message.get("command").and_then(Value::as_str).unwrap_or_default();
+        let wanted = self.launch.in_terminal && command == "runInTerminal";
+
+        match TerminalRequest::read(message).filter(|_| wanted) {
+            Some(request) => vec![DapEvent::RunInTerminal(request)],
+            None => {
+                let seq = message.get("seq").and_then(Value::as_u64).unwrap_or(0);
+                self.answer((seq, command), Err("not supported"));
+                Vec::new()
+            }
+        }
+    }
+
+    /// Answers request `seq` of the adapter.
+    fn answer(&mut self, (seq, command): (u64, &str), result: Result<Value, &str>) {
         self.seq += 1;
-        let command = message.get("command").cloned().unwrap_or(Value::Null);
-        self.outbox.send(
-            json!({ "seq": self.seq, "type": "response", "request_seq": message.get("seq"), "success": false, "command": command, "message": "not supported" }),
-        );
+        let mut answer = json!({ "seq": self.seq, "type": "response", "request_seq": seq, "success": result.is_ok(), "command": command });
+
+        match result {
+            Ok(body) => answer["body"] = body,
+            Err(message) => answer["message"] = json!(message),
+        }
+
+        self.outbox.send(answer);
+    }
+
+    /// The program of a [`DapEvent::RunInTerminal`] was started as a
+    /// process, or could not be.
+    pub fn started_in_terminal(&mut self, seq: u64, process: Result<u32, &str>) {
+        self.answer((seq, "runInTerminal"), process.map(|id| json!({ "processId": id })));
     }
 
     fn event(&mut self, name: &str, body: &Value) -> Vec<DapEvent> {
@@ -444,9 +470,7 @@ mod tests {
             program: "/w/app".into(),
             args: vec!["x".into()],
             cwd: Some("/w".into()),
-            mode: None,
-            attach: None,
-            init_commands: Vec::new(),
+            ..Default::default()
         };
         let mut session = DebugSession::new(Box::new(sent.clone()), launch);
         assert!(ok(&mut session, &sent, json!({ "supportsConfigurationDoneRequest": true })).is_empty());
@@ -489,6 +513,37 @@ mod tests {
         assert_eq!(sent.last()["arguments"]["terminateDebuggee"], false, "the program ran before");
         let stopped = event(&mut session, "stopped", json!({ "reason": "exception", "description": "panic", "text": "\"index out of range\"" }));
         assert_eq!(stopped, [DapEvent::Stopped { thread_id: 0, reason: "exception".into(), description: "panic: index out of range".into() }]);
+    }
+
+    #[test]
+    fn a_program_is_started_in_a_terminal_when_the_adapter_asks() {
+        let sent = Sent2::default();
+        let mut session = DebugSession::new(Box::new(sent.clone()), LaunchSpec { in_terminal: true, program: "/w/app".into(), ..Default::default() });
+        assert_eq!(sent.last()["arguments"]["supportsRunInTerminalRequest"], true);
+        ok(&mut session, &sent, json!({}));
+        assert_eq!(sent.last()["arguments"]["runInTerminal"], true);
+        let arguments = json!({ "kind": "integrated", "cwd": "/w", "args": ["lldb-dap", "--launch-target", "/w/app"], "env": { "A": "1", "B": null } });
+        let request = json!({ "type": "request", "seq": 7, "command": "runInTerminal", "arguments": arguments });
+        let args = vec!["--launch-target".into(), "/w/app".into()];
+        let wanted = TerminalRequest { seq: 7, program: "lldb-dap".into(), args, cwd: Some("/w".into()), env: vec![("A".into(), "1".into())] };
+        assert_eq!(session.handle(&request), [DapEvent::RunInTerminal(wanted)]);
+        session.started_in_terminal(7, Ok(42));
+        assert_eq!(
+            (sent.last()["request_seq"].clone(), sent.last()["success"].clone(), sent.last()["body"].clone()),
+            (json!(7), json!(true), json!({ "processId": 42 }))
+        );
+        session.started_in_terminal(7, Err("no such program"));
+        assert_eq!((sent.last()["success"].clone(), sent.last()["message"].clone()), (json!(false), json!("no such program")));
+    }
+
+    #[test]
+    fn a_process_started_for_the_session_ends_with_it_and_no_terminal_is_given_unasked() {
+        let sent = Sent2::default();
+        let mut session = DebugSession::new(Box::new(sent.clone()), LaunchSpec { attach: Some(9), owned: true, ..Default::default() });
+        assert!(session.handle(&json!({ "type": "request", "seq": 1, "command": "runInTerminal", "arguments": { "args": ["sh"] } })).is_empty());
+        assert_eq!((sent.last()["success"].clone(), sent.last()["message"].clone()), (json!(false), json!("not supported")));
+        session.disconnect();
+        assert_eq!(sent.last()["arguments"]["terminateDebuggee"], true);
     }
 
     #[test]

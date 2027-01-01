@@ -60,7 +60,7 @@ fn may_have_conflict(rope: &Rope) -> bool {
     false
 }
 
-fn conflicts_in(rope: &Rope) -> Vec<Conflict> {
+pub(crate) fn conflicts_in(rope: &Rope) -> Vec<Conflict> {
     if !may_have_conflict(rope) {
         return Vec::new();
     }

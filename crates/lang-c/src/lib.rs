@@ -24,7 +24,7 @@ fn main_of(file: &ParsedFile<'_>) -> Vec<EntryPoint> {
 }
 
 fn server_for(language_id: &str) -> ServerSpec {
-    ServerSpec { command: "clangd".into(), args: vec!["--background-index".into()], language_id: language_id.into() }
+    ServerSpec { command: "clangd".into(), args: vec!["--background-index".into()], language_id: language_id.into(), also_reads: Vec::new() }
 }
 
 impl LanguageSupport for CLanguage {

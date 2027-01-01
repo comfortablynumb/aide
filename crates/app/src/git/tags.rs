@@ -112,7 +112,7 @@ impl Ide {
 
 #[cfg(test)]
 mod tests {
-    use super::super::operation::test_support::{ide, ran};
+    use super::super::test_support::{ide, ran};
     use super::*;
     use aide_process::MockRun;
 

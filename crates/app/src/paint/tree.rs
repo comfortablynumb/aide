@@ -28,29 +28,25 @@ pub(crate) fn paint(ide: &Ide, painter: &mut Painter) {
     let first = ide.tree.scroll.min(rows.len().saturating_sub(1));
 
     for (slot, row) in rows.iter().skip(first).take(visible).enumerate() {
-        let rect = Rect::new(panel.x, panel.y + slot as f32 * painter.metrics.row, panel.w - 1.0, painter.metrics.row).intersect(&panel);
-        paint_row(ide, painter, rect, row);
+        let rect = Rect::new(panel.x, panel.y + slot as f32 * painter.metrics.row, panel.w - 1.0, painter.metrics.row);
+        paint_row(ide, painter, (rect, rect.intersect(&panel)), row);
     }
 }
 
-fn paint_row(ide: &Ide, painter: &mut Painter, rect: Rect, row: &TreeRow) {
+/// The last row may be in view only in part: `shown` of `rect`.
+fn paint_row(ide: &Ide, painter: &mut Painter, (rect, shown): (Rect, Rect), row: &TreeRow) {
     if ide.tree.selected.as_deref() == Some(row.path.as_str()) {
         let color = if ide.focus == Focus::Tree { painter.theme.selection } else { painter.theme.hover };
-        painter.fill(rect, color);
+        painter.fill(shown, color);
     }
 
     let x = rect.x + 8.0 + row.depth as f32 * INDENT;
-
-    // A row cut off by the edge of the panel has no room for them.
-    if rect.h < 16.0 || x + 28.0 > rect.right() {
-        painter.ui_text(rect, x + 34.0, &row.name, painter.theme.text);
-        return;
-    }
+    let square = |x: f32| (Rect::new(x, rect.y, 16.0, rect.h), shown);
 
     // Drawn from pixels, not from a font: a system font may lack them.
     if row.is_dir {
         let chevron = if row.expanded { Icon::ChevronDown } else { Icon::ChevronRight };
-        painter.icon(Rect::new(x - 3.0, rect.y, 16.0, rect.h), chevron, painter.theme.text_dim);
+        painter.cut_icon(square(x - 3.0), chevron, painter.theme.text_dim);
     }
 
     let icon = match (row.is_dir, row.expanded) {
@@ -58,10 +54,10 @@ fn paint_row(ide: &Ide, painter: &mut Painter, rect: Rect, row: &TreeRow) {
         (true, false) => Icon::Folder,
         (false, _) => Icon::File,
     };
-    painter.icon(Rect::new(x + 12.0, rect.y, 16.0, rect.h), icon, icon_color(row, painter));
-    painter.ui_text(rect, x + 34.0, &row.name, painter.theme.text);
+    painter.cut_icon(square(x + 12.0), icon, icon_color(row, painter));
+    painter.cut_text((rect, shown), x + 34.0, &row.name, painter.theme.text);
     let role = if row.is_dir { "folder" } else { "file" };
-    painter.widget(rect, Target::TreeRow(row.path.clone()), role, &row.name);
+    painter.widget(shown, Target::TreeRow(row.path.clone()), role, &row.name);
 }
 
 fn icon_color(row: &TreeRow, painter: &Painter) -> Color {
@@ -79,4 +75,33 @@ fn icon_color(row: &TreeRow, painter: &Painter) -> Color {
         _ => return painter.theme.gutter_text,
     };
     painter.theme.readable(color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::test_services;
+    use crate::test_ui::click;
+    use aide_workspace::MemoryFs;
+
+    fn row_of(ide: &Ide, name: &str) -> Option<Rect> {
+        ide.scene.nodes.iter().find(|node| node.role == "file" && node.label == name).map(|node| node.rect)
+    }
+
+    #[test]
+    fn a_row_that_fits_only_in_part_keeps_its_place_and_opens() {
+        let files = (0..60).fold(MemoryFs::new(), |files, index| files.with_file(&format!("/w/f{index:02}.txt"), "text"));
+        let mut ide = Ide::new(test_services(files));
+        ide.open_folder("/w").unwrap();
+        ide.paint();
+        let (first, height) = (row_of(&ide, "f00.txt").unwrap(), ide.metrics.row);
+        let (index, cut) = (0..60).find_map(|index| Some((index, row_of(&ide, &format!("f{index:02}.txt")).filter(|row| row.h < height)?))).expect("a cut row");
+        let text = ide.scene.texts.iter().find(|text| text.spans.iter().any(|span| span.text == format!("f{index:02}.txt"))).unwrap();
+        let top = ide.scene.texts.iter().find(|text| text.spans.iter().any(|span| span.text == "f00.txt")).unwrap().origin.y - first.y;
+        assert_eq!((text.origin.y - cut.y, text.clip), (top, cut), "as far down in its row as the others");
+        let beyond = |rect: &Rect| rect.y >= cut.y && rect.bottom() > cut.bottom() && rect.right() <= cut.right() && rect.h == 1.0;
+        assert!(!ide.scene.rects.iter().any(|drawn| beyond(&drawn.rect)), "no pixel of its icon is below the panel");
+        click(&mut ide, Target::TreeRow(format!("/w/f{index:02}.txt")), 1);
+        assert_eq!(ide.editors.active_document().unwrap().path.as_deref(), Some(format!("/w/f{index:02}.txt").as_str()));
+    }
 }

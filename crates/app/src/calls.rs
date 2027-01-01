@@ -147,6 +147,7 @@ impl Ide {
     fn show_tree(&mut self, tree: CallTree) {
         self.set_status(format!("{}; Right opens a level", tree.relation.title()));
         self.lsp.calls = Some(tree);
+        self.lsp.refactor.preview = None;
         self.panels.remove("usages");
         self.show_panel("usages");
     }

@@ -230,12 +230,8 @@ impl Ide {
     fn tree_changed(&mut self, removed: Option<&str>, added: Option<(&str, bool)>) {
         removed.into_iter().chain(added.map(|(path, _)| path)).for_each(|path| self.note_user_move(path));
 
-        let Some(workspace) = &mut self.workspace else {
-            return;
-        };
-
         if let Some(path) = removed {
-            workspace.index.remove(path);
+            self.drop_from_index(path);
         }
 
         if let Some((path, is_folder)) = added {
@@ -262,6 +258,7 @@ impl Ide {
         if first.path.starts_with(&format!("{}/", workspace.root)) {
             workspace.index.insert_all(entries);
             self.tree.reveal(&first.path, &workspace.root);
+            self.os.tree_watch.look_soon();
             self.request_redraw();
         }
     }

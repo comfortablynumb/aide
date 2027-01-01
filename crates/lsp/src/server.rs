@@ -1,6 +1,8 @@
+use crate::setup::ClientSetup;
 use crate::types::{
     CallItem, CodeAction, CompletionItem, Diagnostic, FileEdits, InlayHint, LspLocation, LspRange, SemanticToken, SignatureInfo, SymbolInfo, TextEdit,
 };
+use crate::watching::{AfterTouch, FilesOnDisk, Watching};
 use crate::{params, parse};
 use aide_text::Change;
 use serde_json::{json, Value};
@@ -47,6 +49,8 @@ pub enum Request {
     Implemented,
     /// What else changes when a file gets another name.
     RenameFiles,
+    /// The problems of a file, of a server that does not send them.
+    Problems,
 }
 
 impl Request {
@@ -82,6 +86,7 @@ impl Request {
             Request::PrepareTypes => "textDocument/prepareTypeHierarchy",
             Request::Supertypes => "typeHierarchy/supertypes",
             Request::Subtypes => "typeHierarchy/subtypes",
+            Request::Problems => "textDocument/diagnostic",
         }
     }
 }
@@ -158,6 +163,11 @@ pub enum LspEvent {
         pending: Pending,
         hints: Vec<InlayHint>,
     },
+    /// The answer to [`Request::Problems`].
+    Problems {
+        pending: Pending,
+        items: Vec<Diagnostic>,
+    },
     Signature {
         pending: Pending,
         info: Option<SignatureInfo>,
@@ -199,20 +209,30 @@ pub struct LanguageServer {
     loading: bool,
     /// Files with edits that it has not looked at.
     behind: BTreeSet<String>,
+    watching: Watching,
+    /// A file no tab shows, open until the server has read it.
+    rereading: Option<String>,
     trigger_characters: Vec<String>,
+    /// The server has the problems of a file, but has not sent any by
+    /// itself: they are asked for.
+    keeps_problems: bool,
     /// Token type names of the server's semantic token legend.
     token_legend: Vec<String>,
+    setup: ClientSetup,
 }
 
 impl LanguageServer {
     /// Starts the handshake by sending `initialize`.
     pub fn new(outbox: Box<dyn Outbox>, root: Option<&str>, process_id: u32) -> Self {
-        Self::with_options(outbox, root, process_id, Value::Null)
+        Self::with_setup(outbox, root, process_id, ClientSetup::default())
     }
 
-    /// The same, with options only this server knows.
-    pub fn with_options(outbox: Box<dyn Outbox>, root: Option<&str>, process_id: u32, options: Value) -> Self {
+    /// The same, with options and settings of this server.
+    pub fn with_setup(outbox: Box<dyn Outbox>, root: Option<&str>, process_id: u32, setup: ClientSetup) -> Self {
+        let mut params = params::initialize(root, process_id);
+        setup.describe(&mut params);
         let server = Self {
+            setup,
             outbox,
             next_id: 2,
             initialize_id: 1,
@@ -223,15 +243,12 @@ impl LanguageServer {
             open: BTreeMap::new(),
             loading: true,
             behind: BTreeSet::new(),
+            watching: Watching::Told,
+            rereading: None,
             trigger_characters: Vec::new(),
             token_legend: Vec::new(),
+            keeps_problems: false,
         };
-        let mut params = params::initialize(root, process_id);
-
-        if !options.is_null() {
-            params["initializationOptions"] = options;
-        }
-
         server.outbox.send(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params }));
         server
     }
@@ -242,6 +259,11 @@ impl LanguageServer {
 
     pub fn is_open(&self, path: &str) -> bool {
         self.open.contains_key(path)
+    }
+
+    /// Whether the problems of a file have to be asked for.
+    pub fn keeps_problems(&self) -> bool {
+        self.keeps_problems
     }
 
     /// Characters after which the server wants to be asked for completions.
@@ -262,6 +284,8 @@ impl LanguageServer {
     }
 
     pub fn did_open(&mut self, path: &str, language_id: &str, text: &str) {
+        self.close_reread(path);
+
         if self.open.insert(path.to_string(), 1).is_none() {
             self.notify("textDocument/didOpen", params::did_open(path, language_id, text));
         }
@@ -313,6 +337,49 @@ impl LanguageServer {
         }
     }
 
+    /// Tells the server about files that other programs changed, and
+    /// returns what it needs besides.
+    pub fn files_touched(&mut self, files: FilesOnDisk) -> AfterTouch {
+        let message = self.watching.message(files, |path| self.is_open(path));
+
+        if let Some((method, params)) = message {
+            self.notify(method, params);
+        }
+
+        self.watching.after()
+    }
+
+    /// Asks rust-analyzer to run the compiler over the project.
+    pub fn check(&mut self) {
+        if self.watching == Watching::Checks {
+            self.notify("rust-analyzer/runFlycheck", json!({ "textDocument": null }));
+        }
+    }
+
+    /// Hands over a file that no tab shows, for the server's index. It
+    /// is closed again once the server has read it.
+    pub fn reread(&mut self, path: &str, language_id: &str, text: &str) {
+        if !self.is_open(path) && self.rereading.is_none() {
+            self.rereading = Some(path.to_string());
+            self.notify("textDocument/didOpen", params::did_open(path, language_id, text));
+        }
+    }
+
+    pub fn is_rereading(&self) -> bool {
+        self.rereading.is_some()
+    }
+
+    /// The server has read the file it was handed, or a tab opens it.
+    fn close_reread(&mut self, path: &str) -> bool {
+        let was_open = self.rereading.take_if(|reread| reread == path).is_some();
+
+        if was_open {
+            self.notify("textDocument/didClose", json!({ "textDocument": params::text_document(path) }));
+        }
+
+        was_open
+    }
+
     pub fn did_close(&mut self, path: &str) {
         if self.open.remove(path).is_some() {
             self.notify("textDocument/didClose", json!({ "textDocument": params::text_document(path) }));
@@ -352,14 +419,12 @@ impl LanguageServer {
         let edit = params.and_then(|params| params.get("edit")).filter(|_| method == "workspace/applyEdit");
         let result = match method {
             "workspace/applyEdit" => json!({ "applied": true }),
-            "workspace/configuration" => {
-                let count = params.and_then(|params| params.get("items")).and_then(Value::as_array).map_or(0, Vec::len);
-                Value::Array(vec![Value::Null; count])
-            }
+            "workspace/configuration" => self.setup.answer(params),
             _ => Value::Null,
         };
         self.outbox.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }));
-        let refresh = matches!(method, "workspace/inlayHint/refresh" | "workspace/semanticTokens/refresh").then_some(LspEvent::Refresh);
+        let refresh =
+            matches!(method, "workspace/inlayHint/refresh" | "workspace/semanticTokens/refresh" | "workspace/diagnostic/refresh").then_some(LspEvent::Refresh);
         edit.map(|edit| LspEvent::ApplyEdit { files: parse::workspace_edit(edit) }).into_iter().chain(refresh).collect()
     }
 
@@ -370,13 +435,21 @@ impl LanguageServer {
                 self.set_loading(params.get("quiescent").and_then(Value::as_bool) == Some(false));
                 Vec::new()
             }
-            "textDocument/publishDiagnostics" => parse::diagnostics(params).map(|(path, items)| LspEvent::Diagnostics { path, items }).into_iter().collect(),
+            "textDocument/publishDiagnostics" => self.diagnostics(params).into_iter().collect(),
             "window/showMessage" | "window/logMessage" => {
                 let text = params.get("message").and_then(Value::as_str).unwrap_or_default().to_string();
                 vec![LspEvent::Message(text)]
             }
             _ => Vec::new(),
         }
+    }
+
+    /// The problems of a file that was handed over for the index only
+    /// are not shown: they come with its tab.
+    fn diagnostics(&mut self, params: &Value) -> Option<LspEvent> {
+        let (path, items) = parse::diagnostics(params)?;
+        self.keeps_problems = false;
+        (!self.close_reread(&path)).then_some(LspEvent::Diagnostics { path, items })
     }
 
     fn response(&mut self, id: u64, message: &Value) -> Vec<LspEvent> {
@@ -411,12 +484,18 @@ impl LanguageServer {
         let triggers = capabilities.get("completionProvider").and_then(|provider| provider.get("triggerCharacters")).and_then(Value::as_array);
         self.trigger_characters = triggers.into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
         let legend = capabilities.get("semanticTokensProvider").and_then(|provider| provider.get("legend")?.get("tokenTypes")?.as_array());
+        self.keeps_problems = self.setup.full && capabilities.get("diagnosticProvider").is_some_and(|provider| !provider.is_null());
         self.token_legend = legend.into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
         // The one server that tells when it is done.
         let name = result.get("serverInfo").and_then(|info| info.get("name")).and_then(Value::as_str);
         self.set_loading(name == Some("rust-analyzer"));
+        self.watching = Watching::of(name);
         self.ready = true;
         self.outbox.send(json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
+
+        if let Some(settings) = self.setup.announcement() {
+            self.outbox.send(json!({ "jsonrpc": "2.0", "method": "workspace/didChangeConfiguration", "params": settings }));
+        }
 
         for message in std::mem::take(&mut self.queued) {
             self.outbox.send(message);
@@ -439,7 +518,7 @@ fn answer(pending: Pending, result: &Value) -> LspEvent {
         }
         Request::Symbols => LspEvent::Symbols { symbols: parse::symbols(result, &pending.path), pending },
         Request::Formatting => {
-            let files = vec![FileEdits { path: pending.path.clone(), edits: parse::text_edits(result) }];
+            let files = vec![FileEdits::new(pending.path.clone(), parse::text_edits(result))];
             LspEvent::Edits { files, pending }
         }
         Request::Rename | Request::RenameFiles => LspEvent::Edits { files: parse::workspace_edit(result), pending },
@@ -449,6 +528,7 @@ fn answer(pending: Pending, result: &Value) -> LspEvent {
         Request::ExecuteCommand => LspEvent::Done { pending },
         Request::InlayHints => LspEvent::Hints { hints: parse::inlay_hints(result), pending },
         Request::SemanticTokens => LspEvent::Tokens { tokens: Vec::new(), pending },
+        Request::Problems => LspEvent::Problems { items: parse::problems(result.get("items")), pending },
     }
 }
 
@@ -486,6 +566,20 @@ mod tests {
     }
 
     #[test]
+    fn a_server_may_keep_the_problems_until_it_is_asked() {
+        let setup = ClientSetup { full: true, ..ClientSetup::default() };
+        let mut server = LanguageServer::with_setup(Box::new(Sent::default()), Some("/w"), 7, setup);
+        server.handle(&json!({ "id": 1, "result": { "capabilities": { "diagnosticProvider": {} } } }));
+        assert!(server.keeps_problems());
+        let id = server.request(Request::Problems, "/w/a.rb", json!({}));
+        let problem = json!({ "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 2 } }, "severity": 2, "message": "unused" });
+        let events = server.handle(&json!({ "id": id, "result": { "kind": "full", "items": [problem] } }));
+        assert!(matches!(&events[..], [LspEvent::Problems { items, .. }] if items.len() == 1 && items[0].message == "unused"));
+        server.handle(&json!({ "method": "textDocument/publishDiagnostics", "params": { "uri": "file:///w/a.rb", "diagnostics": [] } }));
+        assert!(!server.keeps_problems(), "it sends them after all");
+    }
+
+    #[test]
     fn a_server_that_loads_the_project_is_behind_after_an_edit() {
         let mut server = LanguageServer::new(Box::new(Sent::default()), Some("/w"), 7);
         server.did_open("/w/a.rs", "rust", "int x;");
@@ -499,6 +593,50 @@ mod tests {
         server.handle(&json!({ "method": "experimental/serverStatus", "params": { "health": "ok", "quiescent": true } }));
         server.did_change("/w/a.rs", &[change()], String::new);
         assert!(!server.is_behind(Request::Formatting, "/w/a.rs"));
+    }
+
+    /// A server of this name that is ready and has `/w/a.c` open.
+    fn named(name: &str) -> (LanguageServer, Sent) {
+        let sent = Sent::default();
+        let mut server = LanguageServer::new(Box::new(sent.clone()), Some("/w"), 7);
+        server.did_open("/w/a.c", "c", "int x;");
+        server.handle(&json!({ "id": 1, "result": { "serverInfo": { "name": name } } }));
+        (server, sent)
+    }
+
+    #[test]
+    fn servers_hear_about_files_changed_on_disk() {
+        let changed = ["/w/b.c".to_string(), "/w/a.c".into()];
+        let files = FilesOnDisk { changed: &changed, ..FilesOnDisk::default() };
+        let (mut gopls, sent) = named("gopls");
+        assert_eq!(gopls.files_touched(files), AfterTouch::Nothing);
+        let message = sent.0.borrow().last().cloned().unwrap();
+        assert_eq!(message["method"], "workspace/didChangeWatchedFiles");
+        assert_eq!(message["params"]["changes"].as_array().unwrap().len(), 1, "a.c is open: the editor has its text");
+        gopls.check();
+        let (mut rust, sent_to_rust) = named("rust-analyzer");
+        assert_eq!(rust.files_touched(files), AfterTouch::Check);
+        rust.check();
+        assert_eq!(sent_to_rust.methods()[2..], ["textDocument/didOpen", "rust-analyzer/runFlycheck"]);
+        assert_eq!(sent.methods().len(), 4, "only one server knows that notification");
+    }
+
+    #[test]
+    fn a_file_read_for_the_index_is_closed_again_and_shows_no_problems() {
+        let (mut server, sent) = named("clangd");
+        server.reread("/w/a.c", "c", "");
+        assert!(!server.is_rereading(), "a tab has it open");
+        server.reread("/w/b.c", "c", "int y;");
+        server.reread("/w/c.c", "c", "");
+        assert!(server.is_rereading());
+        let problems = |path: &str| json!({ "method": "textDocument/publishDiagnostics", "params": { "uri": format!("file://{path}"), "diagnostics": [] } });
+        assert_eq!(server.handle(&problems("/w/a.c")).len(), 1);
+        assert!(server.handle(&problems("/w/b.c")).is_empty() && !server.is_rereading());
+        assert_eq!(sent.methods()[3..], ["textDocument/didOpen", "textDocument/didClose"], "one at a time");
+        server.reread("/w/b.c", "c", "int y;");
+        server.did_open("/w/b.c", "c", "int y;");
+        assert_eq!(sent.methods()[5..], ["textDocument/didOpen", "textDocument/didClose", "textDocument/didOpen"], "now a tab shows it");
+        assert!(server.is_open("/w/b.c") && !server.is_rereading());
     }
 
     #[test]
@@ -541,6 +679,17 @@ mod tests {
         assert_eq!(sent.methods(), ["initialize", "initialized", "textDocument/didOpen"]);
         assert!(server.is_ready());
         assert_eq!(server.trigger_characters(), [".", ">"]);
+    }
+
+    #[test]
+    fn settings_are_sent_once_the_server_runs() {
+        let sent = Sent::default();
+        let setup = ClientSetup { settings: json!({ "pylsp": { "plugins": {} } }), ..Default::default() };
+        let mut server = LanguageServer::with_setup(Box::new(sent.clone()), Some("/w"), 7, setup);
+        server.handle(&json!({ "jsonrpc": "2.0", "id": 1, "result": { "capabilities": {} } }));
+        assert_eq!(sent.methods(), ["initialize", "initialized", "workspace/didChangeConfiguration"]);
+        server.handle(&json!({ "jsonrpc": "2.0", "id": 9, "method": "workspace/configuration", "params": { "items": [{ "section": "pylsp" }] } }));
+        assert_eq!(sent.0.borrow().last().unwrap()["result"], json!([{ "plugins": {} }]));
     }
 
     #[test]

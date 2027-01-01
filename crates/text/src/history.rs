@@ -1,6 +1,7 @@
 use crate::edit::Transaction;
 use crate::selection::SelectionSet;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Edits closer together than this join one undo group.
 pub const GROUP_INTERVAL_MS: u64 = 500;
@@ -14,6 +15,9 @@ pub struct HistoryEntry {
     pub before: SelectionSet,
     pub after: SelectionSet,
     pub time_ms: u64,
+    /// Given by [`History::record`].
+    #[serde(skip)]
+    pub id: u64,
 }
 
 /// Serializable form of the history, persisted per file.
@@ -23,16 +27,42 @@ pub struct HistoryState {
     pub redo: Vec<Vec<HistoryEntry>>,
 }
 
+/// Tells one step of the history from all others, also after it was
+/// undone. The newest step that is not undone names the text as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StepId(u64);
+
+impl StepId {
+    fn of(group: Option<&Vec<HistoryEntry>>) -> Option<Self> {
+        Some(Self(group?.last()?.id))
+    }
+
+    /// One that no step has.
+    fn fresh() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 /// Operation log grouped by time and cursor movement (no snapshots).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct History {
     state: HistoryState,
     group_open: bool,
+    /// Names the text when everything is undone.
+    oldest: StepId,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self::from_state(HistoryState::default())
+    }
 }
 
 impl History {
-    pub fn from_state(state: HistoryState) -> Self {
-        Self { state, group_open: false }
+    pub fn from_state(mut state: HistoryState) -> Self {
+        state.undo.iter_mut().chain(&mut state.redo).flatten().for_each(|entry| entry.id = StepId::fresh().0);
+        Self { state, group_open: false, oldest: StepId::fresh() }
     }
 
     pub fn state(&self) -> &HistoryState {
@@ -47,8 +77,24 @@ impl History {
         !self.state.redo.is_empty()
     }
 
+    /// The step that is undone next.
+    pub fn undo_step(&self) -> Option<StepId> {
+        StepId::of(self.state.undo.last())
+    }
+
+    /// The step that is made again next.
+    pub fn redo_step(&self) -> Option<StepId> {
+        StepId::of(self.state.redo.last())
+    }
+
+    /// Names the text as it is now: the same for the same text only.
+    pub fn text_id(&self) -> StepId {
+        self.undo_step().unwrap_or(self.oldest)
+    }
+
     /// Records an applied entry, joining the open group when it is recent.
-    pub fn record(&mut self, entry: HistoryEntry) {
+    pub fn record(&mut self, mut entry: HistoryEntry) {
+        entry.id = StepId::fresh().0;
         self.state.redo.clear();
 
         if self.joins_open_group(entry.time_ms) {
@@ -100,6 +146,7 @@ impl History {
     fn trim(&mut self) {
         if self.state.undo.len() > MAX_GROUPS {
             let excess = self.state.undo.len() - MAX_GROUPS;
+            self.oldest = StepId::of(self.state.undo.get(excess - 1)).unwrap_or(self.oldest);
             self.state.undo.drain(..excess);
         }
     }
@@ -116,6 +163,7 @@ mod tests {
             before: SelectionSet::default(),
             after: SelectionSet::default(),
             time_ms,
+            id: 0,
         }
     }
 
@@ -149,11 +197,44 @@ mod tests {
     }
 
     #[test]
+    fn a_step_keeps_its_name_when_it_is_undone() {
+        let mut history = History::default();
+        assert_eq!((history.undo_step(), history.redo_step()), (None, None));
+        history.record(entry(0));
+        let first = history.undo_step().unwrap();
+        history.record(entry(5_000));
+        assert_ne!(history.undo_step(), Some(first));
+        history.pop_undo();
+        assert_eq!(history.undo_step(), Some(first), "the one after it was undone");
+        history.pop_undo();
+        assert_eq!((history.undo_step(), history.redo_step()), (None, Some(first)), "the same step, now to be made again");
+        history.record(entry(9_000));
+        assert_ne!(history.undo_step(), Some(first), "another step in its place");
+    }
+
+    #[test]
     fn state_survives_serialization() {
         let mut history = History::default();
         history.record(entry(1));
         let json = serde_json::to_string(history.state()).unwrap();
         let restored = History::from_state(serde_json::from_str(&json).unwrap());
         assert!(restored.can_undo());
+        assert_ne!(restored.text_id(), History::from_state(restored.state().clone()).text_id());
+    }
+
+    #[test]
+    fn a_text_is_not_the_first_one_when_old_steps_are_gone() {
+        let mut history = History::default();
+        let first = history.text_id();
+        history.record(entry(0));
+        history.pop_undo();
+        assert_eq!(history.text_id(), first);
+
+        for index in 0..=MAX_GROUPS as u64 {
+            history.record(entry(index * 1_000));
+        }
+
+        while history.pop_undo().is_some() {}
+        assert!(history.text_id() != first && history.text_id() == history.text_id());
     }
 }

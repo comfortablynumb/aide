@@ -176,13 +176,12 @@ impl Ide {
         let (query, limit) = (&search.query, search.limit);
         let pattern = query.compile()?;
         let workspace = self.workspace.as_ref().ok_or("no folder is open")?;
-        let open = self.editors.documents().filter_map(|document| Some((document.path.clone()?, document.rope().to_string()))).collect();
         let scope = Scope {
             paths: workspace.index.snapshot(),
             root: workspace.root.clone(),
             folder: search.scope.as_ref().map(|scope| format!("{}/", scope.trim_end_matches('/'))),
             mask: aide_workspace::FileMask::parse(search.mask.as_deref().unwrap_or_default()),
-            open,
+            open: self.open_texts(),
         };
         self.find.started = self.timer();
         let find = &mut self.find;
@@ -206,6 +205,11 @@ impl Ide {
             waker();
         }));
         Ok(())
+    }
+
+    /// The text of the files that are open, as edited.
+    pub(crate) fn open_texts(&self) -> std::collections::HashMap<String, String> {
+        self.editors.documents().filter_map(|document| Some((document.path.clone()?, document.rope().to_string()))).collect()
     }
 
     /// Lists the comments that leave something to do, as a search.

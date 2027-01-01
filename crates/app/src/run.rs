@@ -1,19 +1,28 @@
 //! Build, run and test: configurations, the running session, its output,
 //! and the problems and test results recognised in that output.
 
+use crate::console::{Console, Transcript};
 use crate::ide::Ide;
+use crate::test_list::{FoundTest, TestList};
+use crate::util::count_of;
 use aide_lang::{EntryKind, EntryPoint};
+use aide_process::{ByteReceiver, PtySize, SharedPty};
 use aide_runner::{
-    crash_place, discover, failed_config, own_frame, single_file_config, start_watched, test_config, Action, Discovery, OnProgram, Problem, ProblemParser,
-    RunConfig, RunEvent, Session, Stream, TestOutcome, TestParser, TestResult, Toolchain,
+    crash_place, discover, frame_in, note_place, own_frame, script_config, single_file_config, start_as, test_config, Action, Discovery, Launch, OnProgram,
+    Problem, ProblemParser, ProjectFiles, RunConfig, RunEvent, Session, Stream, TestOutcome, Toolchain,
 };
 use aide_text::{Selection, SelectionSet};
 use aide_workspace::{normalize_path, parent_of};
 use serde::Serialize;
-use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::sync::Arc;
 
 const MAX_OUTPUT_LINES: usize = 50_000;
+/// Messages that may wait to be taken; a program that writes faster than
+/// that waits itself, instead of filling the memory.
+const WAITING: usize = 512;
+/// How long output may keep the window busy at a time.
+const DRAIN_MS: u64 = 10;
 
 /// A place in a file; line and column are 1-based.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -40,9 +49,20 @@ pub struct ExitInfo {
 
 pub(crate) enum Message {
     Event(u64, RunEvent),
+    /// The program of a run started in this terminal.
+    Opened(u64, (SharedPty, PtySize), ByteReceiver),
     /// The build flags of a C project were read, or could not be.
     FlagsRead(Result<Toolchain, String>),
     Discovered(Discovery),
+    /// The function of a test was looked for.
+    TestFound(FoundTest),
+}
+
+/// What was known before the lines still on the screen of the program.
+#[derive(Default)]
+struct Known {
+    problems: usize,
+    parser: ProblemParser,
 }
 
 pub struct RunState {
@@ -55,25 +75,32 @@ pub struct RunState {
     pub running: Option<RunConfig>,
     pub output: Vec<OutputLine>,
     pub problems: Vec<Problem>,
-    pub tests: Vec<TestResult>,
-    /// The test run the results belong to; running its failed tests
+    pub tests: TestList,
+    /// The test run the results belong to; running some of its tests
     /// again keeps it.
-    tested: Option<RunConfig>,
+    pub(crate) tested: Option<RunConfig>,
+    /// How many times the function of a test was looked for, and what
+    /// the last time found.
+    pub(crate) searches: u64,
+    pub(crate) found: Option<(u64, Result<Location, String>)>,
     pub last_exit: Option<ExitInfo>,
     /// Counts started runs; lets waiting tools tell runs apart.
     pub generation: u64,
     /// How C and C++ projects are built.
     pub cpp: crate::cpp_build::CppBuild,
+    /// The terminal of the program that runs.
+    pub(crate) console: Console,
     session: Option<Session>,
     parser: ProblemParser,
-    cwd: String,
+    known: Known,
+    pub(crate) cwd: String,
     inbox: Receiver<Message>,
-    pub(crate) outbox: Arc<Mutex<Sender<Message>>>,
+    pub(crate) outbox: SyncSender<Message>,
 }
 
 impl Default for RunState {
     fn default() -> Self {
-        let (outbox, inbox) = channel();
+        let (outbox, inbox) = sync_channel(WAITING);
         Self {
             configs: Vec::new(),
             checks: Default::default(),
@@ -82,16 +109,20 @@ impl Default for RunState {
             running: None,
             output: Vec::new(),
             problems: Vec::new(),
-            tests: Vec::new(),
+            tests: TestList::default(),
             tested: None,
+            searches: 0,
+            found: None,
             last_exit: None,
             generation: 0,
             cpp: Default::default(),
+            console: Default::default(),
             session: None,
             parser: ProblemParser::default(),
+            known: Known::default(),
             cwd: String::new(),
             inbox,
-            outbox: Arc::new(Mutex::new(outbox)),
+            outbox,
         }
     }
 }
@@ -111,9 +142,13 @@ impl RunState {
         self.configs.iter().find(|config| config.action == action)
     }
 
-    /// How many tests of the last run failed.
+    /// How many of the tests that are listed failed.
     pub fn failed_tests(&self) -> usize {
-        self.tests.iter().filter(|test| test.outcome == TestOutcome::Failed).count()
+        if self.tests.is_shown() {
+            self.tests.failed().len()
+        } else {
+            0
+        }
     }
 
     /// Whether the last run ended by itself, and not well.
@@ -121,8 +156,22 @@ impl RunState {
         self.running.is_none() && self.last_exit.is_some_and(|exit| !exit.stopped && exit.code != Some(0))
     }
 
-    pub fn send_input(&self, text: &str) -> bool {
-        self.session.as_ref().is_some_and(|session| session.send_input(text))
+    /// Writes to the program that runs. In a terminal the end of a line
+    /// is the Enter key.
+    pub fn send_input(&mut self, text: &str) -> bool {
+        self.console.send_text(text) || self.session.as_ref().is_some_and(|session| session.send_input(text))
+    }
+
+    /// Forgets the output of the last run.
+    fn clear_output(&mut self) {
+        self.output.clear();
+        self.console.clear();
+    }
+
+    /// Takes the first lines off an output that grew too long.
+    fn forget_lines(&mut self, count: usize) {
+        self.output.drain(..count);
+        self.console.lines_dropped(count);
     }
 
     fn push_output(&mut self, stream: Stream, text: String) {
@@ -133,21 +182,60 @@ impl RunState {
             self.problems.push(problem);
             location
         });
-        let frame =
-            || own_frame(&text).or_else(|| crash_place(&text)).map(|(path, line, column)| Location { path: resolve_tool_path(&self.cwd, &path), line, column });
-        let location = location.or_else(frame);
+        let location = location.or_else(|| named_place(&text).map(|(path, line, column)| Location { path: resolve_tool_path(&self.cwd, &path), line, column }));
 
-        // CTest shows the output of a failed test behind its own line.
-        if let Some(result) = TestParser.feed(&text).filter(|result| self.tests.last() != Some(result)) {
-            self.tests.push(result);
+        if stream != Stream::Info {
+            self.tests.feed(&text);
         }
 
         if self.output.len() >= MAX_OUTPUT_LINES {
-            self.output.drain(..MAX_OUTPUT_LINES / 10);
+            self.forget_lines(MAX_OUTPUT_LINES / 10);
         }
 
         self.output.push(OutputLine { stream, text, location });
     }
+}
+
+impl Transcript for RunState {
+    fn terminal(&mut self) -> &mut Console {
+        &mut self.console
+    }
+
+    fn line_count(&self) -> usize {
+        self.output.len()
+    }
+
+    fn push_line(&mut self, text: String) {
+        self.push_output(Stream::Stdout, text);
+    }
+
+    fn mark(&mut self) {
+        self.known = Known { problems: self.problems.len(), parser: self.parser.clone() };
+        self.tests.hold();
+    }
+
+    fn take_back(&mut self, count: usize) {
+        self.tests.drop_held();
+
+        if count > 0 {
+            self.output.truncate(self.output.len().saturating_sub(count));
+            self.problems.truncate(self.known.problems);
+            self.parser = std::mem::take(&mut self.known.parser);
+        }
+    }
+}
+
+/// The place that an interpreter names in `text`. Java only gives the
+/// name of the file, in brackets, and not where it is.
+fn script_place(text: &str) -> Option<(String, usize, usize)> {
+    let frame = frame_in(text).filter(|frame| !text.contains(&format!("({}:", frame.path)) || frame.path.contains(['/', '\\']))?;
+    Some((frame.path, frame.line, frame.column))
+}
+
+/// The place a line names that is no error of a compiler: a stack frame,
+/// where a test failed, what a note is about. Path, line, column.
+pub(crate) fn named_place(text: &str) -> Option<(String, usize, usize)> {
+    own_frame(text).or_else(|| crash_place(text)).or_else(|| note_place(text)).or_else(|| script_place(text))
 }
 
 /// Makes a path printed by a tool absolute against its working directory.
@@ -166,7 +254,7 @@ pub fn resolve_tool_path(cwd: &str, path: &str) -> String {
 impl Ide {
     /// Detects run configurations of the workspace in the background.
     pub fn discover_run_configs(&mut self) {
-        let Some(workspace) = &self.workspace else {
+        let Some(workspace) = self.workspace.as_ref().filter(|_| self.is_trusted()) else {
             return;
         };
         let markers: Vec<String> = workspace.index.project_markers().iter().map(|path| path.to_string()).collect();
@@ -174,15 +262,15 @@ impl Ide {
         let (outbox, waker) = (self.run.outbox.clone(), self.waker.clone());
         let custom = crate::run_custom::Scope::BOTH.map(|scope| self.custom_configs_text(scope));
         let (root, options) = (workspace.root.clone(), self.build_options());
+        let search_path = self.services.system.env("PATH").unwrap_or_default();
 
         self.services.background.spawn(Box::new(move || {
             let [project, shared] = &custom;
-            let discovery = aide_runner::with_layers(discover(&markers, &options, host.as_ref(), fs.as_ref()), project.as_deref(), shared.as_deref(), &root);
+            let files = ProjectFiles { root: &root, markers: &markers, search_path: &search_path };
+            let found = discover(&files, &options, host.as_ref(), fs.as_ref());
+            let discovery = aide_runner::with_layers(found, project.as_deref(), shared.as_deref(), &root);
 
-            if let Ok(outbox) = outbox.lock() {
-                let _ = outbox.send(Message::Discovered(discovery));
-            }
-
+            let _ = outbox.send(Message::Discovered(discovery));
             waker();
         }));
     }
@@ -215,12 +303,12 @@ impl Ide {
         self.prepare_output_folder(&config);
         let run = &mut self.run;
         run.generation += 1;
-        run.output.clear();
+        run.clear_output();
         run.problems.clear();
-        run.tests.clear();
+        run.tests.begin(&config);
         run.last_exit = None;
 
-        if config.action == Action::Test && config.name != aide_runner::FAILED_TESTS {
+        if config.action == Action::Test && config.again.is_none() {
             run.tested = Some(config.clone());
         }
 
@@ -228,13 +316,11 @@ impl Ide {
         run.cwd = config.steps.first().and_then(|step| step.cwd.clone()).unwrap_or_default();
         let (outbox, waker, generation) = (run.outbox.clone(), self.waker.clone(), run.generation);
         let sink = Arc::new(move |event| {
-            if let Ok(outbox) = outbox.lock() {
-                let _ = outbox.send(Message::Event(generation, event));
-            }
-
+            let _ = outbox.send(Message::Event(generation, event));
             waker();
         });
-        run.session = Some(start_watched(&config, self.services.processes.clone(), sink, on_program));
+        let launch = Launch { on_program, terminal: self.run_terminal(&config) };
+        self.run.session = Some(start_as(&config, self.services.processes.clone(), sink, launch));
         self.set_status(format!("Running {}", config.name));
         self.run.running = Some(config);
         self.panels.entry("run".into()).or_default().detached = false;
@@ -244,8 +330,13 @@ impl Ide {
 
     /// The configuration that runs only the failed tests again.
     pub fn failed_tests_config(&self) -> Result<RunConfig, String> {
-        let tested = self.run.tested.as_ref().ok_or("no tests have run yet")?;
-        failed_config(tested, &self.run.tests, self.run.output.iter().map(|line| line.text.as_str()))
+        let failed = self.run.tests.failed();
+
+        if self.run.tested.is_some() && failed.is_empty() {
+            return Err("no test failed in the last run".to_string());
+        }
+
+        self.tests_config(failed)
     }
 
     pub fn stop_run(&mut self) {
@@ -254,18 +345,60 @@ impl Ide {
         }
     }
 
-    /// Applies messages from run and discovery threads.
+    /// Applies messages from run and discovery threads. A program that
+    /// writes without end leaves time for everything else.
     pub(crate) fn drain_run_events(&mut self) {
-        while let Ok(message) = self.run.inbox.try_recv() {
-            match message {
-                Message::Discovered(discovery) => self.apply_discovery(discovery),
-                Message::FlagsRead(result) => self.flags_read(result),
-                Message::Event(generation, _) if generation != self.run.generation => {}
-                Message::Event(_, RunEvent::Output { stream, line }) => self.run.push_output(stream, line),
-                Message::Event(_, RunEvent::Finished { code, stopped }) => self.finish_run(ExitInfo { code, stopped }),
-            }
+        self.take_turns(Self::take_next_message);
+        self.run.show_screen();
+    }
 
+    /// Repeats `step` while it finds something to do, but not for longer
+    /// than the window may be busy: the rest follows when it is woken
+    /// again. Returns whether nothing is left.
+    pub(crate) fn take_turns(&mut self, step: impl Fn(&mut Self) -> bool) -> bool {
+        let started = self.services.clock.now_ms();
+
+        while step(self) {
             self.request_redraw();
+
+            if self.services.clock.now_ms().saturating_sub(started) >= DRAIN_MS {
+                (self.waker)();
+                return false;
+            }
+        }
+
+        true
+    }
+
+    /// Takes a message, or a part of what the program wrote in its
+    /// terminal. False when nothing is left.
+    fn take_next_message(&mut self) -> bool {
+        match self.run.inbox.try_recv() {
+            Ok(message) => {
+                self.take_message(message);
+                true
+            }
+            Err(_) => self.run.take_written(),
+        }
+    }
+
+    fn take_message(&mut self, message: Message) {
+        match message {
+            Message::Discovered(discovery) => self.apply_discovery(discovery),
+            Message::FlagsRead(result) => self.flags_read(result),
+            Message::Event(generation, _) | Message::Opened(generation, ..) if generation != self.run.generation => {}
+            Message::Opened(_, (pty, size), written) => {
+                let session = self.term_over(pty, size, written);
+                self.run.console.open(session, 0);
+            }
+            Message::Event(_, RunEvent::Written) => drop(self.run.take_written()),
+            Message::TestFound(found) => self.test_found(found),
+            Message::Event(_, RunEvent::Output { stream, line }) => {
+                let package = aide_runner::go_package(&line).map(str::to_string);
+                self.run.push_output(stream, line);
+                package.into_iter().for_each(|package| self.place_in_package(&package));
+            }
+            Message::Event(_, RunEvent::Finished { code, stopped }) => self.finish_run(ExitInfo { code, stopped }),
         }
     }
 
@@ -278,15 +411,19 @@ impl Ide {
         if let Some(warning) = self.run.warnings.first() {
             self.set_status(warning.clone());
         }
+
+        self.go_on(true);
     }
 
-    fn finish_run(&mut self, exit: ExitInfo) {
+    fn finish_run(&mut self, mut exit: ExitInfo) {
         let Some(config) = self.run.running.take() else {
             return;
         };
+        exit.stopped |= self.run.close_terminal(exit.code);
         self.run.session = None;
         self.run.last_exit = Some(exit);
         self.judge_test(&config, exit);
+        self.run.tests.finish(exit.code == Some(0) && !exit.stopped);
         let verdict = match exit {
             ExitInfo { stopped: true, .. } => "stopped".to_string(),
             ExitInfo { code: Some(0), .. } => "finished".to_string(),
@@ -295,7 +432,13 @@ impl Ide {
         };
         let text = format!("Process {verdict}");
         self.run.output.push(OutputLine { stream: Stream::Info, text, location: None });
-        self.set_status(format!("{} {verdict}; {} problems", config.name, self.run.problems.len()));
+        let counts = self.run.tests.latest_counts().text();
+        let results = if counts.is_empty() { count_of(self.run.problems.len(), "problem", "s") } else { counts };
+        self.set_status(format!("{} {verdict}; {results}", config.name));
+
+        if config.action == Action::Test {
+            self.show_first_failure();
+        }
 
         if config.toolchain == Toolchain::CMake {
             self.discover_run_configs();
@@ -312,9 +455,8 @@ impl Ide {
         let started = config.steps.last().map(|step| format!("> {}", step.display()));
         let has_run = self.run.output.iter().any(|line| line.stream == Stream::Info && Some(&line.text) == started.as_ref());
 
-        if one && has_run && !exit.stopped && self.run.tests.is_empty() {
-            let outcome = if exit.code == Some(0) { TestOutcome::Passed } else { TestOutcome::Failed };
-            self.run.tests.push(TestResult { name: config.name.clone(), outcome });
+        if one && has_run && !exit.stopped && self.run.tests.latest().next().is_none() {
+            self.run.tests.judge(&config.name, if exit.code == Some(0) { TestOutcome::Passed } else { TestOutcome::Failed });
         }
     }
 
@@ -327,9 +469,13 @@ impl Ide {
         self.run.configs.iter().find(in_project).or_else(|| self.run.first(action)).cloned()
     }
 
-    /// Single-file configuration built with the first compiler installed.
+    /// What runs one file: the command of the settings, a compiler (the
+    /// first one installed), or the interpreter of its language.
     pub(crate) fn single_config(&self, path: &str) -> Option<RunConfig> {
-        let config = single_file_config(path)?;
+        let command = self.settings.run_command(path);
+        let Some(config) = single_file_config(path).filter(|_| command.is_none()) else {
+            return self.programs(path).around(|around| script_config(path, command, around));
+        };
         let config = aide_runner::with_installed_compiler(config, |name| self.services.processes.find_program(name).is_some());
         Some(self.with_checks(config))
     }
@@ -384,19 +530,34 @@ impl Ide {
     pub fn open_location(&mut self, location: &Location) -> Result<(), crate::IdeError> {
         self.leave_place();
         let index = self.open_file(&location.path)?;
+        self.caret_to(index, location);
+        Ok(())
+    }
 
-        if let Some((document, view)) = self.editors.pair_mut(index) {
+    /// The same, in the tab that the next file looked at takes over when
+    /// the settings ask for one.
+    pub(crate) fn show_place(&mut self, location: &Location) -> Result<(), crate::IdeError> {
+        self.leave_place();
+        let index = self.preview_file(&location.path)?;
+        self.caret_to(index, location);
+        // Nothing may cover it, though the keyboard stays where it was.
+        self.agent.page.shown = false;
+        self.editors.compare.shown = false;
+        self.profile.page.shown = false;
+        Ok(())
+    }
+
+    fn caret_to(&mut self, tab: usize, location: &Location) {
+        if let Some((document, view)) = self.editors.pair_mut(tab) {
             let position = crate::commands::Position { line: location.line, column: location.column };
             view.selections = SelectionSet::single(Selection::cursor(position.to_offset(document.rope())));
             view.center_cursor(document.rope());
         }
-
-        Ok(())
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::services::test_services_with;
     use aide_process::{MockProcessHost, MockRun};
@@ -405,7 +566,7 @@ mod tests {
     const METADATA: &str =
         r#"{"packages":[{"name":"app","targets":[{"kind":["bin"],"name":"app","src_path":"/w/src/main.rs"}]}],"target_directory":"/w/target"}"#;
 
-    fn ide(host: MockProcessHost) -> Ide {
+    pub(crate) fn ide(host: MockProcessHost) -> Ide {
         let fs = MemoryFs::new().with_file("/w/Cargo.toml", "").with_file("/w/src/main.rs", "fn main() {}\n").with_file("/x/solo.c", "int main() {}\n");
         let mut ide = Ide::new(test_services_with(fs, host.on("cargo metadata", MockRun::ok(METADATA))));
         ide.open_folder("/w").unwrap();
@@ -413,7 +574,7 @@ mod tests {
         ide
     }
 
-    fn run_to_end(ide: &mut Ide) {
+    pub(crate) fn run_to_end(ide: &mut Ide) {
         for _ in 0..2000 {
             ide.tick();
 

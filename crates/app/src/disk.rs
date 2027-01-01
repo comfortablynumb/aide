@@ -113,6 +113,7 @@ impl Ide {
     /// Looks at the open files and at the project every now and then.
     pub(crate) fn watch_disk(&mut self) {
         self.watch_tree();
+        self.followed_tick();
 
         if self.services.clock.now_ms().saturating_sub(self.editors.disk.checked_ms) >= CHECK_EVERY_MS {
             self.check_disk();
@@ -151,6 +152,10 @@ impl Ide {
 
         if disk != current && self.apply_edits_to_tab(index, vec![Edit::new(0, end, &disk)]).is_err() {
             return false;
+        }
+
+        if disk != current {
+            self.check_when_calm();
         }
 
         if let Some((document, _)) = self.editors.pair_mut(index) {

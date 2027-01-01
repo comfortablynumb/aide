@@ -1,4 +1,6 @@
+use crate::menu_entry::AppMenu;
 use crate::services::{as_text, Clipboard, Pick, Services, System};
+use aide_process::{Gate, GatedHost, RealProcessHost};
 use aide_text::SystemClock;
 use aide_workspace::{normalize_path, IgnoreScanner, RealFs};
 use std::sync::Arc;
@@ -54,6 +56,10 @@ impl RealSystem {
 }
 
 impl System for RealSystem {
+    fn holds_programs(&self) -> bool {
+        cfg!(windows)
+    }
+
     fn memory_bytes(&self) -> Option<u64> {
         memory_bytes()
     }
@@ -107,6 +113,14 @@ impl System for RealSystem {
         open_url(url)
     }
 
+    fn notify(&self, news: &crate::news::News, opened: crate::news::Opened) {
+        crate::news::platform::show(news, opened);
+    }
+
+    fn withdraw_news(&self) {
+        crate::news::platform::withdraw();
+    }
+
     fn show_in_folder(&self, path: &str) -> Result<(), String> {
         crate::reveal::show(path)
     }
@@ -121,6 +135,19 @@ impl System for RealSystem {
 
     fn lists_projects(&self) -> bool {
         cfg!(any(windows, target_os = "macos"))
+    }
+
+    fn app_menu(&self) -> AppMenu {
+        match (cfg!(windows), cfg!(target_os = "macos")) {
+            (true, _) => AppMenu::Start,
+            (_, true) => AppMenu::Bundles,
+            _ => AppMenu::Desktop,
+        }
+    }
+
+    #[cfg(windows)]
+    fn save_shortcut(&self, file: &str, program: &str) -> Result<(), String> {
+        crate::shortcut_win::save(file, program)
     }
 
     #[cfg(target_os = "macos")]
@@ -277,12 +304,15 @@ pub fn group_instances() {}
 
 /// Services backed by the real file system, clock and clipboard.
 pub fn real_services(clipboard: Box<dyn Clipboard>) -> Services {
+    let gate = Arc::new(Gate::default());
+    gate.set_open(true);
     Services {
         fs: Arc::new(RealFs),
         scanner: Arc::new(IgnoreScanner),
         clipboard,
         clock: Arc::new(SystemClock),
-        processes: Arc::new(aide_process::RealProcessHost),
+        processes: Arc::new(GatedHost::new(Arc::new(RealProcessHost), gate.clone())),
+        gate,
         background: Arc::new(crate::services::ThreadBackground),
         system: Arc::new(RealSystem::new()),
         user_dir: user_dir(),

@@ -2,10 +2,13 @@
 
 use super::{GitPane, GitRects, GitTab};
 use crate::ide::{Focus, Ide};
+use crate::panels::PanelLine;
 use crate::target::Target;
 use crate::util::{reveal, rows_in};
+use crate::vcs::GitView;
 use aide_ui::Rect;
 use aide_vcs::{change_tree, paths_of, ChangeNode, ChangeRow, Check, FileState, StatusEntry};
+use std::borrow::Cow;
 
 impl Ide {
     /// The files the window lists, and the folder their paths start at:
@@ -72,6 +75,26 @@ impl Ide {
         ui.stale = true;
     }
 
+    /// The text on the right, where that is no diff: the commit, the log
+    /// of a check, or what git printed.
+    pub(crate) fn git_text(&self) -> Cow<'_, [PanelLine]> {
+        match (self.vcs.ui.tab, &self.vcs.view) {
+            (GitTab::Changes | GitTab::Agent, _) => Cow::Borrowed(&[]),
+            (GitTab::Log, _) => Cow::Borrowed(&self.vcs.ui.log.lines),
+            (GitTab::GitHub, _) => self.github_lines(),
+            (GitTab::Output, GitView::Text(lines)) => Cow::Borrowed(lines),
+            (GitTab::Output, GitView::Changes) => Cow::Owned(self.git_lines()),
+        }
+    }
+
+    /// The text of `tab` is another one: rows selected in it are not any
+    /// more.
+    pub(crate) fn leave_git_text(&mut self, tab: GitTab) {
+        if self.vcs.ui.tab == tab {
+            self.drop_panel_selection("git");
+        }
+    }
+
     /// Rows of the list on the left, and lines on the right.
     pub(crate) fn git_lengths(&self) -> (usize, usize) {
         let ui = &self.vcs.ui;
@@ -79,7 +102,17 @@ impl Ide {
         match ui.tab {
             GitTab::Changes | GitTab::Agent => (self.git_rows().len(), ui.diff.len()),
             GitTab::Log => (self.git_commit_count(), ui.log.lines.len()),
-            GitTab::Output => (0, self.git_lines().len()),
+            GitTab::GitHub => (self.github_rows().len(), self.git_text().len()),
+            GitTab::Output => (0, self.git_text().len()),
+        }
+    }
+
+    /// Whether the window has a list on the left.
+    fn has_git_list(&self) -> bool {
+        match self.vcs.ui.tab {
+            GitTab::Output => false,
+            GitTab::GitHub => self.github_has_list(),
+            GitTab::Changes | GitTab::Agent | GitTab::Log => true,
         }
     }
 
@@ -87,8 +120,9 @@ impl Ide {
     /// when that is out of date, and fits the scrolling.
     pub(crate) fn layout_git(&mut self, body: Rect) {
         let (row, line) = (self.metrics.row, self.metrics.line);
+        let listed = self.has_git_list();
         let ui = &mut self.vcs.ui;
-        ui.rects = GitRects::new(body, ui.share, row, ui.tab);
+        ui.rects = GitRects::new(body, listed.then_some(ui.share), row, ui.tab);
 
         if ui.tab == GitTab::Changes {
             ui.rects.place_message(&ui.message, (line, self.metrics.cell));
@@ -106,9 +140,12 @@ impl Ide {
         ui.tab = tab;
         ui.content_scroll = 0;
         ui.list_scroll = 0;
+        self.drop_panel_selection("git");
 
-        if tab.has_diff() {
-            self.keep_git_selection();
+        match tab {
+            GitTab::Changes | GitTab::Agent => self.keep_git_selection(),
+            GitTab::GitHub => self.show_github_log(),
+            GitTab::Log | GitTab::Output => {}
         }
 
         self.focus_git(GitPane::List);
@@ -229,6 +266,7 @@ impl Ide {
         if *selected != index {
             *selected = index;
             ui.content_scroll = 0;
+            self.drop_panel_selection("git");
             self.load_git_commit();
         }
     }
@@ -263,6 +301,7 @@ impl Ide {
                 self.status_of(done);
             }
             Some(Target::GitCommitRow(index)) => self.select_git_commit(*index),
+            Some(Target::GitHubRow(index)) => self.click_github_row(*index, clicks),
             Some(Target::GitMessage) => {
                 self.focus_git(GitPane::List);
                 self.vcs.ui.typing = true;
@@ -285,11 +324,24 @@ impl Ide {
         }
     }
 
+    /// Scrolls the text on the right so far that a line of it is in view.
+    pub(crate) fn reveal_git_line(&mut self, line: usize) {
+        let visible = rows_in(self.vcs.ui.rects.content, self.metrics.line);
+        let ui = &mut self.vcs.ui;
+        ui.content_scroll = reveal(ui.content_scroll, line, visible);
+    }
+
     /// The wheel over a part of the window scrolls the half it is in.
     pub(crate) fn scroll_git_at(&mut self, target: &Target, delta: isize) {
         let list = matches!(
             target,
-            Target::GitRow(_) | Target::GitArrow(_) | Target::GitCheck(_) | Target::GitCommitRow(_) | Target::GitPlanStep(_) | Target::GitMessage
+            Target::GitRow(_)
+                | Target::GitArrow(_)
+                | Target::GitCheck(_)
+                | Target::GitCommitRow(_)
+                | Target::GitPlanStep(_)
+                | Target::GitHubRow(_)
+                | Target::GitMessage
         );
         let pane = if list || *target == Target::GitPane(GitPane::List) { GitPane::List } else { GitPane::Content };
         self.scroll_git(pane, delta);

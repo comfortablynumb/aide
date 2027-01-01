@@ -4,8 +4,10 @@
 //! movement, colours, erasing, scrolling regions, the alternate screen
 //! and the questions programs ask the terminal.
 
+use crate::call::message_of;
 use crate::cell::{char_width, Cell, Color, Style};
 use crate::grid::{Erase, Grid};
+use crate::lines::{goes_on, join, Line, Shown, MAX_JOINED};
 use std::collections::VecDeque;
 use vte::{Params, Perform};
 
@@ -33,6 +35,8 @@ struct State {
     cursor_shown: bool,
     autowrap: bool,
     title: String,
+    /// The program called its user, with this message.
+    call: Option<String>,
     /// What the terminal answers the program, to be written to it.
     replies: Vec<u8>,
     /// The terminal's own text and background colours, told to programs
@@ -284,13 +288,16 @@ impl Perform for State {
             return;
         }
 
-        let (cell, wrap) = (Cell { ch: c, style: self.style }, self.autowrap);
+        let (cell, wrap) = (Cell::new(c, self.style), self.autowrap);
         let gone = self.grid().put(cell, width, wrap);
         self.keep(gone);
     }
 
     fn execute(&mut self, byte: u8) {
         match byte {
+            0x07 => {
+                self.call.get_or_insert_default();
+            }
             0x08 => self.grid().move_by(0, -1),
             b'\t' => self.grid().tab(),
             b'\n' | 0x0b | 0x0c => self.line_feed(),
@@ -356,7 +363,7 @@ impl Perform for State {
         match params {
             [b"0" | b"2", title, ..] => self.title = String::from_utf8_lossy(title).into_owned(),
             [code, b"?", ..] => self.answer_color(code),
-            _ => {}
+            _ => self.call = message_of(params).or(self.call.take()),
         }
     }
 }
@@ -383,6 +390,7 @@ impl Screen {
             cursor_shown: true,
             autowrap: true,
             title: String::new(),
+            call: None,
             replies: Vec::new(),
             colors: [(0xbc, 0xbe, 0xc4), (0x1e, 0x1f, 0x22)],
         };
@@ -458,9 +466,36 @@ impl Screen {
         &self.state.title
     }
 
+    /// Whether the program called its user since this was asked last, and
+    /// what it said: nothing when it only rang the bell.
+    pub fn take_call(&mut self) -> Option<String> {
+        self.state.call.take()
+    }
+
     /// Whether the program draws on the alternate screen.
     pub fn is_alternate(&self) -> bool {
         self.state.on_alt
+    }
+
+    /// Takes the lines that have scrolled off the main screen out of the
+    /// history. A line that ends on the screen stays until it is off it.
+    pub fn take_finished(&mut self) -> Vec<Line> {
+        let history = &mut self.state.history;
+        let open = history.iter().rev().take(MAX_JOINED).take_while(|row| goes_on(row)).count();
+        let open = if open == MAX_JOINED { 0 } else { open };
+        let rows: Vec<Vec<Cell>> = history.drain(..history.len() - open).collect();
+        join(rows.iter().map(Vec::as_slice), None).lines
+    }
+
+    /// The lines on the screen down to the last one with text or the
+    /// cursor, the first with what has scrolled off of it.
+    pub fn shown(&self) -> Shown {
+        let (grid, cursor) = (self.grid(), self.cursor());
+        let written = grid.lines.iter().rposition(|row| row.iter().any(|cell| cell.ch != ' ')).map_or(0, |last| last + 1);
+        let rows = written.max(cursor.map_or(0, |(row, _)| row + 1));
+        let above = self.history_len();
+        let history = self.state.history.iter().take(above).map(Vec::as_slice);
+        join(history.chain(grid.lines[..rows].iter().map(Vec::as_slice)), cursor.map(|(row, column)| (above + row, column)))
     }
 
     /// The text on screen, a line each, without the spaces at their end.

@@ -6,7 +6,7 @@ mod surround;
 use crate::ide::Ide;
 use crate::popup::{PopupAction, PopupItem};
 use aide_editor::{EditorAction, Snippet};
-use aide_lsp::CompletionItem;
+use aide_lsp::{CompletionItem, Inserts};
 use aide_text::RopeExt;
 use serde::Deserialize;
 use std::cell::OnceCell;
@@ -123,6 +123,7 @@ impl Ide {
     /// The snippets of the active file as completion items.
     pub(crate) fn snippet_completions(&self) -> Vec<CompletionItem> {
         let item = |(name, entry): (&String, &Entry)| CompletionItem {
+            inserts: Inserts::Snippet,
             label: name.clone(),
             detail: entry.description.clone(),
             kind: "snippet",
@@ -169,6 +170,13 @@ impl Ide {
             "CLIPBOARD" => clipboard.to_string(),
             _ => return None,
         })
+    }
+
+    /// Puts text with places to fill in at the carets, written as in a
+    /// snippet, in place of the `typed` characters before each.
+    pub(crate) fn insert_template(&mut self, body: &str, typed: usize) {
+        let snippet = Snippet::parse(body, &|variable| self.snippet_variable(variable, ""));
+        self.edit(EditorAction::InsertSnippet { snippet, typed });
     }
 
     /// Puts the snippet `name` at the carets, in place of the `typed`

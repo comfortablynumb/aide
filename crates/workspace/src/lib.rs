@@ -13,6 +13,7 @@ mod language;
 mod paths;
 mod scan;
 mod settings;
+mod touched;
 mod trash;
 mod watch;
 
@@ -25,8 +26,11 @@ pub use fuzzy::{fuzzy_score, FuzzyMatch};
 pub use indent::{detect_indent, Indent};
 pub use index::{FileIndex, FileMatch, Paths};
 pub use language::{IndentStyle, LanguageConfig, LanguageRegistry};
-pub use paths::{extension_of, file_name_of, glob_match, is_markdown, normalize_path, parent_of, relative_to};
-pub use scan::{IgnoreScanner, ScanEntry, WorkspaceScanner, PROJECT_MARKERS};
-pub use settings::{AgentSettings, CodeFont, DebugSettings, EditorSettings, SettingsFile, SettingsLayers, SettingsPatch, SqlSettings, TerminalSettings};
+pub use paths::{extension_of, file_name_of, glob_match, is_inside, is_markdown, normalize_path, parent_of, relative_to};
+pub use scan::{is_project_marker, IgnoreScanner, ScanEntry, WorkspaceScanner, PROJECT_MARKERS};
+pub use settings::{
+    AgentSettings, CodeFont, DebugSettings, EditorSettings, ServerSettings, SettingsFile, SettingsLayers, SettingsPatch, SqlSettings, TerminalSettings,
+};
+pub use touched::{is_of_kind, Touched};
 pub use trash::TRASH_NAME;
-pub use watch::{Disk, FolderWatch, Look};
+pub use watch::{Disk, FolderWatch, KnownProject, Look};

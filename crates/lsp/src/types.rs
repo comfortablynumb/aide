@@ -49,15 +49,54 @@ pub struct TextEdit {
     pub text: String,
 }
 
+/// What becomes of a file besides the edits to its text.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fate {
+    #[default]
+    Stays,
+    /// It is made; the edits are its text.
+    IsNew,
+    /// It is deleted.
+    Goes,
+    /// It gets another path.
+    MovesTo(String),
+}
+
 /// Edits to one file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 pub struct FileEdits {
     pub path: String,
     pub edits: Vec<TextEdit>,
+    pub fate: Fate,
+}
+
+impl FileEdits {
+    pub fn new(path: impl Into<String>, edits: Vec<TextEdit>) -> Self {
+        Self { path: path.into(), edits, fate: Fate::Stays }
+    }
+
+    /// Whether nothing happens to the file.
+    pub fn is_empty(&self) -> bool {
+        self.edits.is_empty() && self.fate == Fate::Stays
+    }
+}
+
+/// What taking a completion puts into the text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Inserts {
+    #[default]
+    Text,
+    /// Text with places to fill in, as the server wrote it.
+    Template,
+    /// The editor's own snippet with the name of the item.
+    Snippet,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CompletionItem {
+    #[serde(skip)]
+    pub inserts: Inserts,
     pub label: String,
     /// Short type or signature shown next to the label.
     pub detail: String,

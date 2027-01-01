@@ -6,25 +6,27 @@ mod compare;
 mod conflicts;
 mod debug;
 mod debug_low;
-mod disk_bar;
 mod drag;
 mod editor;
 mod form;
 mod git;
 mod git_diff;
 mod git_log;
+mod github;
 mod gutter;
 mod highlights;
 mod icons;
 mod markdown;
 mod menu;
 mod merge;
+mod notice_bar;
 mod outline;
 mod painter;
 mod panel;
 mod pictures;
 mod popup;
 mod prefs;
+mod preview;
 mod profile;
 mod scrollbar;
 mod search;
@@ -33,6 +35,7 @@ mod shell_tabs;
 mod shortcuts;
 mod tabs;
 mod term;
+mod test_list;
 mod text_field;
 mod tooltip;
 mod tree;
@@ -69,11 +72,8 @@ impl Ide {
     fn paint_scene(&mut self) {
         let measurer = self.measurer.clone();
         self.metrics = Metrics::new(self.code_size(), measurer.as_ref());
-        let window = Rect::new(0.0, 0.0, self.size.x, self.size.y);
-        self.geometry.dock = self.dock.compute(window);
         let mut laps = self.laps();
-        self.layout_editor();
-        self.layout_panel();
+        self.lay_out();
         // Another file may be shown now, or another part of it.
         self.refresh_link();
         laps.lap("paint.layout");
@@ -93,6 +93,7 @@ impl Ide {
         tabs::paint(self, &mut painter);
 
         self.paint_center(&mut painter);
+        notice_bar::paint_trust(self, &mut painter);
         laps.lap("paint.editor");
         painter.scene.set_layer(self.side_layer(aide_ui::DockSide::Bottom));
         panel::paint(self, &mut painter);
@@ -125,7 +126,7 @@ impl Ide {
             _ => editor::paint(self, painter),
         }
 
-        disk_bar::paint(self, painter);
+        notice_bar::paint_disk(self, painter);
         conflicts::paint_bar(self, painter);
         outline::paint_bar(self, painter);
     }
@@ -187,6 +188,14 @@ impl Ide {
         self.swap_dialog();
     }
 
+    /// Gives every window its place. Also done before a program starts in
+    /// one that was not painted yet, which so has its size from the start.
+    pub(crate) fn lay_out(&mut self) {
+        self.geometry.dock = self.dock.compute(Rect::new(0.0, 0.0, self.size.x, self.size.y));
+        self.layout_editor();
+        self.layout_panel();
+    }
+
     /// Keeps the bottom panel scrolled to its end unless the user scrolled up.
     fn layout_panel(&mut self) {
         let side = aide_ui::DockSide::Bottom;
@@ -202,11 +211,16 @@ impl Ide {
             return self.layout_git(panel::body_of(panel));
         }
 
-        if active == "terminal" {
-            self.layout_shell(panel::body_of(panel));
+        match active.as_str() {
+            "terminal" => self.layout_shell(panel::body_of(panel)),
+            "run" => {
+                let output = self.layout_tests(panel::body_of(panel));
+                self.run.console.lay_out(output, (self.metrics.line, self.metrics.cell));
+            }
+            _ => {}
         }
 
-        let visible = panel::visible_rows(panel::list_part(panel, &active), self.metrics.line);
+        let visible = panel::visible_rows(panel::list_part(self, panel, &active), self.metrics.line);
         let end = self.panel_len(&active).saturating_sub(visible);
         let follows = matches!(active.as_str(), "run" | "terminal");
         let state = self.panels.entry(active).or_default();
@@ -231,6 +245,7 @@ impl Ide {
     fn layout_editor(&mut self) {
         let mut area = self.geometry.dock.center;
         area.take_top(TAB_BAR_HEIGHT);
+        self.geometry.trust_bar = self.os.trust.untrusted.is_some().then(|| area.take_top(crate::disk::BAR_HEIGHT));
         self.sync_agent_page();
         self.layout_agent(area);
         self.layout_compare(area);

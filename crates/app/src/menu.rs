@@ -126,24 +126,28 @@ const WATCH_MENU: [(&str, &str, bool); 6] = [
     ("Evaluate Expression...", "debug.evaluate_expression", false),
 ];
 /// Only offered for what git does not know.
+const RESOLVE: &str = "agent.resolve_conflict";
 const IGNORE: &str = "vcs.ignore_selected";
 /// What the right button offers on a row of the Git tool window's tree;
 /// the commands act on the selected row.
-const CHANGE_MENU: [(&str, &str, bool); 7] = [
+const CHANGE_MENU: [(&str, &str, bool); 9] = [
     ("Jump to Source", "vcs.open_change", false),
+    ("Resolve Conflict with Agent", RESOLVE, false),
     ("Stage or Unstage", "vcs.toggle_staged", true),
     ("Add to .gitignore", IGNORE, false),
     ("Rollback...", "vcs.rollback_prompt", false),
     ("Show History", "vcs.show_history", true),
     ("Annotate", "vcs.annotate", false),
+    ("Ask Agent...", "agent.ask", true),
     ("Refresh", "vcs.refresh", true),
 ];
 
 /// The same for the files the agent changed.
-const AGENT_CHANGE_MENU: [(&str, &str, bool); 4] = [
+const AGENT_CHANGE_MENU: [(&str, &str, bool); 5] = [
     ("Jump to Source", "vcs.open_change", false),
     ("Keep", "agent.keep_changes", true),
     ("Undo...", "agent.undo_changes_prompt", false),
+    ("Ask Agent...", "agent.ask", true),
     ("Refresh", "agent.refresh_changes", true),
 ];
 
@@ -158,12 +162,13 @@ const WORKTREE_MENU: [(&str, &str, bool); 5] = [
 
 /// What the right button offers on a commit, and on one of the plan of an
 /// interactive rebase.
-const COMMIT_MENU: [(&str, &str, bool); 7] = [
+const COMMIT_MENU: [(&str, &str, bool); 8] = [
     ("Cherry-Pick", "vcs.cherry_pick", false),
     ("Revert Commit", "vcs.revert", false),
     ("New Branch from Here...", "vcs.branch_from_commit", true),
     ("New Tag Here...", "vcs.new_tag", false),
     ("Interactive Rebase from Here...", "vcs.rebase_plan", false),
+    ("Ask Agent...", "agent.ask", true),
     ("Copy Hash", "vcs.copy_hash", true),
     ("Refresh", "vcs.refresh", false),
 ];
@@ -216,9 +221,23 @@ const EDITOR_MENU: [(&str, &str, bool); 22] = [
 /// Over the rows of a tool window, and over the agent's terminal.
 const PANEL_MENU: [(&str, &str, bool); 3] =
     [("Copy", "panel.copy", false), ("Select All", "panel.select_all", false), ("Jump to Source", "panel.activate", true)];
+/// What the right button offers on a test, or on what several are in.
+const TEST_MENU: [(&str, &str, bool); 6] = [
+    ("Run Again", "test.run_selected", false),
+    ("Run Failed Tests", "run.failed_tests", false),
+    ("Go to Test", "test.open_selected", true),
+    ("Go to Failure", "test.open_failure", false),
+    ("Copy Name", "test.copy_name", true),
+    ("Show Failed Only", "test.toggle_failed_only", false),
+];
+/// What the right button offers in the GitHub tab.
+const GITHUB_MENU: [(&str, &str, bool); 3] =
+    [("Open on GitHub", "github.open", false), ("Re-run Failed Checks", "github.rerun_failed", false), ("Refresh", "github.refresh", false)];
 const MARKDOWN_MENU: [(&str, &str, bool); 3] =
     [("Copy", "markdown.copy", false), ("Select All", "markdown.select_all", false), ("Show Source", "markdown.toggle_preview", true)];
 const TERMINAL_MENU: [(&str, &str, bool); 2] = [("Copy", "agent.copy_selection", false), ("Paste", "agent.paste", false)];
+const PROGRAM_MENU: [(&str, &str, bool); 2] = [("Copy", "run.copy_selection", false), ("Paste", "run.paste", false)];
+const DEBUGGED_MENU: [(&str, &str, bool); 2] = [("Copy", "debug.copy_selection", false), ("Paste", "debug.paste", false)];
 const SHELL_MENU: [(&str, &str, bool); 4] = [
     ("Copy", "terminal.copy_selection", false),
     ("Paste", "terminal.paste", false),
@@ -326,7 +345,13 @@ impl Ide {
     /// is selected unless it is among the selected ones.
     pub(crate) fn open_panel_menu(&mut self, origin: Point, (window, row): (String, Option<usize>)) {
         self.focus = Focus::Panel(window.clone());
-        let question = crate::ask::window_question(&window);
+
+        if window == "git" {
+            self.focus_git(crate::git::GitPane::Content);
+        }
+
+        let question = self.window_question(&window);
+        let paste = (window == "run" && self.run.console.session.is_some()).then_some(("Paste", "run.paste", false));
         let state = self.panels.entry(window).or_default();
 
         if let Some(row) = row.filter(|row| !state.selection().is_some_and(|rows| rows.contains(row))) {
@@ -334,7 +359,23 @@ impl Ide {
         }
 
         let question = question.map(|(label, command)| (label, command, true));
-        self.open_menu(origin, &PANEL_MENU.into_iter().chain(question).collect::<Vec<_>>());
+        self.open_menu(origin, &PANEL_MENU.into_iter().chain(paste).chain(question).collect::<Vec<_>>());
+    }
+
+    /// The menu of a row of the list of tests, which is selected.
+    pub(crate) fn open_test_menu(&mut self, origin: Point, index: usize) {
+        self.focus_tests();
+        self.select_test_row(index);
+        let test = self.selected_test();
+        let fails = test.is_some_and(|at| self.failure_place(at).is_some());
+        let fits = |command: &str| match command {
+            "test.open_selected" => test.is_some(),
+            "test.open_failure" => fails,
+            "run.failed_tests" => self.run.failed_tests() > 0,
+            _ => true,
+        };
+        let rows: Vec<_> = TEST_MENU.iter().filter(|(_, command, _)| fits(command)).copied().collect();
+        self.open_menu(origin, &rows);
     }
 
     /// Opens the menu of a line number (`line` is 1-based); the caret goes
@@ -365,7 +406,13 @@ impl Ide {
 
     pub(crate) fn open_terminal_menu(&mut self, origin: Point, place: TermPlace) {
         self.focus = Focus::Panel(place.window().to_string());
-        self.open_menu(origin, if place == TermPlace::Agent { &TERMINAL_MENU } else { &SHELL_MENU });
+        let menu: &[_] = match place {
+            TermPlace::Agent => &TERMINAL_MENU,
+            TermPlace::Shell => &SHELL_MENU,
+            TermPlace::Run => &PROGRAM_MENU,
+            TermPlace::Debug => &DEBUGGED_MENU,
+        };
+        self.open_menu(origin, menu);
     }
 
     fn open_menu(&mut self, origin: Point, rows: &[(&'static str, &'static str, bool)]) {
@@ -383,8 +430,9 @@ impl Ide {
                 return self.open_menu(origin, &AGENT_CHANGE_MENU);
             }
 
-            let ignorable = crate::git::unversioned_path(row).is_some();
-            let rows: Vec<_> = CHANGE_MENU.iter().filter(|(_, command, _)| ignorable || *command != IGNORE).copied().collect();
+            let (ignorable, conflicts) = (crate::git::unversioned_path(row).is_some(), !self.selected_in_conflict().is_empty());
+            let fits = |command: &str| (ignorable || command != IGNORE) && (conflicts || command != RESOLVE);
+            let rows: Vec<_> = CHANGE_MENU.iter().filter(|(_, command, _)| fits(command)).copied().collect();
             self.menu = Some(ContextMenu::new(origin, &rows));
             self.request_redraw();
         }
@@ -393,6 +441,14 @@ impl Ide {
     /// Opens the menu of the worktree of the agent in front.
     pub(crate) fn open_worktree_menu(&mut self, origin: Point) {
         self.open_menu(origin, &WORKTREE_MENU);
+    }
+
+    /// Opens the menu of a row of the GitHub tab, which becomes the
+    /// selected one.
+    pub(crate) fn open_github_menu(&mut self, origin: Point, index: usize) {
+        self.select_github_row(index);
+        let question = self.window_question("git").map(|(label, command)| (label, command, true));
+        self.open_menu(origin, &GITHUB_MENU.into_iter().chain(question).collect::<Vec<_>>());
     }
 
     /// Opens the menu of a commit, which becomes the selected one.

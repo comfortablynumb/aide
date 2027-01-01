@@ -14,6 +14,7 @@ mod remedy;
 mod rows;
 mod shift;
 mod store;
+mod terminal;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod tree;
@@ -28,14 +29,17 @@ pub use offer::{Offer, OfferInfo};
 pub use remedy::Remedy;
 pub use rows::{frame_place, row_text, short_frame_name, RowText};
 pub(crate) use shift::shift_line;
+pub(crate) use terminal::Way;
 pub use tree::TreeKind;
 pub use ui::{DebugPane, DebugRects, DebugUi, DebugView, TreeLine};
 
+use crate::console::Console;
 use crate::ide::Ide;
 use crate::run::Location;
 use aide_dap::{DapOutbox, DebugSession, Frame, LaunchSpec, Phase, SourceBreakpoint, StepKind, Thread, Variable, VerifiedBreakpoint};
-use aide_process::{JsonStream, StreamEvent};
+use aide_process::{JsonStream, StreamEvent, StreamSink};
 use aide_runner::RunConfig;
+use aide_workspace::parent_of;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -63,6 +67,16 @@ struct Active {
     /// Program name of the adapter, and whether it has said anything yet.
     adapter: String,
     answered: bool,
+    /// How the program got its terminal, if it has one.
+    way: Option<Way>,
+    /// The program waits for the debugger, which stops it once.
+    held: bool,
+}
+
+/// What a session is about.
+pub(crate) struct Debuggee {
+    pub name: String,
+    pub way: Option<Way>,
 }
 
 /// LLDB's adapter on Windows dies of the words "Watchpoint hit", which
@@ -70,7 +84,7 @@ struct Active {
 const LLDB_QUIET: &str = "?script import os; lldb.debugger.SetOutputFileHandle(open(os.devnull, 'w'), True)";
 
 fn init_commands(adapter: &adapter::Adapter) -> Vec<String> {
-    (cfg!(windows) && adapter.id.starts_with("lldb")).then(|| LLDB_QUIET.to_string()).into_iter().collect()
+    (cfg!(windows) && adapter.is_lldb()).then(|| LLDB_QUIET.to_string()).into_iter().collect()
 }
 
 /// What the adapter should launch. Delve gets the package directory and
@@ -91,15 +105,18 @@ fn launch_spec(adapter: &adapter::Adapter, config: &RunConfig) -> LaunchSpec {
         cwd: step.cwd,
         env: step.env,
         mode,
-        attach: None,
         init_commands: init_commands(adapter),
+        ..LaunchSpec::default()
     }
 }
 
 /// Folder to start the adapter in. Delve builds the package itself and
-/// runs `go build` in its own working folder, which must be inside the module.
+/// runs `go build` in its own working folder, which must be inside the
+/// module. What it builds is that folder, or one file in it.
 fn adapter_folder(launch: &LaunchSpec) -> Option<String> {
-    (launch.mode.as_deref() == Some("debug")).then(|| launch.program.clone())
+    let built = launch.program.as_str();
+    let folder = if built.ends_with(".go") { parent_of(built).unwrap_or(built) } else { built };
+    (launch.mode.as_deref() == Some("debug")).then(|| folder.to_string())
 }
 
 /// Why and where the program is paused.
@@ -178,7 +195,12 @@ pub struct DebugState {
     /// Values of the selected frame's variables, shown after their lines.
     pub inline: Vec<InlineValue>,
     pub ui: DebugUi,
+    /// What the program wrote, and messages of the debugger.
     pub console: Vec<String>,
+    /// The terminal the program runs in.
+    pub(crate) terminal: Console,
+    /// What is said once the program in the terminal has ended.
+    farewell: Option<String>,
     /// The running programs, while one is chosen to attach to.
     pub(crate) processes: Vec<crate::processes::ProcessInfo>,
     pub exit_code: Option<i64>,
@@ -225,6 +247,8 @@ impl Default for DebugState {
             inline: Vec::new(),
             ui: DebugUi::default(),
             console: Vec::new(),
+            terminal: Console::default(),
+            farewell: None,
             processes: Vec::new(),
             exit_code: None,
             stops: 0,
@@ -292,12 +316,6 @@ impl DebugState {
         Some(Location { path: frame.path.clone()?, line: frame.line, column: frame.column.max(1) })
     }
 
-    pub(crate) fn print(&mut self, text: &str) {
-        self.console.extend(text.lines().map(str::to_string));
-        let excess = self.console.len().saturating_sub(MAX_CONSOLE);
-        self.console.drain(..excess);
-    }
-
     /// Path prefix of the selected frame's variables in the memory.
     pub(crate) fn variables_prefix(&self) -> String {
         format!("v/{}/", self.current_frame().map_or("", |frame| frame.name.as_str()))
@@ -325,6 +343,17 @@ impl DebugState {
         self.memory.remember(WATCH_PREFIX, &self.watch_rows);
         self.rows.clear();
         self.inline.clear();
+    }
+
+    /// Makes room for a new session.
+    fn forget_session(&mut self) {
+        self.generation += 1;
+        self.clear_stop();
+        self.console.clear();
+        self.terminal.clear();
+        self.farewell = None;
+        self.verified.clear();
+        self.exit_code = None;
     }
 
     fn clear_stop(&mut self) {
@@ -363,7 +392,7 @@ impl Ide {
         build.steps.pop();
 
         if build.steps.is_empty() {
-            return self.launch_debugger(config);
+            return self.launch_debugger(config, true);
         }
 
         self.start_config(build);
@@ -383,7 +412,7 @@ impl Ide {
             return self.set_status(message);
         }
 
-        if let Err(error) = self.launch_debugger(config) {
+        if let Err(error) = self.launch_debugger(config, true) {
             self.debug.print(&error);
             self.set_status(error);
         }
@@ -394,7 +423,8 @@ impl Ide {
         self.settings.project.debug.adapter.clone().or_else(|| self.settings.user.debug.adapter.clone())
     }
 
-    fn launch_debugger(&mut self, config: RunConfig) -> Result<(), String> {
+    /// Debugs a program that was built, in a terminal where that works.
+    fn launch_debugger(&mut self, config: RunConfig, terminal: bool) -> Result<(), String> {
         let custom = self.debug_adapter_setting();
         self.debug.offer = None;
         self.debug.last = Some(config.clone());
@@ -409,37 +439,39 @@ impl Ide {
         self.with_lldb_python(&mut adapter);
         let launch = launch_spec(&adapter, &config);
         adapter.command.cwd = adapter_folder(&launch).or(adapter.command.cwd);
-        self.start_session(adapter, launch, config.name)
+        let way = self.terminal_way(&adapter).filter(|_| terminal);
+        self.start_session(adapter, launch, Debuggee { name: config.name, way })
     }
 
     /// Starts `adapter` and tells it what to debug.
-    pub(crate) fn start_session(&mut self, adapter: adapter::Adapter, launch: LaunchSpec, name: String) -> Result<(), String> {
-        let processes = &self.services.processes;
-        let started = if adapter.serves { processes.spawn_serving(&adapter.command) } else { processes.spawn(&adapter.command) };
-        let child = started.map_err(|error| format!("could not start {}: {error}", adapter.id))?;
-        let debug = &mut self.debug;
-        debug.generation += 1;
-        debug.clear_stop();
-        debug.console.clear();
-        debug.verified.clear();
-        debug.exit_code = None;
-        let (outbox, waker, generation) = (debug.outbox.clone(), self.waker.clone(), debug.generation);
-        let stream = Arc::new(JsonStream::start(
-            child,
-            Arc::new(move |event| {
-                if let Ok(outbox) = outbox.lock() {
-                    let _ = outbox.send((generation, event));
-                }
-
-                waker();
-            }),
-        ));
+    pub(crate) fn start_session(&mut self, adapter: adapter::Adapter, mut launch: LaunchSpec, debuggee: Debuggee) -> Result<(), String> {
+        let Debuggee { name, way } = debuggee;
+        let started = self.start_adapter(&adapter, &mut launch, way)?;
+        self.debug.forget_session();
+        let stream = Arc::new(JsonStream::start(started.child, self.adapter_sink()));
         let session = DebugSession::new(Box::new(StreamOutbox(stream.clone())), launch);
         self.debug.print(&format!("Debugging {name} with {}", adapter.id));
         self.set_status(format!("Debugging {name}"));
-        self.debug.active = Some(Active { session, stream, name, adapter: adapter.id, answered: false });
+        self.debug.active = Some(Active { session, stream, name, adapter: adapter.id, answered: false, way, held: way == Some(Way::Held) });
+
+        if let Some(terminal) = started.terminal {
+            self.open_debug_terminal(terminal, way);
+        }
+
         self.dock.show("debug");
         Ok(())
+    }
+
+    /// Takes the messages of the adapter of this session to the inbox.
+    fn adapter_sink(&self) -> StreamSink {
+        let (outbox, waker, generation) = (self.debug.outbox.clone(), self.waker.clone(), self.debug.generation);
+        Arc::new(move |event| {
+            if let Ok(outbox) = outbox.lock() {
+                let _ = outbox.send((generation, event));
+            }
+
+            waker();
+        })
     }
 
     /// Asks the adapter to end the session; a second call kills it.
@@ -478,8 +510,8 @@ impl Ide {
         self.debug.stops += 1;
         let code = self.debug.exit_code.map(|code| format!(" (exit code {code})")).unwrap_or_default();
         let text = format!("Debug session of {} {verdict}{code}", active.name);
-        self.debug.print(&text);
-        self.set_status(text);
+        self.set_status(text.clone());
+        self.end_debuggee(text);
     }
 
     /// Resumes or steps the paused thread, or pauses the running program.
@@ -544,6 +576,7 @@ impl Ide {
         self.stop_shells();
         self.stop_run();
         self.lsp.stop_all();
+        self.news_seen();
     }
 }
 
@@ -568,6 +601,8 @@ mod tests {
         let launch = super::launch_spec(&adapter, &config);
         assert_eq!((launch.program.as_str(), launch.mode.as_deref()), ("/w", Some("debug")));
         assert_eq!(super::adapter_folder(&launch).as_deref(), Some("/w"));
+        let one_file = RunConfig { source: Some("/w/main.go".into()), ..config.clone() };
+        assert_eq!(super::adapter_folder(&super::launch_spec(&adapter, &one_file)).as_deref(), Some("/w"), "a folder also for one file");
         config.source = None;
         assert_eq!(super::launch_spec(&adapter, &config).mode.as_deref(), Some("exec"));
         ide.debug_config(config).unwrap();

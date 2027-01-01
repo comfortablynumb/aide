@@ -66,7 +66,7 @@ fn version_in(headers: &str) -> Option<String> {
 }
 
 fn latest_version(processes: &dyn ProcessHost) -> Result<String, String> {
-    let spec = CommandSpec::new("curl").args(["--silent", "--show-error", "--head", "--max-time", "15", LATEST]);
+    let spec = CommandSpec::new("curl").args(["--silent", "--show-error", "--head", "--max-time", "15", LATEST]).for_aide();
     let answer = processes.capture(&spec).map_err(|error| error.to_string())?;
 
     match answer.success() {
@@ -206,7 +206,7 @@ impl Ide {
 
     pub(crate) fn copy_install_command(&mut self) {
         self.services.clipboard.set(INSTALL);
-        self.set_status("Copied: close AIDE and run the command in a terminal to install the latest version");
+        self.set_status("Copied: run the command in a terminal, then start AIDE again");
     }
 
     pub(crate) fn skip_update(&mut self) {

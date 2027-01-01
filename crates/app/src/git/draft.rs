@@ -105,15 +105,19 @@ impl Ide {
         })
     }
 
-    /// The diff of what Commit would take.
-    fn diff_to_commit(&self) -> Vec<String> {
+    /// What `git diff` is given to print what Commit would take.
+    pub(crate) fn next_commit(&self) -> &'static [&'static str] {
         let staged = self.vcs.status.entries.iter().any(|entry| entry.staged != FileState::Unchanged);
-        let which: &[&str] = match (self.vcs.ui.amend.is_some(), staged) {
+
+        match (self.vcs.ui.amend.is_some(), staged) {
             (true, _) => &["--cached", "HEAD^"],
             (false, true) => &["--cached"],
             (false, false) => &["HEAD"],
-        };
-        words(&["diff", "--no-color", "--no-ext-diff", "--stat", "--patch"]).into_iter().chain(words(which)).collect()
+        }
+    }
+
+    fn diff_to_commit(&self) -> Vec<String> {
+        words(&["diff", "--no-color", "--no-ext-diff", "--stat", "--patch"]).into_iter().chain(words(self.next_commit())).collect()
     }
 
     /// Has an agent write the message, or stops waiting for it.
@@ -162,7 +166,7 @@ impl Ide {
 
 #[cfg(test)]
 mod tests {
-    use super::super::operation::test_support::{ide, ran};
+    use super::super::test_support::{ide, ran};
     use super::*;
     use aide_process::{MockProcessHost, MockRun};
 

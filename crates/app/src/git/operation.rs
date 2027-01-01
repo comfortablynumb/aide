@@ -6,8 +6,9 @@ use super::load::Loaded;
 use super::{GitTab, LogOf};
 use crate::ide::{Focus, Ide};
 use crate::popup::{Popup, PopupAction, PopupItem, PopupMode};
+use crate::vcs::run_git;
 use aide_process::{CommandSpec, ProcessHost};
-use aide_vcs::{parse_branches, parse_stashes, stash_args, stash_use_args, Stash, StashUse, TagUse, STASH_LIST};
+use aide_vcs::{parse_branches, parse_stashes, parse_tracking, stash_args, stash_use_args, tracking_args, Stash, StashUse, TagUse, STASH_LIST};
 
 /// What the commands of a stash are called.
 const STASH: &str = "Stash";
@@ -77,6 +78,38 @@ pub(crate) fn run_job(processes: &dyn ProcessHost, cwd: &str, args: Vec<String>)
     }
 }
 
+/// Settings of git for what a plain push sends where, with which it does
+/// not refuse a branch that follows one of another name.
+const OWN_PUSH: [&str; 4] = ["upstream", "tracking", "current", "matching"];
+
+/// Arguments of git that send the commits of `branch`, which follows
+/// another one or not. Git refuses a branch that is on no remote yet, and
+/// one that only follows the main branch it was made from: these are
+/// created on the remote.
+fn push_args(processes: &dyn ProcessHost, root: &str, (branch, follows): (&str, bool)) -> Result<Vec<String>, String> {
+    let plain = vec!["push".to_string()];
+
+    // Git itself says what is wrong when no branch is checked out.
+    if branch.is_empty() {
+        return Ok(plain);
+    }
+
+    let git = |args: &[String]| run_git(processes, root, args);
+    let tracking = parse_tracking(&git(&tracking_args(branch))?, branch);
+    let configured = || git(&["config", "push.default"].map(str::to_string)).is_ok_and(|how| OWN_PUSH.contains(&how.trim()));
+
+    if follows && (tracking.pushed.is_some() || configured()) {
+        return Ok(plain);
+    }
+
+    let remotes = git(&["remote".to_string()])?;
+    let names: Vec<&str> = remotes.lines().map(str::trim).filter(|name| !name.is_empty()).collect();
+    let known = tracking.pushed.map(|pushed| pushed.remote).or(tracking.push_remote).filter(|name| names.contains(&name.as_str()));
+    let usual = names.iter().find(|name| **name == "origin").or(names.first()).map(|name| name.to_string());
+    let remote = known.or(usual).ok_or("there is no remote to push to: add one with `git remote add origin <address>`")?;
+    Ok(vec!["push".to_string(), "-u".to_string(), remote, branch.to_string()])
+}
+
 fn subject(message: &str) -> &str {
     message.lines().next().unwrap_or_default()
 }
@@ -130,10 +163,23 @@ impl Ide {
             }
             Err(message) => format!("{title} failed: {}", reason(message)),
         };
+        let worked = result.is_ok();
         job.result = Some(result);
         self.reload_clean_tabs();
         self.set_status(said);
+
+        if worked {
+            self.github_job_done(&title);
+        }
+
         self.vcs_refresh();
+    }
+
+    /// Sends the commits of the branch to its remote.
+    pub fn push_branch(&mut self) -> Result<(), String> {
+        let root = self.workspace.as_ref().map(|workspace| workspace.root.clone()).ok_or("no folder is open")?;
+        let (branch, follows) = (self.checked_out().to_string(), self.vcs.status.upstream.is_some());
+        self.start_git_job("Push", Vec::new(), move |processes| run_job(processes, &root, push_args(processes, &root, (&branch, follows))?))
     }
 
     pub fn merge_branch(&mut self, branch: &str) -> Result<(), String> {
@@ -313,7 +359,7 @@ impl Ide {
 }
 
 #[cfg(test)]
-pub(super) mod test_support {
+pub(crate) mod test_support {
     use crate::ide::Ide;
     use crate::services::test_services_with;
     use aide_process::{MockProcessHost, MockRun};
@@ -321,7 +367,12 @@ pub(super) mod test_support {
     use std::sync::Arc;
 
     pub fn ide(rules: &[(&str, MockRun)], files: &[(&str, &str)]) -> (Ide, Arc<MockProcessHost>) {
-        let base = MockProcessHost::new().installed("git").on("git rev-parse", MockRun::ok("/w\n/w/.git\n"));
+        ide_on(MockProcessHost::new(), rules, files)
+    }
+
+    /// The same on a computer with more programs than git.
+    pub fn ide_on(host: MockProcessHost, rules: &[(&str, MockRun)], files: &[(&str, &str)]) -> (Ide, Arc<MockProcessHost>) {
+        let base = host.installed("git").on("git rev-parse", MockRun::ok("/w\n/w/.git\n"));
         let git = rules.iter().fold(base, |git, (command, run)| git.on(command, run.clone()));
         let git = Arc::new(git.on("git diff", MockRun::ok("")));
         let fs = files.iter().fold(MemoryFs::new().with_file("/w/a.txt", "one\n"), |fs, (path, text)| fs.with_file(path, text));
@@ -362,6 +413,47 @@ mod tests {
         ide.tick();
         assert!(ran(&git, "git merge --no-edit topic") && ide.vcs.ui.job.running.is_none());
         assert_eq!(ide.status, "Merge topic: 1 file changed");
+    }
+
+    const TRUNK: &str = "refs/remotes/origin/HEAD\tc0\trefs/remotes/origin/main\t\t\n";
+
+    /// What git is asked to do to push a branch that is in this state.
+    fn pushes(status: &str, refs: &str, settings: &str) -> String {
+        let refs = format!("{refs}{TRUNK}");
+        let rules = [
+            ("git status", MockRun::ok(status)),
+            ("git for-each-ref", MockRun::ok(&refs)),
+            ("git config push.default", MockRun::ok(settings)),
+            ("git remote", MockRun::ok("mine\norigin\n")),
+            ("git push", MockRun::ok("")),
+        ];
+        let (mut ide, git) = ide(&rules, &[]);
+        ide.push_branch().unwrap();
+        ide.tick();
+        let runs = git.displayed_runs();
+        runs.into_iter().find(|run| run.starts_with("git push")).unwrap_or_else(|| ide.status.clone())
+    }
+
+    #[test]
+    fn a_branch_that_is_on_no_remote_yet_is_created_there() {
+        let pushed = "refs/heads/topic\tc1\t\torigin\trefs/remotes/origin/topic\nrefs/remotes/origin/topic\tc0\t\t\t\n";
+        assert_eq!(pushes("## topic...origin/topic [ahead 1]\n", pushed, ""), "git push");
+        assert_eq!(pushes("## topic\n", "refs/heads/topic\tc1\t\t\t\n", ""), "git push -u origin topic");
+        assert_eq!(pushes("## topic\n", "refs/heads/topic\tc1\t\tmine\t\n", ""), "git push -u mine topic", "the remote that is set for it");
+        // Made from the main branch, which it follows since.
+        let follows = "refs/heads/topic\tc1\t\torigin\trefs/remotes/origin/main\n";
+        assert_eq!(pushes("## topic...origin/main [ahead 1]\n", follows, ""), "git push -u origin topic");
+        assert_eq!(pushes("## topic...origin/main [ahead 1]\n", follows, "upstream\n"), "git push", "as the user wants it");
+        assert_eq!(pushes("## HEAD (no branch)\n", "", ""), "git push", "git says what is wrong");
+    }
+
+    #[test]
+    fn without_a_remote_there_is_nowhere_to_push_to() {
+        let rules = [("git status", MockRun::ok("## main\n")), ("git for-each-ref", MockRun::ok("")), ("git remote", MockRun::ok(""))];
+        let (mut ide, git) = ide(&rules, &[]);
+        ide.push_branch().unwrap();
+        ide.tick();
+        assert!(ide.status.starts_with("Push failed: there is no remote to push to") && !ran(&git, "git push"), "{}", ide.status);
     }
 
     #[test]

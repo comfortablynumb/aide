@@ -47,3 +47,11 @@ jobs:
           bin/macos-app.sh target/debug/aide v0.0.0 target/bundle
           codesign --verify --deep target/bundle/AIDE.app
           target/bundle/AIDE.app/Contents/MacOS/aide --help > /dev/null
+      - name: Install what was built
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            macOS) bin/check-install.sh target/bundle/AIDE.app ;;
+            Windows) bin/check-install.sh target/debug/aide.exe ;;
+            *) bin/check-install.sh target/debug/aide ;;
+          esac

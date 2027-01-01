@@ -44,6 +44,8 @@ struct TreeArgs {
 #[derive(Serialize)]
 struct WorkspaceInfo {
     root: Option<String>,
+    /// False while nothing is started from the folder, because the user has not trusted it.
+    trusted: bool,
     files: usize,
     project_markers: Vec<String>,
     open_files: Vec<String>,
@@ -92,15 +94,18 @@ fn workspace_info(ide: &Ide) -> WorkspaceInfo {
     let open_files = (0..ide.editors.tabs.len()).filter_map(|index| ide.editors.document(index)?.path.clone()).collect();
     let languages = ide.languages.registry().all().iter().map(|config| config.name().to_string()).collect();
 
+    let trusted = ide.is_trusted();
+
     match &ide.workspace {
         Some(workspace) => WorkspaceInfo {
             root: Some(workspace.root.clone()),
+            trusted,
             files: workspace.index.files().count(),
             project_markers: workspace.index.project_markers().iter().map(|path| path.to_string()).collect(),
             open_files,
             languages,
         },
-        None => WorkspaceInfo { root: None, files: 0, project_markers: Vec::new(), open_files, languages },
+        None => WorkspaceInfo { root: None, trusted, files: 0, project_markers: Vec::new(), open_files, languages },
     }
 }
 
@@ -198,10 +203,7 @@ fn write_file(ide: &mut Ide, args: &WriteArgs) -> Result<String, ToolError> {
     ide.keep_version(&path, crate::local_history::Reason::Agent);
     ide.services.fs.write(&path, args.content.as_bytes()).map_err(fail)?;
 
-    if let Some(workspace) = &mut ide.workspace {
-        workspace.index.insert(&path, false);
-    }
-
+    ide.add_to_index(&path);
     ide.request_redraw();
     Ok(path)
 }
@@ -211,9 +213,7 @@ fn delete_path(ide: &mut Ide, args: &DeleteArgs) -> Result<(), ToolError> {
     let how = if args.permanently { Deletion::Forever } else { Deletion::ToTrash };
     ide.delete_from_disk(&path, how).map_err(ToolError::failed)?;
 
-    if let Some(workspace) = &mut ide.workspace {
-        workspace.index.remove(&path);
-    }
+    ide.drop_from_index(&path);
 
     if let Some(index) = ide.editors.find_path(&path) {
         ide.close_tab(index);
@@ -227,10 +227,8 @@ fn rename_path(ide: &mut Ide, args: &RenameArgs) -> Result<String, ToolError> {
     let to = writable_path(ide, &args.to)?;
     ide.services.fs.rename(&from, &to).map_err(fail)?;
 
-    if let Some(workspace) = &mut ide.workspace {
-        workspace.index.remove(&from);
-        workspace.index.insert(&to, false);
-    }
+    ide.drop_from_index(&from);
+    ide.add_to_index(&to);
 
     if let Some((document, _)) = ide.editors.find_path(&from).and_then(|index| ide.editors.pair_mut(index)) {
         document.path = Some(to.clone());

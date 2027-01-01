@@ -12,6 +12,7 @@ mod folds;
 mod indentation;
 mod lines;
 mod multicursor;
+mod names;
 mod outline;
 mod reparse;
 mod search;

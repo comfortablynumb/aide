@@ -581,17 +581,28 @@ fn paint_run_markers(ide: &Ide, frame: &EditorFrame, painter: &mut Painter) {
     }
 }
 
-/// Underlines the word at every problem of this file and marks its line.
+/// The columns a problem underlines: the word it is about, or the text of
+/// the line when it only names that, as a failed test does.
+fn underlined(rope: &Rope, problem: &aide_runner::Problem) -> Range<usize> {
+    let line = problem.line - 1;
+    let (begin, text) = (rope.line_start(line), aide_text::movement::first_non_blank(rope, line));
+
+    let marked = if problem.column <= 1 && text > begin {
+        text..rope.line_end(line)
+    } else {
+        aide_text::movement::word_range_at(rope, rope.point_to_offset(aide_text::Point::new(line, problem.column.saturating_sub(1))))
+    };
+    let start = rope.offset_to_point(marked.start).column;
+    start..start + marked.len().max(1)
+}
+
+/// Underlines what every problem of this file is about and marks its line.
 fn paint_problems(problems: &[aide_runner::Problem], frame: &EditorFrame, painter: &mut Painter) {
     let rope = frame.document.rope();
     let metrics = painter.metrics;
 
     for problem in problems.iter().filter(|problem| frame.is_visible(problem.line.saturating_sub(1))) {
         let line = problem.line - 1;
-        let offset = rope.point_to_offset(aide_text::Point::new(line, problem.column.saturating_sub(1)));
-        let word = aide_text::movement::word_range_at(rope, offset);
-        let start = rope.offset_to_point(word.start).column;
-        let end = start + (word.end - word.start).max(1);
         let color = match problem.severity {
             aide_runner::Severity::Error => painter.theme.error,
             aide_runner::Severity::Warning => painter.theme.warning,
@@ -600,7 +611,7 @@ fn paint_problems(problems: &[aide_runner::Problem], frame: &EditorFrame, painte
         let mark = Rect::new(frame.text.x - 8.0, frame.line_y(line, &metrics) + 3.0, 3.0, metrics.line - 6.0);
         painter.fill(mark.intersect(&frame.area), color);
 
-        for span in frame.spans(line, start..end, &metrics) {
+        for span in frame.spans(line, underlined(rope, problem), &metrics) {
             painter.fill(Rect::new(span.x, span.y + metrics.line - 3.0, span.w, 2.0).intersect(&frame.text), color);
             painter.scene.node("problem", &format!("{}:{} {}", problem.line, problem.column, problem.message), span);
         }
@@ -733,4 +744,23 @@ fn paint_minimap(ide: &Ide, painter: &mut Painter) {
     painter.scene.picture((Rect::new(strip.x, strip.y, picture.width as f32, picture.height as f32), strip), picture, false);
     painter.scene.hit(strip, Target::Minimap);
     painter.scene.node("minimap", "The whole file in small", strip);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aide_runner::{Problem, Severity};
+
+    #[test]
+    fn a_problem_that_names_only_a_line_underlines_its_text() {
+        let rope = Rope::from_str("func a() {\n\tfail(now)\n\n}\n");
+        let columns = |line, column| {
+            let (message, path, source) = Default::default();
+            underlined(&rope, &Problem { severity: Severity::Error, message, path, line, column, source })
+        };
+        assert_eq!(columns(2, 1), 1..10, "all of `fail(now)`");
+        assert_eq!(columns(2, 7), 6..9, "the word `now`");
+        assert_eq!(columns(1, 1), 0..4, "a word that begins the line");
+        assert_eq!(columns(3, 1), 0..1, "an empty line");
+    }
 }

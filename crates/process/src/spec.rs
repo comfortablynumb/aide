@@ -8,6 +8,8 @@ use thiserror::Error;
 pub enum ProcessError {
     #[error("cannot start `{program}`: {reason}")]
     Spawn { program: String, reason: String },
+    #[error("`{program}` was not started: this folder is not trusted yet")]
+    NotTrusted { program: String },
 }
 
 /// A program to run.
@@ -20,6 +22,13 @@ pub struct CommandSpec {
     /// What a captured program reads from its standard input.
     #[serde(skip)]
     pub input: Option<Vec<u8>>,
+    /// A program in a pseudo-terminal does not run before it is released,
+    /// so that a debugger can get hold of it first. Only on Windows.
+    #[serde(skip)]
+    pub held: bool,
+    /// AIDE runs it for itself, whatever folder is open.
+    #[serde(skip)]
+    pub own: bool,
 }
 
 impl CommandSpec {
@@ -44,6 +53,12 @@ impl CommandSpec {
     /// Gives the program `input` to read; only for [`ProcessHost::capture`].
     pub fn input(mut self, input: impl Into<Vec<u8>>) -> Self {
         self.input = Some(input.into());
+        self
+    }
+
+    /// Marks a program that has nothing to do with the open folder.
+    pub fn for_aide(mut self) -> Self {
+        self.own = true;
         self
     }
 
@@ -90,6 +105,13 @@ pub trait Child: Send + Sync {
 
 pub type SharedChild = Arc<dyn Child>;
 
+/// A program that serves a connection and runs in a terminal.
+pub struct Serving {
+    /// Its stdin and stdout are the connection.
+    pub connection: SharedChild,
+    pub terminal: SharedPty,
+}
+
 /// Starts programs.
 pub trait ProcessHost: Send + Sync {
     /// Starts a program with piped stdin, stdout and stderr.
@@ -98,6 +120,8 @@ pub trait ProcessHost: Send + Sync {
     /// address, passed to it in place of `{address}` in its arguments. The
     /// stdin and stdout of the returned child are that connection.
     fn spawn_serving(&self, spec: &CommandSpec) -> Result<SharedChild, ProcessError>;
+    /// The same in a pseudo-terminal, which the programs it starts share.
+    fn spawn_serving_pty(&self, spec: &CommandSpec, size: PtySize) -> Result<Serving, ProcessError>;
     /// Runs a program to completion and collects its output.
     fn capture(&self, spec: &CommandSpec) -> Result<Captured, ProcessError>;
     /// Starts a program in a pseudo-terminal of the given size, as a

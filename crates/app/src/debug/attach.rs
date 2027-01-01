@@ -1,7 +1,7 @@
 //! Debugging a program that runs already: choosing it from the list of
 //! processes, and the adapter that fits it.
 
-use super::{choose_adapter, Exceptions};
+use super::{choose_adapter, Debuggee, Exceptions};
 use crate::ide::Ide;
 use crate::popup::{PopupAction, PopupItem, PopupMode};
 use crate::processes::ProcessInfo;
@@ -61,7 +61,7 @@ impl Ide {
         let mode = adapter.is_delve().then(|| "local".to_string());
         let launch =
             LaunchSpec { adapter_id: adapter.id.clone(), attach: Some(pid), mode, init_commands: super::init_commands(&adapter), ..Default::default() };
-        self.start_session(adapter, launch, format!("{} ({pid})", process.name))
+        self.start_session(adapter, launch, Debuggee { name: format!("{} ({pid})", process.name), way: None })
     }
 
     /// Goes to the next choice of when exceptions stop the program.

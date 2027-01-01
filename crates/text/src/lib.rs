@@ -22,7 +22,7 @@ pub use chars::{char_class, is_word_char, CharClass};
 pub use clock::{Clock, SystemClock};
 pub use edit::{Bias, Edit, Transaction};
 pub use error::TextError;
-pub use history::{History, HistoryEntry, HistoryState, GROUP_INTERVAL_MS};
+pub use history::{History, HistoryEntry, HistoryState, StepId, GROUP_INTERVAL_MS};
 pub use line_ending::LineEnding;
 pub use point::Point;
 pub use rope_ext::RopeExt;

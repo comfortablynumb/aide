@@ -6,8 +6,9 @@ use crate::ide::Ide;
 use crate::panels::PanelLine;
 use crate::vcs::{diff_line, run_git};
 use aide_process::{CommandSpec, ProcessHost};
-use aide_vcs::{changes, diff_rows, parse_log, side_by_side, side_starts, Commit, DiffRow, FileState, LineKind, Versions};
+use aide_vcs::{changes, diff_rows, parse_log, side_by_side, side_starts, Commit, DiffRow, FileState, LineKind, StatusEntry, Versions};
 use aide_workspace::FileSystem;
+use std::collections::HashSet;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 /// Files above this size are not compared line by line.
@@ -22,6 +23,14 @@ pub(crate) enum Loaded {
     Job(Result<String, String>),
     /// An agent wrote a commit message.
     Draft(u64, Result<String, String>),
+    /// GitHub told about a branch.
+    GitHub(Box<crate::github::Answer>),
+    /// The log of a check.
+    JobLog(crate::github::JobLog),
+    /// What a pull request can start from.
+    Pull(Box<crate::github::PullAnswer>),
+    /// A question for the agent of this number.
+    Question(usize, Result<String, String>),
 }
 
 /// The channel the answers come back through; an answer is used only
@@ -39,10 +48,11 @@ impl Default for Loads {
     }
 }
 
-struct DiffRequest {
+/// How the diff of a file is read.
+pub(crate) struct DiffRequest {
     /// Top folder of the repository.
     root: String,
-    path: String,
+    pub path: String,
     /// The name the file had in the last commit.
     old_path: String,
     context: Option<usize>,
@@ -125,7 +135,7 @@ pub(super) fn starts_of(rows: &[DiffRow]) -> Vec<usize> {
 }
 
 /// Compares the file in the last commit with the one on disk.
-fn load_diff(processes: &dyn ProcessHost, fs: &dyn FileSystem, request: &DiffRequest) -> FileDiff {
+pub(crate) fn load_diff(processes: &dyn ProcessHost, fs: &dyn FileSystem, request: &DiffRequest) -> FileDiff {
     let path = Some(request.path.clone());
 
     match texts_of(processes, fs, request) {
@@ -155,7 +165,7 @@ fn load_commit(processes: &dyn ProcessHost, root: &str, hash: &str) -> Vec<Panel
 impl Ide {
     /// Runs `work` in the background; its answer is taken in
     /// [`Ide::drain_git`].
-    pub(super) fn spawn_git_load(&mut self, work: impl FnOnce(&dyn ProcessHost, &dyn FileSystem) -> Loaded + Send + 'static) {
+    pub(crate) fn spawn_git_load(&mut self, work: impl FnOnce(&dyn ProcessHost, &dyn FileSystem) -> Loaded + Send + 'static) {
         let (processes, fs) = (self.services.processes.clone(), self.services.fs.clone());
         let (outbox, waker) = (self.vcs.ui.loads.outbox.clone(), self.waker.clone());
         self.services.background.spawn(Box::new(move || {
@@ -169,14 +179,32 @@ impl Ide {
         self.vcs.ui.loads.wanted
     }
 
+    /// How to read the diff of the selected file as the window shows it.
     fn diff_request(&self) -> Option<DiffRequest> {
-        let (root, entries) = self.git_listing()?;
-        let index = self.compared_index();
-        let path = self.vcs.ui.selected.as_deref()?.strip_prefix("file:")?.to_string();
+        let (_, entries) = self.git_listing()?;
+        let path = self.vcs.ui.selected.as_deref()?.strip_prefix("file:")?;
         let entry = entries.iter().find(|entry| entry.path == path)?;
-        let old_path = entry.renamed_from.clone().unwrap_or_else(|| path.clone());
-        let parts = (index.is_none() && super::partial::has_parts(entry)).then_some((entry.staged, entry.unstaged));
-        Some(DiffRequest { root: root.to_string(), index, path, old_path, context: self.diff_context(), sides: self.git_side_by_side(), parts })
+        let parts = (self.compared_index().is_none() && super::partial::has_parts(entry)).then_some((entry.staged, entry.unstaged));
+        let plain = self.diff_requests(&format!("file:{path}")).pop()?;
+        Some(DiffRequest { context: self.diff_context(), sides: self.git_side_by_side(), parts, ..plain })
+    }
+
+    /// How to read what changed in the files of the row `key` of the tree.
+    pub(crate) fn diff_requests(&self, key: &str) -> Vec<DiffRequest> {
+        let Some((root, entries)) = self.git_listing() else {
+            return Vec::new();
+        };
+        let paths: HashSet<String> = aide_vcs::paths_of(entries, key).into_iter().collect();
+        let request = |entry: &StatusEntry| DiffRequest {
+            root: root.to_string(),
+            path: entry.path.clone(),
+            old_path: entry.renamed_from.clone().unwrap_or_else(|| entry.path.clone()),
+            context: Some(CONTEXT),
+            sides: false,
+            parts: None,
+            index: self.compared_index(),
+        };
+        entries.iter().filter(|entry| paths.contains(&entry.path)).map(request).collect()
     }
 
     /// Unchanged lines around each change in the diff; `None` is all.
@@ -240,7 +268,10 @@ impl Ide {
     /// Reads what the window shows when that is out of date; nothing
     /// while the window is hidden.
     pub(crate) fn sync_git(&mut self) {
-        if self.dock.area(aide_ui::DockSide::Bottom).visible() != Some("git") {
+        let shown = self.dock.area(aide_ui::DockSide::Bottom).visible() == Some("git");
+        self.sync_github(shown && self.vcs.ui.tab == GitTab::GitHub);
+
+        if !shown {
             return;
         }
 
@@ -253,27 +284,38 @@ impl Ide {
 
     /// Takes what the background read.
     pub(crate) fn drain_git(&mut self) {
+        self.github_tick();
         self.sync_git();
 
         while let Ok(loaded) = self.vcs.ui.loads.inbox.try_recv() {
-            let wanted = self.vcs.ui.loads.wanted;
-
-            match loaded {
-                Loaded::Diff(asked, diff) if asked == wanted => self.vcs.ui.diff = diff,
-                Loaded::Commit(asked, lines) if asked == wanted => self.vcs.ui.log.lines = lines,
-                Loaded::Commits(commits) => {
-                    let log = &mut self.vcs.ui.log;
-                    log.selected = log.selected.min(commits.len().saturating_sub(1));
-                    log.commits = commits;
-                    log.read = true;
-                    self.load_git_commit();
-                }
-                Loaded::Job(result) => self.finish_git(result),
-                Loaded::Draft(asked, result) => self.finish_draft(asked, result),
-                Loaded::Diff(..) | Loaded::Commit(..) => {}
-            }
-
+            self.take_loaded(loaded);
             self.request_redraw();
+        }
+    }
+
+    fn take_loaded(&mut self, loaded: Loaded) {
+        let wanted = self.vcs.ui.loads.wanted;
+
+        match loaded {
+            Loaded::Diff(asked, diff) if asked == wanted => self.vcs.ui.diff = diff,
+            Loaded::Commit(asked, lines) if asked == wanted => {
+                self.vcs.ui.log.lines = lines;
+                self.leave_git_text(GitTab::Log);
+            }
+            Loaded::Commits(commits) => {
+                let log = &mut self.vcs.ui.log;
+                log.selected = log.selected.min(commits.len().saturating_sub(1));
+                log.commits = commits;
+                log.read = true;
+                self.load_git_commit();
+            }
+            Loaded::Job(result) => self.finish_git(result),
+            Loaded::Draft(asked, result) => self.finish_draft(asked, result),
+            Loaded::GitHub(answer) => self.take_github(*answer),
+            Loaded::JobLog(log) => self.take_job_log(log),
+            Loaded::Pull(answer) => self.take_pull_plan(*answer),
+            Loaded::Question(agent, question) => self.take_question(agent, question),
+            Loaded::Diff(..) | Loaded::Commit(..) => {}
         }
     }
 }

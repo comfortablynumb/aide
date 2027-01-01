@@ -32,6 +32,10 @@ pub struct OsState {
     pub(crate) pasting: crate::tree_clipboard::Pasting,
     /// Looks for files other programs add to the project or delete.
     pub(crate) tree_watch: crate::tree_watch::TreeWatch,
+    /// Whether the programs of the folder may run.
+    pub(crate) trust: crate::trust::Trust,
+    /// What the user was told while another program was in front.
+    pub(crate) news: crate::news::NewsState,
     /// Whether a newer AIDE was released.
     pub updates: crate::updates::Updates,
 }
